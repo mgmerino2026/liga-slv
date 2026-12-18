@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Calendar,
   CheckCircle2,
@@ -41,6 +41,7 @@ import {
   generateLeagueFixtures,
 } from './lib/stats';
 import {
+  autoLinkMemberByEmail,
   claimMemberProfile,
   confirmMatchResult,
   createCustomAward,
@@ -57,9 +58,13 @@ import {
   saveLeagueRoster,
   saveLeagueSettings,
   signInWithSupabaseEmail,
+  signInWithSupabaseMagicLink,
+  signInWithSupabaseOAuth,
   signOutSupabase,
+  signUpWithSupabaseEmail,
   submitMatchResult,
   supabase,
+  unlinkMemberAccount,
   updateFixtureSchedule,
   updateMatchResult,
   updateMemberAvatar,
@@ -112,6 +117,44 @@ function applyAiOcrOverridesToLeagues(list) {
     }
     return { ...lg, aiScoreOcr: lg.aiScoreOcr !== false };
   });
+}
+
+const PENDING_CLAIM_STORAGE_KEY = 'liga_slv_pending_claim_member';
+
+function readPendingClaimId() {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return '';
+    return String(window.sessionStorage.getItem(PENDING_CLAIM_STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function writePendingClaimId(memberId) {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    if (memberId) {
+      window.sessionStorage.setItem(PENDING_CLAIM_STORAGE_KEY, String(memberId));
+    } else {
+      window.sessionStorage.removeItem(PENDING_CLAIM_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore private browsing storage errors
+  }
+}
+
+function stripClaimQueryFromUrl() {
+  try {
+    if (typeof window === 'undefined' || !window.history?.replaceState) return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('claim')) return;
+    url.searchParams.delete('claim');
+    const cleanSearch = url.searchParams.toString();
+    const nextUrl = `${url.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${url.hash}`;
+    window.history.replaceState({}, document.title, nextUrl);
+  } catch {
+    // Ignore history API errors
+  }
 }
 
 export default function App() {
@@ -182,6 +225,22 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [supabaseUser, setSupabaseUser] = useState(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [pendingClaimMemberId, setPendingClaimMemberId] = useState('');
+  const membersRef = useRef(members);
+  const pendingClaimRef = useRef(pendingClaimMemberId);
+  const leagueIdRef = useRef(activeLeagueId);
+
+  useEffect(() => {
+    membersRef.current = members;
+  }, [members]);
+
+  useEffect(() => {
+    pendingClaimRef.current = pendingClaimMemberId;
+  }, [pendingClaimMemberId]);
+
+  useEffect(() => {
+    leagueIdRef.current = activeLeagueId;
+  }, [activeLeagueId]);
 
   const ADMIN_EMAILS = useMemo(() => new Set(['melvin.merino@gmail.com']), []);
 
@@ -528,6 +587,149 @@ export default function App() {
     return { ok: true };
   };
 
+  const clearPendingClaim = () => {
+    setPendingClaimMemberId('');
+    pendingClaimRef.current = '';
+    writePendingClaimId('');
+    stripClaimQueryFromUrl();
+  };
+
+  const buildAuthRedirectUrl = (claimIdOverride = '') => {
+    if (typeof window === 'undefined' || !window.location?.origin) return '';
+    const url = new URL('/', window.location.origin);
+    if (leagueIdRef.current) {
+      url.searchParams.set('join', leagueIdRef.current);
+    }
+    const activeClaim = String(claimIdOverride || pendingClaimRef.current || '').trim();
+    if (activeClaim) {
+      url.searchParams.set('claim', activeClaim);
+    }
+    return url.toString();
+  };
+
+  const finalizeAuthenticatedMember = async (
+    authUser,
+    memberListOverride = null,
+    explicitClaimId = ''
+  ) => {
+    const memberList = Array.isArray(memberListOverride)
+      ? memberListOverride
+      : membersRef.current;
+    const claimId = String(explicitClaimId || pendingClaimRef.current || '').trim();
+
+    // 1. If arriving with a ?claim=<memberId> link, bind the authenticated user to that profile
+    if (claimId) {
+      const target = memberList.find((m) => m.id === claimId);
+      if (target) {
+        if (target.authUserId && target.authUserId === authUser.id) {
+          setCurrentUserId(target.id);
+          clearPendingClaim();
+          setShowAuthModal(false);
+          return target;
+        }
+        const { data, error } = await claimMemberProfile({
+          memberId: target.id,
+          leagueId: leagueIdRef.current,
+        });
+        if (error) {
+          showToast(formatSupabaseError(error, lang));
+          clearPendingClaim();
+          return null;
+        }
+        if (data) {
+          setMembers((prev) =>
+            prev.map((m) => (m.id === target.id ? { ...m, ...data } : m))
+          );
+          setCurrentUserId(data.id);
+          clearPendingClaim();
+          setShowAuthModal(false);
+          showToast(
+            lang === 'es'
+              ? `¡Perfil reclamado y vinculado! Bienvenido, ${data.gamertag}.`
+              : `Profile claimed & linked! Welcome, ${data.gamertag}.`
+          );
+          return data;
+        }
+      }
+      clearPendingClaim();
+    }
+
+    // 2. Otherwise check if already linked or matched by email
+    const resolved = resolveMemberForAuthUser(memberList, authUser);
+    if (resolved?.authUserId === authUser.id) {
+      setCurrentUserId(resolved.id);
+      return resolved;
+    }
+
+    // 3. Try server-side auto-link by verified email (matches admin-entered email automatically)
+    const autoLinked = await autoLinkMemberByEmail();
+    if (autoLinked.data) {
+      setMembers((prev) =>
+        prev.map((m) => (m.id === autoLinked.data.id ? { ...m, ...autoLinked.data } : m))
+      );
+      setCurrentUserId(autoLinked.data.id);
+      return autoLinked.data;
+    }
+
+    // 4. Fallback if resolved locally by email/gamertag before schema RPC is deployed
+    if (resolved) {
+      setCurrentUserId(resolved.id);
+      if (!resolved.authUserId) {
+        const claimed = await claimMemberProfile({
+          memberId: resolved.id,
+          leagueId: leagueIdRef.current,
+        });
+        if (claimed.data) {
+          setMembers((prev) =>
+            prev.map((m) => (m.id === resolved.id ? { ...m, ...claimed.data } : m))
+          );
+        }
+      }
+      return resolved;
+    }
+
+    return null;
+  };
+
+  const handleUnlinkMemberAccount = async (memberId) => {
+    const targetMember = members.find((m) => m.id === memberId);
+    if (
+      !isAdmin ||
+      memberId === 'm0' ||
+      memberId === 'm1' ||
+      memberId === currentUser?.id ||
+      targetMember?.gamertag?.toLowerCase() === 'mrmerino'
+    ) {
+      return { ok: false, error: 'Protected admin account cannot be unlinked.' };
+    }
+    const previousMembers = members;
+    setMembers((prev) =>
+      prev.map((m) => (m.id === memberId ? { ...m, authUserId: null } : m))
+    );
+    const { error } = await unlinkMemberAccount(memberId);
+    if (error) {
+      setMembers(previousMembers);
+      const msg = formatSupabaseError(error, lang);
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+    showToast(
+      lang === 'es'
+        ? `Cuenta desvinculada de ${targetMember?.gamertag || 'jugador'}. Ahora puede reclamarla de nuevo.`
+        : `Account unlinked from ${targetMember?.gamertag || 'player'}. Ready to be claimed again.`
+    );
+    return { ok: true };
+  };
+
+  const handleCopyClaimLink = (member, url) => {
+    navigator.clipboard?.writeText(url);
+    showToast(
+      lang === 'es'
+        ? `Enlace de reclamo copiado para ${member.gamertag}.`
+        : `Claim link copied for ${member.gamertag}!`
+    );
+  };
+
   const handleSupabaseSignIn = async (email, password) => {
     const { user, error } = await signInWithSupabaseEmail(email, password);
     if (error) {
@@ -535,18 +737,56 @@ export default function App() {
     }
     setSupabaseUser(user);
     if (user) {
-      const resolved = resolveMemberForAuthUser(members, user);
-      if (resolved) {
-        setCurrentUserId(resolved.id);
-        if (!resolved.authUserId) {
-          claimMemberProfile({ memberId: resolved.id, leagueId: league.id });
-        }
+      const linked = await finalizeAuthenticatedMember(user);
+      if (!pendingClaimRef.current) {
+        showToast(
+          linked
+            ? lang === 'es'
+              ? `Sesión iniciada como ${linked.gamertag}.`
+              : `Signed in as ${linked.gamertag}.`
+            : lang === 'es'
+              ? `Sesión iniciada (${user.email}).`
+              : `Signed in (${user.email}).`
+        );
       }
-      showToast(
-        lang === 'es'
-          ? `Sesión iniciada (${user.email}).`
-          : `Signed in (${user.email}).`
-      );
+    }
+    return '';
+  };
+
+  const handleSupabaseSignUp = async (email, password, gamertag = '') => {
+    const redirectTo = buildAuthRedirectUrl(pendingClaimRef.current);
+    const { user, session, error } = await signUpWithSupabaseEmail(email, password, {
+      gamertag,
+      redirectTo,
+    });
+    if (error) {
+      return { error: formatSupabaseError(error, lang) };
+    }
+    if (session?.user) {
+      setSupabaseUser(session.user);
+      await finalizeAuthenticatedMember(session.user);
+      return { needsEmailConfirmation: false };
+    }
+    return { needsEmailConfirmation: Boolean(user) };
+  };
+
+  const handleSupabaseMagicLink = async (email) => {
+    const redirectTo = buildAuthRedirectUrl(pendingClaimRef.current);
+    const { error } = await signInWithSupabaseMagicLink(email, { redirectTo });
+    if (error) {
+      return { error: formatSupabaseError(error, lang) };
+    }
+    return { ok: true };
+  };
+
+  const handleSupabaseOAuth = async (provider) => {
+    if (pendingClaimRef.current) {
+      writePendingClaimId(pendingClaimRef.current);
+    }
+    const redirectTo = buildAuthRedirectUrl(pendingClaimRef.current);
+    const { error } = await signInWithSupabaseOAuth(provider, { redirectTo });
+    if (error) {
+      return formatSupabaseError(error, lang);
     }
     return '';
   };
@@ -572,7 +812,13 @@ export default function App() {
     let cancelled = false;
     const params = new URLSearchParams(window.location.search);
     const joinLeagueId = params.get('join');
-    const claimMemberId = params.get('claim');
+    const urlClaimId = String(params.get('claim') || '').trim();
+    const storedClaimId = readPendingClaimId();
+    const initialClaimId = urlClaimId || storedClaimId;
+
+    if (urlClaimId) {
+      writePendingClaimId(urlClaimId);
+    }
 
     const initSupabaseData = async () => {
       let hydratedMembers = INITIAL_MEMBERS;
@@ -597,27 +843,45 @@ export default function App() {
         }
 
         const { user } = await getActiveAuthUser();
-        if (!cancelled && user) {
+        if (cancelled) return;
+
+        if (user) {
           setSupabaseUser(user);
-          const linkedMember = resolveMemberForAuthUser(hydratedMembers, user);
-          if (linkedMember) {
-            setCurrentUserId(linkedMember.id);
-            if (!linkedMember.authUserId) {
-              claimMemberProfile({ memberId: linkedMember.id, leagueId: joinLeagueId });
+          await finalizeAuthenticatedMember(user, hydratedMembers, initialClaimId);
+          return;
+        }
+
+        // Guest arrived via ?claim=<memberId>: open the Claim Profile auth modal instead of faking a claim
+        if (initialClaimId) {
+          const target = hydratedMembers.find((m) => m.id === initialClaimId);
+          if (target) {
+            if (target.authUserId) {
+              clearPendingClaim();
+              showToast(
+                lang === 'es'
+                  ? `El perfil ${target.gamertag} ya está vinculado. Inicia sesión con tu cuenta.`
+                  : `${target.gamertag} is already claimed. Sign in with your account.`
+              );
+              setShowAuthModal(true);
+            } else {
+              setPendingClaimMemberId(target.id);
+              pendingClaimRef.current = target.id;
+              setShowAuthModal(true);
             }
+          } else {
+            clearPendingClaim();
           }
         }
+        return;
       }
 
-      if (!cancelled && claimMemberId) {
-        const target = hydratedMembers.find((m) => m.id === claimMemberId);
+      // Local preview mode (Supabase not configured)
+      if (!cancelled && initialClaimId) {
+        const target = hydratedMembers.find((m) => m.id === initialClaimId);
         if (target) {
           setCurrentUserId(target.id);
-          await claimMemberProfile({ memberId: target.id, leagueId: joinLeagueId });
-          if (!cancelled) {
-            setToast(`Profile claimed: ${target.gamertag}`);
-            setTimeout(() => setToast(''), 3200);
-          }
+          clearPendingClaim();
+          showToast(`Profile claimed: ${target.gamertag}`);
         }
       }
     };
@@ -630,21 +894,14 @@ export default function App() {
       };
     }
 
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
       if (cancelled) return;
       const authUser = session?.user || null;
       setSupabaseUser(authUser);
       if (!authUser) return;
-      setMembers((currentMembers) => {
-        const linked = resolveMemberForAuthUser(currentMembers, authUser);
-        if (linked) {
-          setCurrentUserId(linked.id);
-          if (!linked.authUserId) {
-            claimMemberProfile({ memberId: linked.id, leagueId: null });
-          }
-        }
-        return currentMembers;
-      });
+      if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'USER_UPDATED') {
+        finalizeAuthenticatedMember(authUser, membersRef.current, pendingClaimRef.current);
+      }
     });
 
     return () => {
@@ -2517,6 +2774,7 @@ export default function App() {
               standings={standings}
               honorsByMemberId={trophyCaseData.honorsByMemberId}
               leagueName={league.name}
+              leagueId={league.id}
               isAdmin={isAdmin}
               isRegisteredUser={isRegisteredUser}
               currentUser={currentUser}
@@ -2531,6 +2789,8 @@ export default function App() {
               onUpdateMemberProfile={handleUpdateMemberProfile}
               onCreateMemberProfile={handleCreateMemberProfile}
               onDeleteMemberProfile={handleDeleteMemberProfile}
+              onUnlinkMemberAccount={handleUnlinkMemberAccount}
+              onCopyClaimLink={handleCopyClaimLink}
             />
           )}
 
@@ -2655,8 +2915,14 @@ export default function App() {
         isLight={isLight}
         surfaceBg={surfaceBg}
         mutedText={mutedText}
+        claimMember={pendingClaimMemberId ? getMember(pendingClaimMemberId) : null}
         onSignIn={handleSupabaseSignIn}
-        onClose={() => setShowAuthModal(false)}
+        onSignUp={handleSupabaseSignUp}
+        onMagicLink={handleSupabaseMagicLink}
+        onOAuthSignIn={handleSupabaseOAuth}
+        onClose={() => {
+          setShowAuthModal(false);
+        }}
       />
     </div>
   );

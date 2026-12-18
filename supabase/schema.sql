@@ -6,6 +6,7 @@ ALTER TABLE IF EXISTS public.members
   ADD COLUMN IF NOT EXISTS first_name text DEFAULT '',
   ADD COLUMN IF NOT EXISTS last_name text DEFAULT '',
   ADD COLUMN IF NOT EXISTS display_name text,
+  ADD COLUMN IF NOT EXISTS email text DEFAULT '',
   ADD COLUMN IF NOT EXISTS role text DEFAULT 'player',
   ADD COLUMN IF NOT EXISTS country text DEFAULT 'SV',
   ADD COLUMN IF NOT EXISTS timezone text DEFAULT 'America/El_Salvador',
@@ -84,6 +85,126 @@ CREATE POLICY "Admins can delete members"
   ON public.members FOR DELETE
   TO authenticated
   USING (public.is_league_admin());
+
+-- 4b. Secure Profile Claiming & Email Auto-Linking RPC Functions
+-- Allows an authenticated player (Google, Discord, Magic Link, or Email/Password)
+-- to securely bind their Supabase account to an unclaimed member profile without
+-- allowing profile hijacking or role escalation.
+CREATE OR REPLACE FUNCTION public.claim_member_profile(target_member_id text)
+RETURNS public.members
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_email text := lower(trim(coalesce(auth.jwt() ->> 'email', '')));
+  v_existing public.members;
+  v_target public.members;
+  v_updated public.members;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Authentication required to claim a profile.';
+  END IF;
+
+  -- Check if caller already owns a member profile
+  SELECT * INTO v_existing
+  FROM public.members
+  WHERE auth_user_id = v_uid
+  LIMIT 1;
+
+  IF FOUND THEN
+    IF v_existing.id::text = target_member_id THEN
+      RETURN v_existing;
+    END IF;
+    RAISE EXCEPTION 'Your account is already linked to another player profile (%).', v_existing.gamertag;
+  END IF;
+
+  -- Locate target member profile
+  SELECT * INTO v_target
+  FROM public.members
+  WHERE id::text = target_member_id
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Player profile not found.';
+  END IF;
+
+  IF v_target.auth_user_id IS NOT NULL THEN
+    RAISE EXCEPTION 'This player profile has already been claimed.';
+  END IF;
+
+  -- If an admin assigned an email to this profile, require an exact email match
+  IF coalesce(trim(v_target.email), '') <> ''
+     AND v_email <> lower(trim(v_target.email)) THEN
+    RAISE EXCEPTION 'This profile is reserved for a different email address. Sign in with the assigned email.';
+  END IF;
+
+  UPDATE public.members
+  SET
+    auth_user_id = v_uid,
+    email = CASE
+      WHEN coalesce(trim(email), '') = '' AND v_email <> '' THEN v_email
+      ELSE email
+    END
+  WHERE id::text = target_member_id
+    AND auth_user_id IS NULL
+  RETURNING * INTO v_updated;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Unable to claim profile. It may have just been claimed by someone else.';
+  END IF;
+
+  RETURN v_updated;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.claim_member_profile(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.claim_member_profile(text) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.auto_link_member_by_email()
+RETURNS public.members
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_email text := lower(trim(coalesce(auth.jwt() ->> 'email', '')));
+  v_existing public.members;
+  v_updated public.members;
+BEGIN
+  IF v_uid IS NULL OR v_email = '' THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT * INTO v_existing
+  FROM public.members
+  WHERE auth_user_id = v_uid
+  LIMIT 1;
+
+  IF FOUND THEN
+    RETURN v_existing;
+  END IF;
+
+  UPDATE public.members
+  SET auth_user_id = v_uid
+  WHERE id = (
+    SELECT id
+    FROM public.members
+    WHERE auth_user_id IS NULL
+      AND lower(trim(coalesce(email, ''))) = v_email
+    LIMIT 1
+  )
+  AND auth_user_id IS NULL
+  RETURNING * INTO v_updated;
+
+  RETURN v_updated;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.auto_link_member_by_email() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.auto_link_member_by_email() TO authenticated;
 
 DROP POLICY IF EXISTS "Admins can create leagues" ON public.leagues;
 CREATE POLICY "Admins can create leagues"

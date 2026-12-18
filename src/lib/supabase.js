@@ -322,6 +322,15 @@ export function isValidE164Phone(value) {
   return /^\+[1-9]\d{6,14}$/.test(value);
 }
 
+export function normalizeEmail(rawEmail) {
+  return String(rawEmail || '').trim().toLowerCase().slice(0, 120);
+}
+
+export function isValidEmail(value) {
+  if (!value) return true; // optional field
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(value).trim());
+}
+
 function sanitizeIsoDate(raw) {
   const value = String(raw || '').trim();
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '';
@@ -585,12 +594,74 @@ export async function signInWithSupabaseEmail(email, password) {
   }
   try {
     const { data, error } = await supabase.auth.signInWithPassword({
-      email: String(email || '').trim(),
+      email: normalizeEmail(email),
       password: String(password || ''),
     });
     return { user: data?.user || null, error, skipped: false };
   } catch (error) {
     return { user: null, error, skipped: false };
+  }
+}
+
+export async function signUpWithSupabaseEmail(email, password, { gamertag = '', redirectTo = '' } = {}) {
+  if (!supabase) {
+    return { user: null, session: null, error: new Error('Supabase is not configured'), skipped: true };
+  }
+  try {
+    const cleanEmail = normalizeEmail(email);
+    const options = {
+      data: gamertag ? { gamertag: String(gamertag).trim() } : {},
+      ...(redirectTo ? { emailRedirectTo: redirectTo } : {}),
+    };
+    const { data, error } = await supabase.auth.signUp({
+      email: cleanEmail,
+      password: String(password || ''),
+      options,
+    });
+    return {
+      user: data?.user || null,
+      session: data?.session || null,
+      error,
+      skipped: false,
+    };
+  } catch (error) {
+    return { user: null, session: null, error, skipped: false };
+  }
+}
+
+export async function signInWithSupabaseMagicLink(email, { redirectTo = '' } = {}) {
+  if (!supabase) {
+    return { error: new Error('Supabase is not configured'), skipped: true };
+  }
+  try {
+    const { error } = await supabase.auth.signInWithOtp({
+      email: normalizeEmail(email),
+      options: redirectTo ? { emailRedirectTo: redirectTo } : undefined,
+    });
+    return { error, skipped: false };
+  } catch (error) {
+    return { error, skipped: false };
+  }
+}
+
+const ALLOWED_OAUTH_PROVIDERS = new Set(['google', 'discord']);
+
+export async function signInWithSupabaseOAuth(provider, { redirectTo = '' } = {}) {
+  if (!supabase) {
+    return { data: null, error: new Error('Supabase is not configured'), skipped: true };
+  }
+  const cleanProvider = String(provider || '').trim().toLowerCase();
+  if (!ALLOWED_OAUTH_PROVIDERS.has(cleanProvider)) {
+    return { data: null, error: new Error('Unsupported sign-in provider'), skipped: false };
+  }
+  try {
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: cleanProvider,
+      options: redirectTo ? { redirectTo } : undefined,
+    });
+    return { data, error, skipped: false };
+  } catch (error) {
+    return { data: null, error, skipped: false };
   }
 }
 
@@ -602,6 +673,16 @@ export async function signOutSupabase() {
   } catch (error) {
     return { error, skipped: false };
   }
+}
+
+function isMissingRpcError(error) {
+  const code = String(error?.code || '');
+  const msg = String(error?.message || '');
+  return (
+    code === '42883' ||
+    code === 'PGRST202' ||
+    /could not find the function|does not exist/i.test(msg)
+  );
 }
 
 export async function claimMemberProfile({ memberId, leagueId }) {
@@ -618,14 +699,76 @@ export async function claimMemberProfile({ memberId, leagueId }) {
       return { data: null, error: sessionError || null, skipped: true };
     }
 
+    // 1. Prefer the secure SECURITY DEFINER RPC (enforces anti-hijacking & bypasses RLS safely)
+    const rpcRes = await supabase.rpc('claim_member_profile', {
+      target_member_id: String(memberId),
+    });
+
+    if (!rpcRes.error && rpcRes.data) {
+      const row = Array.isArray(rpcRes.data) ? rpcRes.data[0] : rpcRes.data;
+      return { data: row ? mapMemberFromDb(row) : null, error: null, skipped: false };
+    }
+
+    // If the RPC exists and intentionally rejected the claim (e.g. email mismatch or already claimed), surface it
+    if (rpcRes.error && !isMissingRpcError(rpcRes.error)) {
+      return { data: null, error: rpcRes.error, skipped: false };
+    }
+
+    // 2. Fallback if supabase/schema.sql hasn't been re-run yet
+    const userEmail = normalizeEmail(user.email || '');
+    const updatePayload = userEmail
+      ? { auth_user_id: user.id, email: userEmail }
+      : { auth_user_id: user.id };
+
     const { data, error } = await supabase
       .from('members')
-      .update({ auth_user_id: user.id })
+      .update(adaptPayloadToObservedColumns('members', updatePayload))
       .eq('id', String(memberId))
       .is('auth_user_id', null)
       .select()
       .maybeSingle();
 
+    return { data: data ? mapMemberFromDb(data) : null, error, skipped: false };
+  } catch (error) {
+    return { data: null, error, skipped: false };
+  }
+}
+
+export async function autoLinkMemberByEmail() {
+  if (!supabase) return { data: null, error: null, skipped: true };
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (!sessionData?.session?.user) {
+      return { data: null, error: null, skipped: true };
+    }
+    const rpcRes = await supabase.rpc('auto_link_member_by_email');
+    if (rpcRes.error) {
+      if (isMissingRpcError(rpcRes.error)) {
+        return { data: null, error: null, skipped: true };
+      }
+      return { data: null, error: rpcRes.error, skipped: false };
+    }
+    const row = Array.isArray(rpcRes.data) ? rpcRes.data[0] : rpcRes.data;
+    return { data: row && row.id ? mapMemberFromDb(row) : null, error: null, skipped: false };
+  } catch (error) {
+    return { data: null, error, skipped: false };
+  }
+}
+
+export async function unlinkMemberAccount(memberId) {
+  if (!memberId) {
+    return { data: null, error: new Error('Missing member ID'), skipped: false };
+  }
+  if (!supabase) {
+    return { data: { id: String(memberId), authUserId: null }, error: null, skipped: true };
+  }
+  try {
+    const { data, error } = await runAdaptiveUpdate(
+      'members',
+      { auth_user_id: null },
+      'id',
+      String(memberId)
+    );
     return { data: data ? mapMemberFromDb(data) : null, error, skipped: false };
   } catch (error) {
     return { data: null, error, skipped: false };
@@ -1049,6 +1192,7 @@ function sanitizeMemberPayload(updates) {
   const displayName = String(updates.displayName || combinedName || gamertag)
     .trim()
     .slice(0, 60);
+  const email = normalizeEmail(updates.email || '');
   const role = updates.role === 'admin' ? 'admin' : 'player';
   const country = ALLOWED_COUNTRIES.has(updates.country) ? updates.country : 'SV';
   const timezone = normalizeTimezone(updates.timezone, country);
@@ -1073,6 +1217,7 @@ function sanitizeMemberPayload(updates) {
     firstName,
     lastName,
     displayName,
+    email,
     role,
     country,
     timezone,
@@ -1093,6 +1238,7 @@ function buildMemberDbPayload(clean) {
     first_name: clean.firstName,
     last_name: clean.lastName,
     display_name: clean.displayName,
+    email: clean.email,
     role: clean.role,
     country: clean.country,
     timezone: clean.timezone,
@@ -1111,6 +1257,13 @@ export async function updateMemberProfile(memberId, updates, previousGamertag = 
   const clean = sanitizeMemberPayload(updates || {});
   if (!clean.gamertag) {
     return { data: null, error: new Error('Gamertag is required'), skipped: false };
+  }
+  if (!isValidEmail(clean.email)) {
+    return {
+      data: null,
+      error: new Error('Please enter a valid email address (e.g. player@gmail.com).'),
+      skipped: false,
+    };
   }
   if (!isValidE164Phone(clean.phone)) {
     return {
@@ -1175,6 +1328,13 @@ export async function createMemberProfile(member) {
   const clean = sanitizeMemberPayload(member || {});
   if (!clean.gamertag) {
     return { data: null, error: new Error('Gamertag is required'), skipped: false };
+  }
+  if (!isValidEmail(clean.email)) {
+    return {
+      data: null,
+      error: new Error('Please enter a valid email address (e.g. player@gmail.com).'),
+      skipped: false,
+    };
   }
   if (!isValidE164Phone(clean.phone)) {
     return {

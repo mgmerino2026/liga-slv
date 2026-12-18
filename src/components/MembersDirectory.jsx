@@ -2,15 +2,19 @@ import React, { useState, useMemo, useRef } from 'react';
 import {
   Camera,
   Check,
+  CheckCircle2,
   Clock,
   Edit3,
   Gamepad2,
+  Link2,
+  Mail,
   MessageSquareQuote,
   Phone,
   Plus,
   Search,
   Shield,
   Trash2,
+  Unlink,
   UserPlus,
   Users,
   X,
@@ -18,7 +22,12 @@ import {
 import Flag from './Flag';
 import WhatsAppIcon from './WhatsAppIcon';
 import { BASE_PLAYER_OVR } from '../lib/stats';
-import { isValidE164Phone, normalizeE164Phone } from '../lib/supabase';
+import {
+  isValidE164Phone,
+  isValidEmail,
+  normalizeE164Phone,
+  normalizeEmail,
+} from '../lib/supabase';
 import {
   TIMEZONE_OPTIONS,
   detectLocalTimezone,
@@ -76,6 +85,7 @@ const EMPTY_DRAFT = {
   firstName: '',
   lastName: '',
   displayName: '',
+  email: '',
   discordUsername: '',
   twitchUsername: '',
   quote: '',
@@ -93,6 +103,7 @@ export function MembersDirectory({
   standings,
   honorsByMemberId = {},
   leagueName = 'Liga Salvadoreña',
+  leagueId = 'lg1',
   isAdmin,
   isRegisteredUser = false,
   currentUser,
@@ -104,6 +115,8 @@ export function MembersDirectory({
   onUpdateMemberProfile,
   onCreateMemberProfile,
   onDeleteMemberProfile,
+  onUnlinkMemberAccount,
+  onCopyClaimLink,
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
@@ -127,12 +140,21 @@ export function MembersDirectory({
           (m.firstName || '').toLowerCase().includes(q) ||
           (m.lastName || '').toLowerCase().includes(q) ||
           (m.displayName || '').toLowerCase().includes(q) ||
+          (isAdmin && (m.email || '').toLowerCase().includes(q)) ||
           (m.platform || '').toLowerCase().includes(q) ||
           (m.discordUsername || '').toLowerCase().includes(q) ||
           (m.twitchUsername || '').toLowerCase().includes(q)
         );
       });
-  }, [members, searchQuery, roleFilter]);
+  }, [members, searchQuery, roleFilter, isAdmin]);
+
+  const buildClaimLink = (memberId) => {
+    const base =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://www.ligaslv.com';
+    return `${base}/?join=${encodeURIComponent(leagueId || 'lg1')}&claim=${encodeURIComponent(memberId)}`;
+  };
 
   const openEditModal = (member) => {
     setFormError('');
@@ -145,6 +167,7 @@ export function MembersDirectory({
       firstName: member.firstName || fallbackNames.firstName,
       lastName: member.lastName || fallbackNames.lastName,
       displayName: member.displayName || '',
+      email: member.email || '',
       discordUsername: member.discordUsername || '',
       twitchUsername: member.twitchUsername || '',
       quote: member.quote || '',
@@ -202,6 +225,16 @@ export function MembersDirectory({
       return;
     }
 
+    const normalizedEmail = normalizeEmail(draft.email);
+    if (!isValidEmail(normalizedEmail)) {
+      setFormError(
+        lang === 'es'
+          ? 'Ingresa un correo electrónico válido (ej. jugador@gmail.com).'
+          : 'Please enter a valid email address (e.g. player@gmail.com).'
+      );
+      return;
+    }
+
     const normalizedPhone = normalizeE164Phone(draft.phone);
     if (!isValidE164Phone(normalizedPhone)) {
       setFormError(
@@ -225,6 +258,7 @@ export function MembersDirectory({
         firstName,
         lastName,
         displayName: fullName || draft.displayName.trim() || trimmedTag,
+        email: normalizedEmail,
         discordUsername: draft.discordUsername.trim().replace(/^@+/, ''),
         twitchUsername: draft.twitchUsername.trim().replace(/^@+/, ''),
         quote: draft.quote.trim(),
@@ -425,6 +459,24 @@ export function MembersDirectory({
                         {isMe && (
                           <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-400 text-[9px] font-black uppercase">
                             {lang === 'es' ? 'Tu Cuenta' : 'You'}
+                          </span>
+                        )}
+                        {isAdmin && (
+                          m.authUserId ? (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[9px] font-bold">
+                              <CheckCircle2 className="w-2.5 h-2.5" />
+                              {lang === 'es' ? 'Vinculado' : 'Claimed'}
+                            </span>
+                          ) : (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[9px] font-bold">
+                              {lang === 'es' ? 'Sin Vincular' : 'Unclaimed'}
+                            </span>
+                          )
+                        )}
+                        {(isAdmin || isMe) && m.email && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-500/15 text-slate-300 text-[9px] font-bold truncate max-w-[180px]">
+                            <Mail className="w-2.5 h-2.5 shrink-0" />
+                            <span className="truncate">{m.email}</span>
                           </span>
                         )}
                         {m.discordUsername && (
@@ -749,6 +801,121 @@ export function MembersDirectory({
                     placeholder="e.g. Merino"
                   />
                 </div>
+              </div>
+
+              {/* Row 2b: Email Address & Account Claim Status */}
+              <div
+                className={`p-3 rounded-xl border space-y-2.5 ${
+                  isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className={`text-[11px] font-bold flex items-center gap-1.5 ${mutedText}`}>
+                    <Mail className="w-3.5 h-3.5 text-emerald-400" />
+                    {lang === 'es'
+                      ? 'Correo Electrónico (Inicio de Sesión / Reclamo)'
+                      : 'Email Address (Account Login & Auto-Claim)'}
+                  </label>
+                  {!editingMember.isNew && (
+                    editingMember.authUserId ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 text-[10px] font-black uppercase">
+                        <CheckCircle2 className="w-3 h-3" />
+                        {lang === 'es' ? 'Cuenta Vinculada' : 'Account Claimed'}
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-400 text-[10px] font-black uppercase">
+                        {lang === 'es' ? 'Sin Vincular' : 'Unclaimed'}
+                      </span>
+                    )
+                  )}
+                </div>
+
+                <input
+                  type="email"
+                  maxLength={120}
+                  value={draft.email}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, email: e.target.value }))}
+                  className={inputClass}
+                  placeholder="player@gmail.com"
+                />
+
+                <p className={`text-[10px] leading-snug ${mutedText}`}>
+                  {lang === 'es'
+                    ? 'Si agregas el correo del jugador (Gmail o Discord), su cuenta se vinculará automáticamente cuando inicie sesión o abra su enlace de reclamo.'
+                    : 'Adding the player’s email (Gmail or Discord email) reserves this profile for them and auto-links their account as soon as they sign in or open their claim link.'}
+                </p>
+
+                {isAdmin && !editingMember.isNew && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {!editingMember.authUserId ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const url = buildClaimLink(editingMember.id);
+                            if (onCopyClaimLink) {
+                              onCopyClaimLink(editingMember, url);
+                            } else {
+                              navigator.clipboard?.writeText(url);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white text-[11px] font-bold transition-colors"
+                        >
+                          <Link2 className="w-3.5 h-3.5" />
+                          {lang === 'es' ? 'Copiar Enlace de Reclamo' : 'Copy Claim Link'}
+                        </button>
+                        {draft.phone && isValidE164Phone(normalizeE164Phone(draft.phone)) && (() => {
+                          const claimUrl = buildClaimLink(editingMember.id);
+                          const msg =
+                            lang === 'es'
+                              ? `¡Hola ${editingMember.gamertag}! Usa este enlace para reclamar tu perfil en ${leagueName} con Google, Discord o tu correo: ${claimUrl}`
+                              : `Hey ${editingMember.gamertag}! Tap this link to claim your ${leagueName} profile using Google, Discord, or Email: ${claimUrl}`;
+                          const waUrl = buildWhatsAppUrl(normalizeE164Phone(draft.phone), msg);
+                          if (!waUrl) return null;
+                          return (
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#25D366]/40 bg-[#25D366]/15 hover:bg-[#25D366]/25 text-[#25D366] text-[11px] font-bold transition-colors"
+                            >
+                              <WhatsAppIcon className="w-3.5 h-3.5" />
+                              {lang === 'es' ? 'Enviar por WhatsApp' : 'Send via WhatsApp'}
+                            </a>
+                          );
+                        })()}
+                      </>
+                    ) : (
+                      onUnlinkMemberAccount &&
+                      editingMember.id !== currentUser?.id &&
+                      editingMember.gamertag?.toLowerCase() !== 'mrmerino' && (
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={async () => {
+                            setSaving(true);
+                            try {
+                              const res = await onUnlinkMemberAccount(editingMember.id);
+                              if (res?.ok) {
+                                setEditingMember((prev) =>
+                                  prev ? { ...prev, authUserId: null } : prev
+                                );
+                              } else if (res?.error) {
+                                setFormError(res.error);
+                              }
+                            } finally {
+                              setSaving(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 text-[11px] font-bold transition-colors"
+                        >
+                          <Unlink className="w-3.5 h-3.5" />
+                          {lang === 'es' ? 'Desvincular Cuenta' : 'Unlink Account'}
+                        </button>
+                      )
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Row 3: Discord & Twitch Usernames */}

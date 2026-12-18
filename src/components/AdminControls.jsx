@@ -1555,54 +1555,90 @@ export function AdminControls({
               </button>
             </div>
 
-            <div className={`p-4 rounded-xl border flex flex-col sm:flex-row items-center gap-4 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
-              <img
-                src={`https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(`https://www.ligaslv.com/?join=${modalLeague.id}`)}`}
-                alt="League Invite QR"
-                className="w-28 h-28 rounded-xl bg-white p-1.5 border border-slate-700 shrink-0"
-              />
-              <div className="space-y-2 text-xs min-w-0">
-                <p className="font-bold">{lang === 'es' ? 'Enlace general de la liga' : 'General League Invite Link'}</p>
-                <p className={`break-all ${mutedText}`}>{`https://www.ligaslv.com/?join=${modalLeague.id}`}</p>
-                <button
-                  onClick={() => {
-                    navigator.clipboard?.writeText(`https://www.ligaslv.com/?join=${modalLeague.id}`);
-                    showToast(lang === 'es' ? 'Enlace copiado!' : 'Invite link copied!');
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold"
-                >
-                  {lang === 'es' ? 'Copiar Enlace' : 'Copy Link'}
-                </button>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <p className={`text-xs font-bold ${mutedText}`}>
-                {lang === 'es' ? 'Enlaces directos para reclamar jugador:' : 'Direct player claim links:'}
-              </p>
-              {members.filter((m) => m.id !== 'm0').map((m) => {
-                const claimUrl = `https://www.ligaslv.com/?join=${modalLeague.id}&claim=${m.id}`;
-                return (
-                  <div
-                    key={m.id}
-                    className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}
-                  >
-                    <span className="font-bold flex items-center gap-1.5">
-                      {m.gamertag} <Flag country={m.country} />
-                    </span>
-                    <button
-                      onClick={() => {
-                        navigator.clipboard?.writeText(claimUrl);
-                        showToast(`${m.gamertag} claim link copied!`);
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white text-[11px] font-bold transition-colors"
-                    >
-                      {lang === 'es' ? 'Copiar Claim' : 'Copy Claim Link'}
-                    </button>
+            {(() => {
+              const shareOrigin =
+                typeof window !== 'undefined' && window.location?.origin
+                  ? window.location.origin
+                  : 'https://www.ligaslv.com';
+              const generalInviteUrl = `${shareOrigin}/?join=${modalLeague.id}`;
+              return (
+                <>
+                  <div className={`p-4 rounded-xl border flex flex-col sm:flex-row items-center gap-4 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
+                    <img
+                      src={`https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(generalInviteUrl)}`}
+                      alt="League Invite QR"
+                      className="w-28 h-28 rounded-xl bg-white p-1.5 border border-slate-700 shrink-0"
+                    />
+                    <div className="space-y-2 text-xs min-w-0">
+                      <p className="font-bold">{lang === 'es' ? 'Enlace general de la liga' : 'General League Invite Link'}</p>
+                      <p className={`break-all ${mutedText}`}>{generalInviteUrl}</p>
+                      <button
+                        onClick={() => {
+                          navigator.clipboard?.writeText(generalInviteUrl);
+                          showToast(lang === 'es' ? 'Enlace copiado!' : 'Invite link copied!');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold"
+                      >
+                        {lang === 'es' ? 'Copiar Enlace' : 'Copy Link'}
+                      </button>
+                    </div>
                   </div>
-                );
-              })}
-            </div>
+
+                  <div className="space-y-2">
+                    <p className={`text-xs font-bold ${mutedText}`}>
+                      {lang === 'es'
+                        ? 'Enlaces directos para reclamar perfil (el jugador inicia sesión con Google, Discord o correo):'
+                        : 'Direct player claim links (player signs in with Google, Discord, or Email to link their profile):'}
+                    </p>
+                    {members.filter((m) => m.id !== 'm0').map((m) => {
+                      const claimUrl = `${shareOrigin}/?join=${modalLeague.id}&claim=${m.id}`;
+                      const isClaimed = Boolean(m.authUserId);
+                      return (
+                        <div
+                          key={m.id}
+                          className={`p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                            <span className="font-bold flex items-center gap-1.5">
+                              {m.gamertag} <Flag country={m.country} />
+                            </span>
+                            {isClaimed ? (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[10px] font-black uppercase">
+                                {lang === 'es' ? 'Vinculado' : 'Claimed'}
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-black uppercase">
+                                {lang === 'es' ? 'Sin Vincular' : 'Unclaimed'}
+                              </span>
+                            )}
+                            {m.email && (
+                              <span className={`text-[10px] truncate max-w-[180px] ${mutedText}`}>
+                                ({m.email})
+                              </span>
+                            )}
+                          </div>
+                          {!isClaimed && (
+                            <button
+                              onClick={() => {
+                                navigator.clipboard?.writeText(claimUrl);
+                                showToast(
+                                  lang === 'es'
+                                    ? `Enlace de reclamo copiado para ${m.gamertag}`
+                                    : `${m.gamertag} claim link copied!`
+                                );
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white text-[11px] font-bold transition-colors"
+                            >
+                              {lang === 'es' ? 'Copiar Claim' : 'Copy Claim Link'}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}
