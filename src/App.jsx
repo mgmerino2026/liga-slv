@@ -336,7 +336,8 @@ const supabase = getSupabaseClient();
 // INITIAL DATA & CONSTANTS
 // ==========================================
 const INITIAL_MEMBERS = [
-  { id: 'm1', gamertag: 'MrMerino', displayName: 'MrMerino (Admin)', role: 'admin', color: '#10b981', rating: 8.6, country: 'US', email: 'mrmerino@ligaslv.com', phone: '', platform: 'PlayStation', platformId: 'MrMerino_SV', discord: 'MrMerino', twitch: 'mrmerino_sv', isLive: false, trophies: 0 },
+  { id: 'm0', gamertag: 'SuperAdmin', displayName: 'Super Admin', role: 'admin', color: '#10b981', rating: 0.0, country: 'US', email: 'mrmerino@ligaslv.com', phone: '', platform: 'PC', platformId: 'SuperAdmin', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm1', gamertag: 'MrMerino', displayName: 'MrMerino (Admin)', role: 'admin', color: '#10b981', rating: 8.6, country: 'US', email: 'melvin.merino@gmail.com', phone: '', platform: 'PlayStation', platformId: 'MrMerino_SV', discord: 'MrMerino', twitch: 'mrmerino_sv', isLive: false, trophies: 0 },
   { id: 'm2', gamertag: 'Chachideras12', displayName: 'Chachi', role: 'player', color: '#3b82f6', rating: 8.1, country: 'US', email: '', phone: '', platform: 'PlayStation', platformId: 'Chachideras12', discord: '', twitch: 'chachideras12', isLive: false, trophies: 0 },
   { id: 'm3', gamertag: 'Menjivar_103', displayName: 'Alberto Menjivar', role: 'player', color: '#8b5cf6', rating: 7.4, country: 'SV', email: '', phone: '', platform: 'Xbox', platformId: 'Menjivar103', discord: '', twitch: '', isLive: false, trophies: 0 },
   { id: 'm4', gamertag: 'whizkaluf0', displayName: 'Stanley Majano', role: 'player', color: '#ec4899', rating: 7.5, country: 'SV', email: '', phone: '', platform: 'PlayStation', platformId: 'whizkaluf0', discord: '', twitch: 'whizkaluf0', isLive: false, trophies: 0 },
@@ -369,7 +370,7 @@ const INITIAL_LEAGUES = [
     twoPartyVerify: true,
     discordWebhook: '',
     status: 'active',
-    memberIds: INITIAL_MEMBERS.map((m) => m.id),
+    memberIds: INITIAL_MEMBERS.filter((m) => m.id !== 'm0').map((m) => m.id),
     teamNames: {
       m1: 'Real Madrid',
       m2: 'FC Barcelona',
@@ -381,35 +382,35 @@ const INITIAL_LEAGUES = [
 
 const DEFAULT_RULES = {
   en: `1. MATCH SETTINGS
-• Game: EA Sports FC 27 (Online Friendlies / 6-minute halves).
-• Speed: Normal • Controls: Any.
-• Both players must check in on Discord 10 minutes before kickoff.
+- Game: EA Sports FC 27 (Online Friendlies / 6-minute halves).
+- Speed: Normal • Controls: Any.
+- Both players must check in on Discord 10 minutes before kickoff.
 
 2. POINTS SYSTEM
-• Win: 3 pts | Draw: 1 pt | Loss: 0 pts | No-Show: -1 pt (if enabled for the league).
-• Tie-breaker: Goal Difference (GD), then Goals For (GF).
+- Win: 3 pts | Draw: 1 pt | Loss: 0 pts | No-Show: -1 pt (if enabled for the league).
+- Tie-breaker: Goal Difference (GD), then Goals For (GF).
 
 3. REPORTING RESULTS
-• Submit your score under "Submit Result & OCR" with a clear screenshot of the final score.
-• When Two-Party Verification is ON, your opponent must confirm the result before it counts in the table.
+- Submit your score under "Submit Result & OCR" with a clear screenshot of the final score.
+- When Two-Party Verification is ON, your opponent must confirm the result before it counts in the table.
 
 4. FAIR PLAY
-• No quitting or stalling. Disconnections are replayed for the remaining time only if proof is provided.`,
+- No quitting or stalling. Disconnections are replayed for the remaining time only if proof is provided.`,
   es: `1. CONFIGURACIÓN DE PARTIDOS
-• Juego: EA Sports FC 27 (Amistosos Online / 6 minutos por tiempo).
-• Velocidad: Normal • Controles: Libres.
-• Ambos jugadores deben confirmar en Discord 10 minutos antes del inicio.
+- Juego: EA Sports FC 27 (Amistosos Online / 6 minutos por tiempo).
+- Velocidad: Normal • Controles: Libres.
+- Ambos jugadores deben confirmar en Discord 10 minutos antes del inicio.
 
 2. SISTEMA DE PUNTOS
-• Victoria: 3 pts | Empate: 1 pt | Derrota: 0 pts | No presentado: -1 pt (si está activo en la liga).
-• Desempate: Diferencia de Goles (DG), luego Goles a Favor (GF).
+- Victoria: 3 pts | Empate: 1 pt | Derrota: 0 pts | No presentado: -1 pt (si está activo en la liga).
+- Desempate: Diferencia de Goles (DG), luego Goles a Favor (GF).
 
 3. ENVÍO DE RESULTADOS
-• Sube el marcador en "Subir Resultado y OCR" con una captura clara del resultado final.
-• Si la Verificación Doble está ACTIVA, tu rival debe confirmar el resultado antes de sumarse a la tabla.
+- Sube el marcador en "Subir Resultado y OCR" con una captura clara del resultado final.
+- Si la Verificación Doble está ACTIVA, tu rival debe confirmar el resultado antes de sumarse a la tabla.
 
 4. JUEGO LIMPIO
-• Prohibido abandonar o perder tiempo. Desconexiones se repiten solo por el tiempo restante con evidencia.`,
+- Prohibido abandonar o perder tiempo. Desconexiones se repiten solo por el tiempo restante con evidencia.`,
 };
 
 const AWARDS_LIST = [
@@ -636,7 +637,6 @@ export default function App() {
       } else if (mRes.error) {
         console.error('Supabase members fetch error:', mRes.error);
       } else if (!mRes.error && (!mRes.data || mRes.data.length === 0)) {
-        // Seed initial 20 members once if table is empty (requires auth/policy)
         const { data: sessionData } = await supabase.auth.getSession();
         if (sessionData?.session) {
           await supabase.from('members').upsert(
@@ -700,6 +700,27 @@ export default function App() {
     return () => listener?.subscription?.unsubscribe();
   }, []);
 
+  // Automatically detect ?join=<leagueId>&claim=<memberId> URL parameters
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const joinId = params.get('join');
+    const claimId = params.get('claim');
+    if (joinId && leagues.some((l) => l.id === joinId)) {
+      setActiveLeagueId(joinId);
+    }
+    if (claimId) {
+      const target = members.find((m) => m.id === claimId);
+      setClaimMemberId(claimId);
+      if (target) {
+        setAuthGamertag(target.gamertag || '');
+        setAuthEmail(target.email || '');
+      }
+      setAuthMode('signup');
+      setAuthError('');
+      setShowAuthModal(true);
+    }
+  }, [members, leagues]);
+
   // Resolve current logged-in member from Supabase Auth user
   const currentUser = useMemo(() => {
     if (!authUser) return null;
@@ -708,9 +729,9 @@ export default function App() {
     const emailLower = (authUser.email || '').toLowerCase();
     const byEmail = members.find((m) => (m.email || '').toLowerCase() === emailLower);
     if (byEmail) return byEmail;
-    // Safety fallback for the league owner account
+    // Safety fallback for the Super Admin account
     if (emailLower === 'mrmerino@ligaslv.com') {
-      return members.find((m) => m.id === 'm1') || null;
+      return members.find((m) => m.id === 'm0') || null;
     }
     return null;
   }, [authUser, members]);
@@ -748,40 +769,7 @@ export default function App() {
     }
     return true;
   };
-} else if (data?.user) {
-          const targetById = claimMemberId ? members.find((m) => m.id === claimMemberId) : null;
-          const tag = authGamertag.trim() || targetById?.gamertag || authEmail.split('@')[0];
-          const existing =
-            targetById ||
-            members.find((m) => m.gamertag.toLowerCase() === tag.toLowerCase());
-          if (existing) {
-            await supabase
-              .from('members')
-              .update({ auth_uid: data.user.id, email: authEmail.trim() })
-              .eq('id', existing.id);
-          } else {
-            const newId = `m_${Date.now()}`;
-            await supabase.from('members').insert({
-              id: newId,
-              auth_uid: data.user.id,
-              gamertag: tag,
-              display_name: tag,
-              role: 'player',
-              country: 'SV',
-              email: authEmail.trim(),
-              color: '#10b981',
-            });
-          }
-          setShowAuthModal(false);
-          setAuthPassword('');
-          setClaimMemberId('');
-          await fetchSupabaseData();
-          showToast(
-            lang === 'es'
-              ? '¡Cuenta reclamada/creada! Revisa tu correo si se requiere confirmación.'
-              : 'Account claimed/created! Check your email if confirmation is enabled.'
-          );
-        }
+
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     if (!supabase) {
@@ -829,10 +817,11 @@ export default function App() {
         if (error) {
           setAuthError(error.message);
         } else if (data?.user) {
-          const tag = authGamertag.trim() || authEmail.split('@')[0];
-          const existing = members.find(
-            (m) => m.gamertag.toLowerCase() === tag.toLowerCase()
-          );
+          const targetById = claimMemberId ? members.find((m) => m.id === claimMemberId) : null;
+          const tag = authGamertag.trim() || targetById?.gamertag || authEmail.split('@')[0];
+          const existing =
+            targetById ||
+            members.find((m) => m.gamertag.toLowerCase() === tag.toLowerCase());
           if (existing) {
             await supabase
               .from('members')
@@ -853,11 +842,12 @@ export default function App() {
           }
           setShowAuthModal(false);
           setAuthPassword('');
+          setClaimMemberId('');
           await fetchSupabaseData();
           showToast(
             lang === 'es'
-              ? 'Cuenta creada. Revisa tu correo si se requiere confirmación.'
-              : 'Account created! Check your email if confirmation is enabled.'
+              ? '¡Cuenta reclamada/creada! Revisa tu correo si se requiere confirmación.'
+              : 'Account claimed/created! Check your email if confirmation is enabled.'
           );
         }
       }
@@ -1439,7 +1429,7 @@ export default function App() {
       discord: editDiscord.trim().replace(/^@/, ''),
       twitch: editTwitch.trim().replace(/^@/, ''),
       isLive: editIsLive,
-      ...(isAdmin ? { role: editProfileId === 'm1' ? 'admin' : editRole } : {}),
+      ...(isAdmin ? { role: editProfileId === 'm0' ? 'admin' : editRole } : {}),
     };
     setMembers((prev) => prev.map((m) => (m.id === editProfileId ? { ...m, ...updatedFields } : m)));
     if (supabase) {
@@ -2128,7 +2118,7 @@ export default function App() {
           <form onClick={(e) => e.stopPropagation()} onSubmit={handleAuthSubmit} className={`w-full max-w-md p-6 rounded-2xl border space-y-4 ${surfaceBg}`}>
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-black">
-                {authMode === 'login' ? (lang === 'es' ? 'Iniciar Sesión' : 'Sign In') : (lang === 'es' ? 'Crear Cuenta' : 'Create Account')}
+                {authMode === 'login' ? (lang === 'es' ? 'Iniciar Sesión' : 'Sign In') : (lang === 'es' ? 'Crear Cuenta / Reclamar' : 'Create Account / Claim')}
               </h3>
               <button type="button" onClick={() => setShowAuthModal(false)} className="p-1.5 rounded-lg hover:bg-slate-800"><X className="w-5 h-5" /></button>
             </div>
@@ -2138,47 +2128,40 @@ export default function App() {
                 : 'Supabase: NOT Connected (Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY)'}
             </p>
             {authError && <p className="text-xs font-semibold text-rose-400 bg-rose-500/10 p-2.5 rounded-lg">{authError}</p>}
-            {/* INVITE MODAL */}
-      {inviteLeague && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className={`w-full max-w-sm p-6 rounded-2xl border space-y-4 text-center ${surfaceBg}`}>
-            <h3 className="text-lg font-black">Invite Players</h3>
-            <img src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(`${window.location.origin}/?join=${inviteLeague.id}`)}`} alt="QR" className="mx-auto rounded-xl bg-white p-2" />
-            <button onClick={() => copyInviteLink(inviteLeague.id)} className="flex items-center justify-center gap-1.5 w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">
-              <Copy className="w-4 h-4" /> Copy Invite Link
-            </button>
-            <div className="text-left space-y-1.5 pt-2 border-t border-slate-800/40">
-              <p className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
-                {lang === 'es' ? 'Copiar enlace de reclamo directo' : 'Copy Direct Claim Link'}
-              </p>
-              <div className="max-h-36 overflow-y-auto space-y-1">
-                {members
-                  .filter((m) => m.id !== 'm0' && !m.authUid)
-                  .map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => {
-                        const url = `${window.location.origin}/?join=${inviteLeague.id}&claim=${m.id}`;
-                        navigator.clipboard?.writeText(url).catch(() => {});
-                        showToast(lang === 'es' ? `Enlace copiado para ${m.gamertag}` : `Claim link copied for ${m.gamertag}`);
-                      }}
-                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border border-slate-800 hover:bg-slate-800/60 text-xs"
-                    >
-                      <span className="truncate font-semibold">{m.gamertag}</span>
-                      <Copy className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    </button>
-                  ))}
-              </div>
-            </div>
-            <button onClick={() => setInviteLeagueId(null)} className="w-full py-2 rounded-xl bg-slate-700 text-white text-xs font-bold">Close</button>
-          </div>
-        </div>
-      )}
-              <div>
-                <label className="block text-xs font-semibold mb-1">Gamertag (matches roster if claiming)</label>
-                <input required type="text" value={authGamertag} onChange={(e) => setAuthGamertag(e.target.value)} placeholder="e.g. Brioso" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
+            {authMode === 'signup' && (
+              <>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">
+                    {lang === 'es' ? 'Reclamar Jugador Existente (Opcional)' : 'Claim Pre-Created Player (Optional)'}
+                  </label>
+                  <select
+                    value={claimMemberId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setClaimMemberId(id);
+                      const target = members.find((m) => m.id === id);
+                      if (target) {
+                        setAuthGamertag(target.gamertag || '');
+                        if (target.email) setAuthEmail(target.email);
+                      }
+                    }}
+                    className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
+                  >
+                    <option value="">{lang === 'es' ? '-- Nuevo jugador --' : '-- New player --'}</option>
+                    {members
+                      .filter((m) => m.id !== 'm0' && !m.authUid)
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.gamertag} ({m.displayName})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Gamertag (matches roster if claiming)</label>
+                  <input required type="text" value={authGamertag} onChange={(e) => setAuthGamertag(e.target.value)} placeholder="e.g. Brioso" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+                </div>
+              </>
             )}
             <div>
               <label className="block text-xs font-semibold mb-1">Email</label>
@@ -2189,10 +2172,10 @@ export default function App() {
               <input required type="password" minLength={6} value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
             </div>
             <button disabled={authLoading} type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm disabled:opacity-50">
-              {authLoading ? '...' : authMode === 'login' ? 'Sign In' : 'Sign Up'}
+              {authLoading ? '...' : authMode === 'login' ? 'Sign In' : 'Sign Up / Claim'}
             </button>
             <button type="button" onClick={() => { setAuthMode(authMode === 'login' ? 'signup' : 'login'); setAuthError(''); }} className={`w-full text-xs font-semibold ${mutedText} hover:underline`}>
-              {authMode === 'login' ? 'Need an account? Sign up' : 'Already have an account? Sign in'}
+              {authMode === 'login' ? 'Need an account? Sign up / Claim' : 'Already have an account? Sign in'}
             </button>
           </form>
         </div>
@@ -2295,7 +2278,7 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       const filteredIds = members
-                        .filter((m) => newLeagueLocationFilter === 'all' || m.country === newLeagueLocationFilter)
+                        .filter((m) => m.id !== 'm0' && (newLeagueLocationFilter === 'all' || m.country === newLeagueLocationFilter))
                         .map((m) => m.id);
                       const cap = Number(newLeagueMaxClubs) || 10;
                       setNewLeagueSelectedIds((prev) => {
@@ -2318,7 +2301,7 @@ export default function App() {
               </div>
               <div className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto p-2 rounded-xl border border-slate-800">
                 {members
-                  .filter((m) => newLeagueLocationFilter === 'all' || m.country === newLeagueLocationFilter)
+                  .filter((m) => m.id !== 'm0' && (newLeagueLocationFilter === 'all' || m.country === newLeagueLocationFilter))
                   .map((m) => {
                     const checked = newLeagueSelectedIds.includes(m.id);
                     return (
@@ -2359,7 +2342,7 @@ export default function App() {
               <button onClick={() => setManageLeagueId(null)} className="p-1.5 rounded-lg hover:bg-slate-800"><X className="w-5 h-5" /></button>
             </div>
             <div className="space-y-2">
-              {members.map((m) => {
+              {members.filter((m) => m.id !== 'm0').map((m) => {
                 const active = managedLeague.memberIds.includes(m.id);
                 return (
                   <div key={m.id} className="p-2.5 rounded-xl border border-slate-800 flex items-center justify-between gap-2">
@@ -2411,18 +2394,6 @@ export default function App() {
                   ))}
               </div>
             </div>
-            <button onClick={() => setInviteLeagueId(null)} className="w-full py-2 rounded-xl bg-slate-700 text-white text-xs font-bold">Close</button>
-          </div>
-        </div>
-      )}
-      {inviteLeague && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className={`w-full max-w-sm p-6 rounded-2xl border space-y-4 text-center ${surfaceBg}`}>
-            <h3 className="text-lg font-black">Invite Players</h3>
-            <img src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(`${window.location.origin}/?join=${inviteLeague.id}`)}`} alt="QR" className="mx-auto rounded-xl bg-white p-2" />
-            <button onClick={() => copyInviteLink(inviteLeague.id)} className="flex items-center justify-center gap-1.5 w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">
-              <Copy className="w-4 h-4" /> Copy Invite Link
-            </button>
             <button onClick={() => setInviteLeagueId(null)} className="w-full py-2 rounded-xl bg-slate-700 text-white text-xs font-bold">Close</button>
           </div>
         </div>
@@ -2575,7 +2546,7 @@ export default function App() {
                 {lang === 'es' ? 'En vivo ahora' : 'LIVE now'}
               </label>
             </div>
-            {isAdmin && editProfileId !== 'm1' && (
+            {isAdmin && editProfileId !== 'm0' && (
               <div>
                 <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Rol de Usuario' : 'User Role'}</label>
                 <select
