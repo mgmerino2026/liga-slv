@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import Flag from './Flag';
+import WhatsAppIcon from './WhatsAppIcon';
 import { isValidE164Phone, normalizeE164Phone } from '../lib/supabase';
 import {
   TIMEZONE_OPTIONS,
@@ -23,6 +24,7 @@ import {
   getShortTimezoneLabel,
   normalizeTimezone,
 } from '../lib/timezones';
+import { buildLeagueWhatsAppMessage, buildWhatsAppUrl } from '../lib/whatsapp';
 
 const COLOR_PRESETS = [
   '#10b981',
@@ -89,7 +91,9 @@ export function MembersDirectory({
   members,
   standings,
   honorsByMemberId = {},
+  leagueName = 'Liga Salvadoreña',
   isAdmin,
+  isRegisteredUser = false,
   currentUser,
   lang,
   isLight,
@@ -549,13 +553,47 @@ export function MembersDirectory({
                       </span>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onInspectMember(m.id)}
-                    className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300"
-                  >
-                    {lang === 'es' ? 'Ver Estadísticas →' : 'View Stats →'}
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {isRegisteredUser && !isMe && m.phone && (() => {
+                      const waUrl = buildWhatsAppUrl(
+                        m.phone,
+                        buildLeagueWhatsAppMessage({
+                          targetGamertag: m.gamertag,
+                          leagueName,
+                          lang,
+                        })
+                      );
+                      if (!waUrl) return null;
+                      return (
+                        <a
+                          href={waUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          title={
+                            lang === 'es'
+                              ? `Enviar WhatsApp a ${m.gamertag} (${m.phone})`
+                              : `Message ${m.gamertag} on WhatsApp (${m.phone})`
+                          }
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                            isLight
+                              ? 'bg-[#128C7E]/12 hover:bg-[#128C7E]/20 border-[#128C7E]/35 text-[#0d6e62]'
+                              : 'bg-[#25D366]/15 hover:bg-[#25D366]/25 border-[#25D366]/35 text-[#25D366]'
+                          }`}
+                        >
+                          <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
+                          <span>WhatsApp</span>
+                        </a>
+                      );
+                    })()}
+                    <button
+                      type="button"
+                      onClick={() => onInspectMember(m.id)}
+                      className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300"
+                    >
+                      {lang === 'es' ? 'Ver Estadísticas →' : 'View Stats →'}
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>

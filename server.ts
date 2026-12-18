@@ -10,6 +10,7 @@ if (fs.existsSync('.env.local')) {
 dotenv.config();
 import { analyzeMatchScreenshot } from './server/geminiOcr.js';
 import { extractClientIp } from './server/clientIp.js';
+import { getEaTeamSquad, getEaTeamsCatalog } from './server/eaTeams.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -44,6 +45,20 @@ async function startServer() {
       awayClub,
       game,
     });
+    res.status(result.status).json(result.body);
+  });
+
+  app.get('/api/fc-teams', async (req, res) => {
+    const teamId = req.query?.teamId;
+    if (teamId) {
+      const result = await getEaTeamSquad(String(teamId));
+      res.status(result.status).json(result.body);
+      return;
+    }
+    const leagueId = String(req.query?.leagueId || '');
+    const gender = String(req.query?.gender ?? '0');
+    const refresh = req.query?.refresh === '1';
+    const result = await getEaTeamsCatalog({ leagueId, gender, refresh });
     res.status(result.status).json(result.body);
   });
 

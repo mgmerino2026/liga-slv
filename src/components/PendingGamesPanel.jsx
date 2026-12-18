@@ -57,8 +57,12 @@ export function PendingGamesPanel({
     return myPendingMatches.filter((mt) => mt.submittedBy === currentUser.gamertag);
   }, [myPendingMatches, currentUser]);
 
-  const showAllLeague = scope === 'all' || !currentUser;
+  const showAllLeague = scope === 'all';
   const totalMyPending = myPendingMatches.length + myUnplayedFixtures.length;
+
+  if (!isRegisteredUser || !currentUser) {
+    return null;
+  }
 
   if (totalMyPending === 0 && pendingMatches.length === 0) {
     return null;

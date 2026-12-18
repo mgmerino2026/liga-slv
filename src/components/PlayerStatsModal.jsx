@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Award, BarChart3, Camera, Check, Shield, Trash2, X } from 'lucide-react';
 import Flag from './Flag';
+import WhatsAppIcon from './WhatsAppIcon';
 import { AWARDS_LIST } from '../data/seed';
 import { computePlayerDetailedStats } from '../lib/stats';
 import { getShortTimezoneLabel } from '../lib/timezones';
+import { buildLeagueWhatsAppMessage, buildWhatsAppUrl } from '../lib/whatsapp';
 
 export function PlayerStatsModal({
   member,
@@ -20,6 +22,8 @@ export function PlayerStatsModal({
   isLight,
   surfaceBg,
   mutedText,
+  currentUser = null,
+  isRegisteredUser = false,
   canEditAvatar,
   onUpdateAvatar,
   onViewProof,
@@ -70,6 +74,18 @@ export function PlayerStatsModal({
 
   const displayedAvatar = avatarPreview || member.avatarUrl || '';
   const isMemberAdmin = member.role === 'admin' || member.id === 'm1';
+  const isViewingSelf = Boolean(currentUser && currentUser.id === member.id);
+  const whatsAppUrl =
+    isRegisteredUser && member.phone
+      ? buildWhatsAppUrl(
+          member.phone,
+          buildLeagueWhatsAppMessage({
+            targetGamertag: member.gamertag,
+            leagueName: league?.name || 'Liga Salvadoreña',
+            lang,
+          })
+        )
+      : '';
 
   const handleAvatarFileChange = (e) => {
     const file = e.target.files?.[0];
@@ -187,7 +203,7 @@ export function PlayerStatsModal({
           {(member.timezone ||
             member.discordUsername ||
             member.twitchUsername ||
-            (canEditAvatar && member.phone)) && (
+            (isRegisteredUser && member.phone)) && (
             <div className="flex flex-wrap items-center justify-center gap-2 text-[11px]">
               {member.timezone && (
                 <span className="px-2.5 py-1 rounded-lg bg-sky-500/25 border border-sky-400/30 text-sky-100 font-bold">
@@ -209,7 +225,20 @@ export function PlayerStatsModal({
                   Twitch: {member.twitchUsername}
                 </a>
               )}
-              {canEditAvatar && member.phone && (
+              {isRegisteredUser && member.phone && whatsAppUrl && !isViewingSelf && (
+                <a
+                  href={whatsAppUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1ebe5d] text-slate-950 font-extrabold shadow-md transition-colors"
+                >
+                  <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {lang === 'es' ? 'WhatsApp' : 'WhatsApp'} · {member.phone}
+                  </span>
+                </a>
+              )}
+              {isRegisteredUser && member.phone && isViewingSelf && (
                 <span className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/20 text-emerald-100 font-bold">
                   Tel: {member.phone}
                 </span>

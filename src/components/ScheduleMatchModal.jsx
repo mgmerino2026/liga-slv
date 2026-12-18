@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Calendar, Check, Clock, X } from 'lucide-react';
 import Flag from './Flag';
+import WhatsAppIcon from './WhatsAppIcon';
 import {
   detectLocalTimezone,
   formatDateTimeInTimezone,
@@ -9,6 +10,7 @@ import {
   localDateTimeToUtcIso,
   normalizeTimezone,
 } from '../lib/timezones';
+import { buildLeagueWhatsAppMessage, buildWhatsAppUrl } from '../lib/whatsapp';
 
 export function ScheduleMatchModal({
   fixture,
@@ -117,6 +119,50 @@ export function ScheduleMatchModal({
               {awayMember && <Flag country={awayMember.country} />}
               <span>• {lang === 'es' ? `Jornada ${fixture.gw}` : `Matchday ${fixture.gw}`}</span>
             </p>
+            {(() => {
+              const targets = [homeMember, awayMember].filter(
+                (p) => p && p.phone && (!currentUser || p.id !== currentUser.id)
+              );
+              const links = targets
+                .map((p) => ({
+                  member: p,
+                  url: buildWhatsAppUrl(
+                    p.phone,
+                    buildLeagueWhatsAppMessage({
+                      targetGamertag: p.gamertag,
+                      leagueName: league?.name || 'Liga Salvadoreña',
+                      matchday: fixture.gw,
+                      lang,
+                    })
+                  ),
+                }))
+                .filter((item) => Boolean(item.url));
+              if (links.length === 0) return null;
+              return (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {links.map(({ member: target, url }) => (
+                    <a
+                      key={target.id}
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
+                        isLight
+                          ? 'bg-[#128C7E]/12 hover:bg-[#128C7E]/20 border-[#128C7E]/35 text-[#0d6e62]'
+                          : 'bg-[#25D366]/15 hover:bg-[#25D366]/25 border-[#25D366]/35 text-[#25D366]'
+                      }`}
+                    >
+                      <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {lang === 'es'
+                          ? `WhatsApp a ${target.gamertag}`
+                          : `WhatsApp ${target.gamertag}`}
+                      </span>
+                    </a>
+                  ))}
+                </div>
+              );
+            })()}
           </div>
           <button
             type="button"

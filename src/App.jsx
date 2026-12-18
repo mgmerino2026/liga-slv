@@ -22,6 +22,7 @@ import Sidebar from './components/Sidebar';
 import StandingsTable from './components/StandingsTable';
 import SubmitResultView from './components/SubmitResultView';
 import SubmittedMatchesReview from './components/SubmittedMatchesReview';
+import TeamsDraftView from './components/TeamsDraftView';
 import TournamentBracketView from './components/TournamentBracketView';
 import TrophyCaseView from './components/TrophyCaseView';
 import {
@@ -51,6 +52,7 @@ import {
   isSupabaseConfigured,
   sanitizeProofUrl,
   saveLeagueFixtures,
+  saveLeagueRoster,
   saveLeagueSettings,
   signInWithSupabaseEmail,
   signOutSupabase,
@@ -619,14 +621,12 @@ export default function App() {
   }, [unplayedFixtures, fixturePlayerFilter]);
 
   const myNextFixture = useMemo(() => {
-    if (currentUser) {
-      const mine = unplayedFixtures.find(
-        (fx) => fx.homeId === currentUser.id || fx.awayId === currentUser.id
-      );
-      if (mine) return mine;
-    }
-    return unplayedFixtures[0] || null;
-  }, [unplayedFixtures, currentUser]);
+    if (!isRegisteredUser || !currentUser) return null;
+    const mine = unplayedFixtures.find(
+      (fx) => fx.homeId === currentUser.id || fx.awayId === currentUser.id
+    );
+    return mine || null;
+  }, [unplayedFixtures, currentUser, isRegisteredUser]);
 
   const standings = useMemo(
     () => computeLeagueStandings(league, matches, members),
@@ -729,6 +729,41 @@ export default function App() {
         : lang === 'es'
           ? `¡${targetLeague.name} marcada como completada!`
           : `${targetLeague.name} marked as completed!`
+    );
+    return true;
+  };
+
+  const handleSaveDraftedTeams = async (teamNamesPatch) => {
+    if (!isAdmin || !league || !teamNamesPatch || typeof teamNamesPatch !== 'object') {
+      return false;
+    }
+    const mergedTeamNames = {
+      ...league.teamNames,
+      ...teamNamesPatch,
+    };
+    const previousLeagues = leagues;
+    setLeagues((prev) =>
+      prev.map((lg) =>
+        lg.id === league.id ? { ...lg, teamNames: mergedTeamNames } : lg
+      )
+    );
+
+    const { error } = await saveLeagueRoster(
+      league.id,
+      league.memberIds,
+      mergedTeamNames
+    );
+    if (error) {
+      setLeagues(previousLeagues);
+      showToast(formatSupabaseError(error, lang));
+      return false;
+    }
+
+    const updatedCount = Object.keys(teamNamesPatch).length;
+    showToast(
+      lang === 'es'
+        ? `${updatedCount} equipos sorteados guardados en ${league.name}.`
+        : `Saved ${updatedCount} drafted clubs to ${league.name}!`
     );
     return true;
   };
@@ -1437,83 +1472,110 @@ export default function App() {
                 </div>
 
                 <div className={`p-5 rounded-2xl border ${surfaceBg}`}>
-                  <p className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
-                    {lang === 'es' ? 'Mi Próximo Partido' : 'My Next Fixture'}
-                  </p>
-                  {myNextFixture ? (
-                    <div className="mt-3 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-sm font-black truncate">
-                          {getMember(myNextFixture.homeId)?.gamertag}{' '}
-                          <span className={`font-normal ${mutedText}`}>vs</span>{' '}
-                          {getMember(myNextFixture.awayId)?.gamertag}
+                  {!isRegisteredUser ? (
+                    <div className="h-full flex flex-col justify-between gap-3">
+                      <div>
+                        <p className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
+                          {lang === 'es' ? 'Acceso de Jugador' : 'Player Access'}
                         </p>
-                        <p className={`text-[11px] ${mutedText}`}>
+                        <p className={`mt-2 text-xs leading-relaxed ${mutedText}`}>
                           {lang === 'es'
-                            ? `Jornada ${myNextFixture.gw}`
-                            : `Matchday ${myNextFixture.gw}`}{' '}
-                          •{' '}
-                          {myNextFixture.scheduledAt
-                            ? formatDateTimeInTimezone(
-                                myNextFixture.scheduledAt,
-                                viewerTimezone,
-                                lang
-                              )
-                            : myNextFixture.date}
+                            ? 'Inicia sesión para ver tus partidos pendientes, programar horarios y subir resultados.'
+                            : 'Sign in to view pending fixtures, schedule matches, and submit scores.'}
                         </p>
-                        {myNextFixture.scheduledAt && (
-                          <span
-                            className={`mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
-                              myNextFixture.scheduleStatus === 'confirmed'
-                                ? 'bg-emerald-500/15 text-emerald-400'
-                                : 'bg-amber-500/15 text-amber-400'
-                            }`}
-                          >
-                            <Clock className="w-2.5 h-2.5" />
-                            {myNextFixture.scheduleStatus === 'confirmed'
-                              ? lang === 'es'
-                                ? 'Confirmado'
-                                : 'Confirmed'
-                              : lang === 'es'
-                                ? 'Horario Propuesto'
-                                : 'Time Proposed'}
-                          </span>
-                        )}
                       </div>
-                      {isRegisteredUser && (
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {canScheduleFixture(myNextFixture) && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenScheduleFixture(myNextFixture)}
-                              className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
-                                isLight
-                                  ? 'border-slate-300 hover:bg-slate-100'
-                                  : 'border-slate-700 hover:bg-slate-800'
-                              }`}
-                            >
-                              {myNextFixture.scheduledAt
-                                ? lang === 'es'
-                                  ? 'Horario'
-                                  : 'Time'
-                                : lang === 'es'
-                                  ? 'Programar'
-                                  : 'Schedule'}
-                            </button>
-                          )}
-                          <button
-                            onClick={() => openSubmitForFixture(myNextFixture)}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
-                          >
-                            {lang === 'es' ? 'Enviar' : 'Submit'}
-                          </button>
-                        </div>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isSupabaseConfigured
+                            ? setShowAuthModal(true)
+                            : setCurrentUserId('m1')
+                        }
+                        className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors"
+                      >
+                        <LogIn className="w-3.5 h-3.5" />
+                        {lang === 'es' ? 'Iniciar Sesión' : 'Sign In'}
+                      </button>
                     </div>
                   ) : (
-                    <p className={`mt-3 text-xs ${mutedText}`}>
-                      {lang === 'es' ? '¡Todos los partidos completados!' : 'All fixtures completed!'}
-                    </p>
+                    <>
+                      <p className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
+                        {lang === 'es' ? 'Mi Próximo Partido' : 'My Next Fixture'}
+                      </p>
+                      {myNextFixture ? (
+                        <div className="mt-3 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-black truncate">
+                              {getMember(myNextFixture.homeId)?.gamertag}{' '}
+                              <span className={`font-normal ${mutedText}`}>vs</span>{' '}
+                              {getMember(myNextFixture.awayId)?.gamertag}
+                            </p>
+                            <p className={`text-[11px] ${mutedText}`}>
+                              {lang === 'es'
+                                ? `Jornada ${myNextFixture.gw}`
+                                : `Matchday ${myNextFixture.gw}`}{' '}
+                              •{' '}
+                              {myNextFixture.scheduledAt
+                                ? formatDateTimeInTimezone(
+                                    myNextFixture.scheduledAt,
+                                    viewerTimezone,
+                                    lang
+                                  )
+                                : myNextFixture.date}
+                            </p>
+                            {myNextFixture.scheduledAt && (
+                              <span
+                                className={`mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                                  myNextFixture.scheduleStatus === 'confirmed'
+                                    ? 'bg-emerald-500/15 text-emerald-400'
+                                    : 'bg-amber-500/15 text-amber-400'
+                                }`}
+                              >
+                                <Clock className="w-2.5 h-2.5" />
+                                {myNextFixture.scheduleStatus === 'confirmed'
+                                  ? lang === 'es'
+                                    ? 'Confirmado'
+                                    : 'Confirmed'
+                                  : lang === 'es'
+                                    ? 'Horario Propuesto'
+                                    : 'Time Proposed'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {canScheduleFixture(myNextFixture) && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenScheduleFixture(myNextFixture)}
+                                className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
+                                  isLight
+                                    ? 'border-slate-300 hover:bg-slate-100'
+                                    : 'border-slate-700 hover:bg-slate-800'
+                                }`}
+                              >
+                                {myNextFixture.scheduledAt
+                                  ? lang === 'es'
+                                    ? 'Horario'
+                                    : 'Time'
+                                  : lang === 'es'
+                                    ? 'Programar'
+                                    : 'Schedule'}
+                              </button>
+                            )}
+                            <button
+                              onClick={() => openSubmitForFixture(myNextFixture)}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                            >
+                              {lang === 'es' ? 'Enviar' : 'Submit'}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className={`mt-3 text-xs ${mutedText}`}>
+                          {lang === 'es' ? '¡Todos los partidos completados!' : 'All fixtures completed!'}
+                        </p>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -1541,27 +1603,30 @@ export default function App() {
                 />
               )}
 
-              {/* Account-Aware Pending Games Review Panel */}
-              <PendingGamesPanel
-                currentUser={currentUser}
-                isAdmin={isAdmin}
-                isRegisteredUser={isRegisteredUser}
-                pendingMatches={pendingMatches}
-                unplayedFixtures={unplayedFixtures}
-                getMember={getMember}
-                viewerTimezone={viewerTimezone}
-                lang={lang}
-                isLight={isLight}
-                surfaceBg={surfaceBg}
-                mutedText={mutedText}
-                onViewProof={(mt) => openProofViewer(mt, pendingMatches)}
-                onConfirmMatch={handleConfirmMatch}
-                onEditMatch={isAdmin ? setEditingMatch : undefined}
-                onOpenSubmitForFixture={openSubmitForFixture}
-                onOpenScheduleFixture={handleOpenScheduleFixture}
-              />
+              {/* Account-Aware Pending Games Review Panel (Signed-in players only) */}
+              {isRegisteredUser && (
+                <PendingGamesPanel
+                  currentUser={currentUser}
+                  isAdmin={isAdmin}
+                  isRegisteredUser={isRegisteredUser}
+                  pendingMatches={pendingMatches}
+                  unplayedFixtures={unplayedFixtures}
+                  getMember={getMember}
+                  viewerTimezone={viewerTimezone}
+                  lang={lang}
+                  isLight={isLight}
+                  surfaceBg={surfaceBg}
+                  mutedText={mutedText}
+                  onViewProof={(mt) => openProofViewer(mt, pendingMatches)}
+                  onConfirmMatch={handleConfirmMatch}
+                  onEditMatch={isAdmin ? setEditingMatch : undefined}
+                  onOpenSubmitForFixture={openSubmitForFixture}
+                  onOpenScheduleFixture={handleOpenScheduleFixture}
+                />
+              )}
 
-              {/* Upcoming Fixtures */}
+              {/* Upcoming Fixtures (Signed-in players only) */}
+              {isRegisteredUser && (
               <div className={`p-5 rounded-2xl border space-y-4 ${surfaceBg}`}>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h2 className="font-bold text-base flex items-center gap-2">
@@ -1700,6 +1765,7 @@ export default function App() {
                   </div>
                 )}
               </div>
+              )}
 
               {/* Submitted Matches & Proof / Media Review */}
               <SubmittedMatchesReview
@@ -1913,7 +1979,9 @@ export default function App() {
               members={members}
               standings={standings}
               honorsByMemberId={trophyCaseData.honorsByMemberId}
+              leagueName={league.name}
               isAdmin={isAdmin}
+              isRegisteredUser={isRegisteredUser}
               currentUser={currentUser}
               lang={lang}
               isLight={isLight}
@@ -1926,6 +1994,21 @@ export default function App() {
               onUpdateMemberProfile={handleUpdateMemberProfile}
               onCreateMemberProfile={handleCreateMemberProfile}
               onDeleteMemberProfile={handleDeleteMemberProfile}
+            />
+          )}
+
+          {/* ==================== EA FC TEAMS & DRAFT WHEEL TAB ==================== */}
+          {activeTab === 'teams' && (
+            <TeamsDraftView
+              league={league}
+              members={members}
+              isAdmin={isAdmin}
+              onSaveDraftedTeams={handleSaveDraftedTeams}
+              showToast={showToast}
+              lang={lang}
+              isLight={isLight}
+              surfaceBg={surfaceBg}
+              mutedText={mutedText}
             />
           )}
         </main>
@@ -1951,6 +2034,8 @@ export default function App() {
         isLight={isLight}
         surfaceBg={surfaceBg}
         mutedText={mutedText}
+        currentUser={currentUser}
+        isRegisteredUser={isRegisteredUser}
         canEditAvatar={Boolean(currentUser && (isAdmin || currentUser.id === inspectMemberId))}
         onUpdateAvatar={handleUpdateMemberAvatar}
         onViewProof={(mt) => openProofViewer(mt, completedLeagueMatches)}

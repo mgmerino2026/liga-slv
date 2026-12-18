@@ -124,6 +124,7 @@ export function SubmittedMatchesReview({
   // Base set of matches scoped to the selected league(s)
   const scopedMatches = useMemo(() => {
     const list = (matches || []).filter((mt) => {
+      if (!isRegisteredUser && mt.status !== 'approved') return false;
       if (mode === 'tab') {
         if (!accessibleLeagueIds.has(mt.leagueId)) return false;
         if (effectiveLeagueFilter === 'all_my_leagues') return true;
@@ -140,7 +141,7 @@ export function SubmittedMatchesReview({
       if (dateCmp !== 0) return dateCmp;
       return (Number(b.gw) || 0) - (Number(a.gw) || 0);
     });
-  }, [matches, mode, accessibleLeagueIds, effectiveLeagueFilter]);
+  }, [matches, mode, isRegisteredUser, accessibleLeagueIds, effectiveLeagueFilter]);
 
   const counts = useMemo(() => {
     let approved = 0;
@@ -235,10 +236,14 @@ export function SubmittedMatchesReview({
                 id: 'approved',
                 label: lang === 'es' ? `Aprobados (${counts.approved})` : `Approved (${counts.approved})`,
               },
-              {
-                id: 'pending',
-                label: lang === 'es' ? `Pendientes (${counts.pending})` : `Pending (${counts.pending})`,
-              },
+              ...(isRegisteredUser
+                ? [
+                    {
+                      id: 'pending',
+                      label: lang === 'es' ? `Pendientes (${counts.pending})` : `Pending (${counts.pending})`,
+                    },
+                  ]
+                : []),
             ].map((pill) => (
               <button
                 key={pill.id}

@@ -11,6 +11,7 @@ import {
   BookOpen,
   Film,
   Palette,
+  Dices,
 } from 'lucide-react';
 import { APP_THEMES, getThemeConfig } from '../lib/themes';
 
@@ -70,34 +71,38 @@ export function Sidebar({
           </div>
         </div>
 
-        {/* Compact mobile quick controls (Theme & Language) */}
+        {/* Mobile quick controls (Theme, Language & prominent Sign In / Account) */}
         <div className="flex md:hidden items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={cycleTheme}
+            aria-label={
+              lang === 'es'
+                ? `Tema: ${activeThemeConfig.labelEs}`
+                : `Theme: ${activeThemeConfig.labelEn}`
+            }
             title={
               lang === 'es'
                 ? `Tema: ${activeThemeConfig.labelEs} (toca para cambiar)`
                 : `Theme: ${activeThemeConfig.labelEn} (tap to switch)`
             }
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors ${
+            className={`inline-flex items-center justify-center min-h-[40px] min-w-[40px] rounded-xl border transition-colors ${
               isLight
                 ? 'border-slate-300 bg-white hover:bg-slate-100 text-slate-800'
                 : 'border-slate-800 bg-slate-900 hover:bg-slate-800 text-slate-200'
             }`}
           >
             <span
-              className={`w-3.5 h-3.5 rounded-full border border-slate-500/40 flex items-center justify-center shrink-0 ${activeThemeConfig.swatchBg}`}
+              className={`w-4 h-4 rounded-full border border-slate-500/40 flex items-center justify-center shrink-0 ${activeThemeConfig.swatchBg}`}
             >
-              <span className={`w-1.5 h-1.5 rounded-full ${activeThemeConfig.swatchAccent}`} />
+              <span className={`w-2 h-2 rounded-full ${activeThemeConfig.swatchAccent}`} />
             </span>
-            <span>{lang === 'es' ? activeThemeConfig.labelEs : activeThemeConfig.labelEn}</span>
           </button>
           <button
             type="button"
             onClick={() => setLang((l) => (l === 'en' ? 'es' : 'en'))}
             aria-label="Toggle language"
-            className={`px-2 py-1.5 rounded-xl border text-[11px] font-bold ${
+            className={`min-h-[40px] px-2.5 rounded-xl border text-[11px] font-bold transition-colors ${
               isLight
                 ? 'border-slate-300 bg-white text-slate-700'
                 : 'border-slate-800 bg-slate-900 text-slate-200'
@@ -105,6 +110,37 @@ export function Sidebar({
           >
             {lang.toUpperCase()}
           </button>
+
+          {currentUser && (!isSupabaseConfigured || supabaseUser) ? (
+            <button
+              type="button"
+              onClick={() => (onSignOut ? onSignOut() : setCurrentUserId(null))}
+              title={lang === 'es' ? 'Cerrar Sesión' : 'Sign Out'}
+              className={`inline-flex items-center gap-1.5 min-h-[40px] px-2.5 rounded-xl border text-xs font-bold whitespace-nowrap transition-colors ${
+                isLight
+                  ? 'border-slate-300 bg-white hover:bg-slate-100 text-slate-800'
+                  : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-100'
+              }`}
+            >
+              <span className="text-emerald-400 truncate max-w-[82px]">
+                {currentUser.gamertag}
+              </span>
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() =>
+                isSupabaseConfigured && onOpenAuthModal
+                  ? onOpenAuthModal()
+                  : setCurrentUserId('m1')
+              }
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap shadow-md shadow-emerald-900/30 transition-colors"
+            >
+              <LogIn className="w-3.5 h-3.5 shrink-0" />
+              <span>{lang === 'es' ? 'Entrar' : 'Sign In'}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -117,6 +153,7 @@ export function Sidebar({
             ? [{ id: 'submit', label: lang === 'es' ? 'Enviar Resultado' : 'Submit Result', icon: Upload }]
             : []),
           { id: 'members', label: lang === 'es' ? 'Jugadores' : 'Members & Profiles', icon: Users },
+          { id: 'teams', label: lang === 'es' ? 'Equipos y Sorteo' : 'Teams & Draft', icon: Dices },
           { id: 'awards', label: lang === 'es' ? 'Vitrina y Premios' : 'Trophy Case', icon: Award },
           { id: 'rules', label: lang === 'es' ? 'Cómo Funciona' : 'How It Works', icon: BookOpen },
           ...(isAdmin
