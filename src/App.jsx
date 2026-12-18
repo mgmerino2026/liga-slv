@@ -713,7 +713,14 @@ export default function App() {
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
-    if (!supabase) return;
+    if (!supabase) {
+      setAuthError(
+        lang === 'es'
+          ? 'Supabase no está conectado todavía. Haz Redeploy en Vercel para cargar VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY.'
+          : 'Supabase is not connected yet. Please trigger a Redeploy in Vercel so VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are loaded.'
+      );
+      return;
+    }
     setAuthError('');
     setAuthLoading(true);
     try {
