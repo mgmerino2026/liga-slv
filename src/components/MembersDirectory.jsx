@@ -446,13 +446,13 @@ export function MembersDirectory({
                   ? 'Doble clic para ver estadísticas'
                   : 'Double-click to inspect player stats'
               }
-              className={`p-4 rounded-2xl border transition-all cursor-pointer hover:border-emerald-500/50 flex flex-col justify-between ${surfaceBg}`}
+              className={`p-5 rounded-2xl border transition-all cursor-pointer hover:border-emerald-500/50 flex flex-col justify-between gap-4 ${surfaceBg}`}
             >
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-3 min-w-0">
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3.5 min-w-0">
                     <div
-                      className="w-11 h-11 rounded-xl flex items-center justify-center text-white font-black text-base shrink-0 overflow-hidden"
+                      className="w-14 h-14 rounded-2xl flex items-center justify-center text-white font-black text-xl shrink-0 overflow-hidden shadow-md ring-1 ring-white/10"
                       style={{ backgroundColor: m.color }}
                     >
                       {m.avatarUrl ? (
@@ -466,96 +466,51 @@ export function MembersDirectory({
                       )}
                     </div>
                     <div className="min-w-0">
-                      {/* Platform + Gamertag next to each other */}
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                            isLight
-                              ? 'bg-slate-200 text-slate-700'
-                              : 'bg-slate-800 text-slate-300'
-                          }`}
-                        >
-                          <Gamepad2 className="w-2.5 h-2.5 text-emerald-400" />
-                          {displayPlatform(m.platform)}
+                      {/* Gamertag + Country Flag */}
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-black text-lg tracking-tight leading-tight truncate">
+                          {m.gamertag}
                         </span>
-                        <span className="font-black text-sm truncate">{m.gamertag}</span>
                         <Flag country={m.country} />
                       </div>
-                      <p className={`text-[11px] truncate mt-0.5 ${mutedText}`}>{fullName}</p>
-                      <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                      <p className={`text-sm font-medium truncate mt-0.5 ${mutedText}`}>
+                        {fullName}
+                      </p>
+                      <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                            isLight
+                              ? 'bg-slate-200 text-slate-700'
+                              : 'bg-slate-800 text-slate-200'
+                          }`}
+                        >
+                          <Gamepad2 className="w-3 h-3 text-emerald-400" />
+                          {displayPlatform(m.platform)}
+                        </span>
                         {isMemberAdmin && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[9px] font-black uppercase">
-                            <Shield className="w-2.5 h-2.5" />
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 text-[11px] font-black uppercase">
+                            <Shield className="w-3 h-3" />
                             Admin
                           </span>
                         )}
                         {isMe && (
-                          <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-400 text-[9px] font-black uppercase">
+                          <span className="px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-400 text-[11px] font-black uppercase">
                             {lang === 'es' ? 'Tu Cuenta' : 'You'}
                           </span>
                         )}
                         {(isAdmin || isRegisteredUser || claimFilter !== 'all') && (
                           m.authUserId ? (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[9px] font-bold">
-                              <CheckCircle2 className="w-2.5 h-2.5" />
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 text-[11px] font-bold">
+                              <CheckCircle2 className="w-3 h-3" />
                               {lang === 'es' ? 'Vinculado' : 'Claimed'}
                             </span>
                           ) : (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[9px] font-bold">
+                            <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-400 text-[11px] font-bold">
                               {lang === 'es' ? 'Sin Vincular' : 'Unclaimed'}
                             </span>
                           )
                         )}
-                        {(isAdmin || isMe) && m.email && (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-500/15 text-slate-300 text-[9px] font-bold truncate max-w-[180px]">
-                            <Mail className="w-2.5 h-2.5 shrink-0" />
-                            <span className="truncate">{m.email}</span>
-                          </span>
-                        )}
-                        {m.discordUsername && (
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[9px] font-bold">
-                            Discord: {m.discordUsername}
-                          </span>
-                        )}
-                        {m.twitchUsername && (
-                          <span className="px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 text-[9px] font-bold">
-                            Twitch: {m.twitchUsername}
-                          </span>
-                        )}
-                        {m.timezone && (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 text-[9px] font-bold">
-                            <Clock className="w-2.5 h-2.5" />
-                            {m.timezone.split('/').pop()?.replace(/_/g, ' ')}
-                          </span>
-                        )}
                       </div>
-                      {hasHonors && (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] font-bold tabular-nums">
-                          {honors.goldCount > 0 && (
-                            <span className="text-amber-400">
-                              🏆 ×{honors.goldCount}
-                            </span>
-                          )}
-                          {honors.silverCount > 0 && (
-                            <span className={mutedText}>🥈 ×{honors.silverCount}</span>
-                          )}
-                          {honors.bronzeCount > 0 && (
-                            <span className="text-amber-600">🥉 ×{honors.bronzeCount}</span>
-                          )}
-                          {(honors.customAwards?.length || 0) > 0 && (
-                            <span className="text-emerald-400">
-                              ★ {honors.customAwards.length}{' '}
-                              {lang === 'es'
-                                ? honors.customAwards.length === 1
-                                  ? 'placa'
-                                  : 'placas'
-                                : honors.customAwards.length === 1
-                                  ? 'plaque'
-                                  : 'plaques'}
-                            </span>
-                          )}
-                        </div>
-                      )}
                     </div>
                   </div>
 
@@ -567,62 +522,159 @@ export function MembersDirectory({
                         openEditModal(m);
                       }}
                       title={lang === 'es' ? 'Editar perfil' : 'Edit member profile'}
-                      className={`p-1.5 rounded-lg border text-xs font-bold shrink-0 transition-colors ${
+                      className={`p-2 rounded-xl border text-xs font-bold shrink-0 transition-colors ${
                         isLight
                           ? 'border-slate-300 hover:bg-slate-100 text-slate-700'
                           : 'border-slate-700 hover:bg-slate-800 text-slate-200'
                       }`}
                     >
-                      <Edit3 className="w-3.5 h-3.5 text-emerald-400" />
+                      <Edit3 className="w-4 h-4 text-emerald-400" />
                     </button>
                   )}
                 </div>
 
+                {/* Secondary Metadata (Email / Socials / Timezone / Honors) */}
+                {(((isAdmin || isMe) && m.email) ||
+                  m.discordUsername ||
+                  m.twitchUsername ||
+                  m.timezone ||
+                  hasHonors) && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(isAdmin || isMe) && m.email && (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold truncate max-w-[220px] ${
+                          isLight
+                            ? 'bg-slate-100 text-slate-700'
+                            : 'bg-slate-800/80 text-slate-300'
+                        }`}
+                      >
+                        <Mail className="w-3 h-3 shrink-0 text-emerald-400" />
+                        <span className="truncate">{m.email}</span>
+                      </span>
+                    )}
+                    {m.discordUsername && (
+                      <span className="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 text-[11px] font-bold">
+                        Discord: {m.discordUsername}
+                      </span>
+                    )}
+                    {m.twitchUsername && (
+                      <span className="px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-300 text-[11px] font-bold">
+                        Twitch: {m.twitchUsername}
+                      </span>
+                    )}
+                    {m.timezone && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 text-[11px] font-bold">
+                        <Clock className="w-3 h-3" />
+                        {m.timezone.split('/').pop()?.replace(/_/g, ' ')}
+                      </span>
+                    )}
+                    {hasHonors && (
+                      <div className="inline-flex flex-wrap items-center gap-2 text-xs font-extrabold tabular-nums ml-0.5">
+                        {honors.goldCount > 0 && (
+                          <span className="text-amber-400">🏆 ×{honors.goldCount}</span>
+                        )}
+                        {honors.silverCount > 0 && (
+                          <span className={mutedText}>🥈 ×{honors.silverCount}</span>
+                        )}
+                        {honors.bronzeCount > 0 && (
+                          <span className="text-amber-600">🥉 ×{honors.bronzeCount}</span>
+                        )}
+                        {(honors.customAwards?.length || 0) > 0 && (
+                          <span className="text-emerald-400">
+                            ★ {honors.customAwards.length}{' '}
+                            {lang === 'es'
+                              ? honors.customAwards.length === 1
+                                ? 'placa'
+                                : 'placas'
+                              : honors.customAwards.length === 1
+                                ? 'plaque'
+                                : 'plaques'}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {m.quote && (
                   <p
-                    className={`mt-2.5 text-[11px] italic flex items-start gap-1.5 line-clamp-2 ${mutedText}`}
+                    className={`text-xs italic flex items-start gap-1.5 line-clamp-2 leading-relaxed ${mutedText}`}
                   >
-                    <MessageSquareQuote className="w-3.5 h-3.5 text-emerald-400/70 shrink-0 mt-0.5" />
+                    <MessageSquareQuote className="w-4 h-4 text-emerald-400/70 shrink-0 mt-0.5" />
                     <span>&ldquo;{m.quote}&rdquo;</span>
                   </p>
                 )}
               </div>
 
-              <div>
-                <div className="mt-4 pt-3 border-t border-slate-800/40 grid grid-cols-5 text-center text-xs">
+              <div className="space-y-3">
+                {/* Prominent Scoreboard Stats Strip */}
+                <div
+                  className={`rounded-xl border py-3 px-2 grid grid-cols-5 gap-1 text-center ${
+                    isLight
+                      ? 'bg-slate-50 border-slate-200/90'
+                      : 'bg-slate-950/60 border-slate-800/90'
+                  }`}
+                >
                   <div>
-                    <p className="font-black">{r?.p || 0}</p>
-                    <p className={`text-[10px] ${mutedText}`}>GP</p>
+                    <p className="text-lg sm:text-xl font-black tabular-nums leading-none">
+                      {r?.p || 0}
+                    </p>
+                    <p
+                      className={`text-[11px] font-bold uppercase tracking-wider mt-1.5 ${mutedText}`}
+                    >
+                      GP
+                    </p>
                   </div>
                   <div>
-                    <p className="font-black text-emerald-400">
+                    <p className="text-base sm:text-lg font-black text-emerald-400 tabular-nums leading-none whitespace-nowrap pt-0.5">
                       {r?.w || 0}-{r?.d || 0}-{r?.l || 0}
                     </p>
-                    <p className={`text-[10px] ${mutedText}`}>W-D-L</p>
+                    <p
+                      className={`text-[11px] font-bold uppercase tracking-wider mt-1.5 ${mutedText}`}
+                    >
+                      W-D-L
+                    </p>
                   </div>
                   <div>
-                    <p className="font-black text-emerald-300">{r?.pts || 0}</p>
-                    <p className={`text-[10px] ${mutedText}`}>PTS</p>
+                    <p className="text-lg sm:text-xl font-black text-emerald-300 tabular-nums leading-none">
+                      {r?.pts || 0}
+                    </p>
+                    <p
+                      className={`text-[11px] font-bold uppercase tracking-wider mt-1.5 ${mutedText}`}
+                    >
+                      PTS
+                    </p>
                   </div>
                   <div>
-                    <p className="font-black">{r?.gf || 0}</p>
-                    <p className={`text-[10px] ${mutedText}`}>GF</p>
+                    <p className="text-lg sm:text-xl font-black tabular-nums leading-none">
+                      {r?.gf || 0}
+                    </p>
+                    <p
+                      className={`text-[11px] font-bold uppercase tracking-wider mt-1.5 ${mutedText}`}
+                    >
+                      GF
+                    </p>
                   </div>
                   <div>
-                    <p className="font-black text-amber-400 tabular-nums">
+                    <p className="text-lg sm:text-xl font-black text-amber-400 tabular-nums leading-none">
                       {Number(r?.ovr ?? BASE_PLAYER_OVR).toFixed(1)}
                     </p>
-                    <p className={`text-[10px] ${mutedText}`}>OVR</p>
+                    <p
+                      className={`text-[11px] font-bold uppercase tracking-wider mt-1.5 ${mutedText}`}
+                    >
+                      OVR
+                    </p>
                   </div>
                 </div>
 
-                <div className="mt-3 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1">
+                {/* Recent Form & Actions */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
                     {(r?.recentForm || []).length > 0 ? (
                       r.recentForm.map((res, idx) => (
                         <span
                           key={idx}
-                          className={`w-5 h-5 rounded-md text-[10px] font-black flex items-center justify-center ${
+                          className={`w-6 h-6 rounded-lg text-xs font-black flex items-center justify-center ${
                             res === 'W'
                               ? 'bg-emerald-500/20 text-emerald-400'
                               : res === 'D'
@@ -634,7 +686,7 @@ export function MembersDirectory({
                         </span>
                       ))
                     ) : (
-                      <span className={`text-[10px] ${mutedText}`}>
+                      <span className={`text-xs font-medium ${mutedText}`}>
                         {lang === 'es' ? 'Sin partidos aún' : 'No form yet'}
                       </span>
                     )}
@@ -661,7 +713,7 @@ export function MembersDirectory({
                               ? `Enviar WhatsApp a ${m.gamertag} (${m.phone})`
                               : `Message ${m.gamertag} on WhatsApp (${m.phone})`
                           }
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
                             isLight
                               ? 'bg-[#128C7E]/12 hover:bg-[#128C7E]/20 border-[#128C7E]/35 text-[#0d6e62]'
                               : 'bg-[#25D366]/15 hover:bg-[#25D366]/25 border-[#25D366]/35 text-[#25D366]'
@@ -675,7 +727,7 @@ export function MembersDirectory({
                     <button
                       type="button"
                       onClick={() => onInspectMember(m.id)}
-                      className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300"
+                      className="text-xs font-extrabold text-emerald-400 hover:text-emerald-300 transition-colors"
                     >
                       {lang === 'es' ? 'Ver Estadísticas →' : 'View Stats →'}
                     </button>
