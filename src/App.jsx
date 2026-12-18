@@ -542,6 +542,7 @@ export default function App() {
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authGamertag, setAuthGamertag] = useState('');
+  const [claimMemberId, setClaimMemberId] = useState('');
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
 
@@ -747,7 +748,40 @@ export default function App() {
     }
     return true;
   };
-
+} else if (data?.user) {
+          const targetById = claimMemberId ? members.find((m) => m.id === claimMemberId) : null;
+          const tag = authGamertag.trim() || targetById?.gamertag || authEmail.split('@')[0];
+          const existing =
+            targetById ||
+            members.find((m) => m.gamertag.toLowerCase() === tag.toLowerCase());
+          if (existing) {
+            await supabase
+              .from('members')
+              .update({ auth_uid: data.user.id, email: authEmail.trim() })
+              .eq('id', existing.id);
+          } else {
+            const newId = `m_${Date.now()}`;
+            await supabase.from('members').insert({
+              id: newId,
+              auth_uid: data.user.id,
+              gamertag: tag,
+              display_name: tag,
+              role: 'player',
+              country: 'SV',
+              email: authEmail.trim(),
+              color: '#10b981',
+            });
+          }
+          setShowAuthModal(false);
+          setAuthPassword('');
+          setClaimMemberId('');
+          await fetchSupabaseData();
+          showToast(
+            lang === 'es'
+              ? '¡Cuenta reclamada/creada! Revisa tu correo si se requiere confirmación.'
+              : 'Account claimed/created! Check your email if confirmation is enabled.'
+          );
+        }
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     if (!supabase) {
@@ -2104,7 +2138,43 @@ export default function App() {
                 : 'Supabase: NOT Connected (Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY)'}
             </p>
             {authError && <p className="text-xs font-semibold text-rose-400 bg-rose-500/10 p-2.5 rounded-lg">{authError}</p>}
-            {authMode === 'signup' && (
+            {/* INVITE MODAL */}
+      {inviteLeague && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className={`w-full max-w-sm p-6 rounded-2xl border space-y-4 text-center ${surfaceBg}`}>
+            <h3 className="text-lg font-black">Invite Players</h3>
+            <img src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(`${window.location.origin}/?join=${inviteLeague.id}`)}`} alt="QR" className="mx-auto rounded-xl bg-white p-2" />
+            <button onClick={() => copyInviteLink(inviteLeague.id)} className="flex items-center justify-center gap-1.5 w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">
+              <Copy className="w-4 h-4" /> Copy Invite Link
+            </button>
+            <div className="text-left space-y-1.5 pt-2 border-t border-slate-800/40">
+              <p className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
+                {lang === 'es' ? 'Copiar enlace de reclamo directo' : 'Copy Direct Claim Link'}
+              </p>
+              <div className="max-h-36 overflow-y-auto space-y-1">
+                {members
+                  .filter((m) => m.id !== 'm0' && !m.authUid)
+                  .map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        const url = `${window.location.origin}/?join=${inviteLeague.id}&claim=${m.id}`;
+                        navigator.clipboard?.writeText(url).catch(() => {});
+                        showToast(lang === 'es' ? `Enlace copiado para ${m.gamertag}` : `Claim link copied for ${m.gamertag}`);
+                      }}
+                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border border-slate-800 hover:bg-slate-800/60 text-xs"
+                    >
+                      <span className="truncate font-semibold">{m.gamertag}</span>
+                      <Copy className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    </button>
+                  ))}
+              </div>
+            </div>
+            <button onClick={() => setInviteLeagueId(null)} className="w-full py-2 rounded-xl bg-slate-700 text-white text-xs font-bold">Close</button>
+          </div>
+        </div>
+      )}
               <div>
                 <label className="block text-xs font-semibold mb-1">Gamertag (matches roster if claiming)</label>
                 <input required type="text" value={authGamertag} onChange={(e) => setAuthGamertag(e.target.value)} placeholder="e.g. Brioso" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
@@ -2309,6 +2379,42 @@ export default function App() {
       )}
 
       {/* INVITE MODAL */}
+      {inviteLeague && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className={`w-full max-w-sm p-6 rounded-2xl border space-y-4 text-center ${surfaceBg}`}>
+            <h3 className="text-lg font-black">Invite Players</h3>
+            <img src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(`${window.location.origin}/?join=${inviteLeague.id}`)}`} alt="QR" className="mx-auto rounded-xl bg-white p-2" />
+            <button onClick={() => copyInviteLink(inviteLeague.id)} className="flex items-center justify-center gap-1.5 w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">
+              <Copy className="w-4 h-4" /> Copy Invite Link
+            </button>
+            <div className="text-left space-y-1.5 pt-2 border-t border-slate-800/40">
+              <p className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
+                {lang === 'es' ? 'Copiar enlace de reclamo directo' : 'Copy Direct Claim Link'}
+              </p>
+              <div className="max-h-36 overflow-y-auto space-y-1">
+                {members
+                  .filter((m) => m.id !== 'm0' && !m.authUid)
+                  .map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        const url = `${window.location.origin}/?join=${inviteLeague.id}&claim=${m.id}`;
+                        navigator.clipboard?.writeText(url).catch(() => {});
+                        showToast(lang === 'es' ? `Enlace copiado para ${m.gamertag}` : `Claim link copied for ${m.gamertag}`);
+                      }}
+                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border border-slate-800 hover:bg-slate-800/60 text-xs"
+                    >
+                      <span className="truncate font-semibold">{m.gamertag}</span>
+                      <Copy className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    </button>
+                  ))}
+              </div>
+            </div>
+            <button onClick={() => setInviteLeagueId(null)} className="w-full py-2 rounded-xl bg-slate-700 text-white text-xs font-bold">Close</button>
+          </div>
+        </div>
+      )}
       {inviteLeague && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div className={`w-full max-w-sm p-6 rounded-2xl border space-y-4 text-center ${surfaceBg}`}>
