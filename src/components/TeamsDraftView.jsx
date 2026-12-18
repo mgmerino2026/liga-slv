@@ -6,6 +6,8 @@ import {
   Eye,
   Filter,
   Loader2,
+  Lock,
+  LogIn,
   Plus,
   RefreshCw,
   Search,
@@ -30,6 +32,8 @@ export function TeamsDraftView({
   league,
   members = [],
   isAdmin = false,
+  isRegisteredUser = false,
+  onOpenAuthModal,
   onSaveDraftedTeams,
   showToast,
   lang = 'en',
@@ -213,7 +217,7 @@ export function TeamsDraftView({
   }, [selectedLeagueId, starFilter, searchQuery, sortBy]);
 
   const handleTogglePool = (team) => {
-    if (!team?.id) return;
+    if (!isRegisteredUser || !team?.id) return;
     setDraftPoolIds((prev) => {
       if (prev.includes(team.id)) {
         return prev.filter((id) => id !== team.id);
@@ -231,10 +235,12 @@ export function TeamsDraftView({
   };
 
   const handleRemoveFromPool = (teamId) => {
+    if (!isRegisteredUser) return;
     setDraftPoolIds((prev) => prev.filter((id) => id !== teamId));
   };
 
   const handleShufflePool = () => {
+    if (!isRegisteredUser) return;
     setDraftPoolIds((prev) => {
       const next = [...prev];
       for (let i = next.length - 1; i > 0; i -= 1) {
@@ -246,6 +252,7 @@ export function TeamsDraftView({
   };
 
   const applyPoolPreset = (preset) => {
+    if (!isRegisteredUser) return;
     let picked = [];
     if (preset === 'top16') {
       picked = allTeams.filter((t) => Number(t.ovr) > 0).slice(0, 16);
@@ -380,19 +387,25 @@ export function TeamsDraftView({
                     : 'text-slate-400 hover:text-slate-100'
               }`}
             >
-              <Dices className="w-3.5 h-3.5" />
+              {isRegisteredUser ? (
+                <Dices className="w-3.5 h-3.5" />
+              ) : (
+                <Lock className="w-3.5 h-3.5" />
+              )}
               {lang === 'es' ? 'Ruleta de Sorteo' : 'Draft Wheel'}
-              <span
-                className={`ml-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-mono font-black tabular-nums ${
-                  subView === 'wheel'
-                    ? 'bg-white/20 text-white'
-                    : isLight
-                      ? 'bg-slate-200 text-slate-700'
-                      : 'bg-slate-800 text-emerald-400'
-                }`}
-              >
-                {draftPool.length}
-              </span>
+              {isRegisteredUser && (
+                <span
+                  className={`ml-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-mono font-black tabular-nums ${
+                    subView === 'wheel'
+                      ? 'bg-white/20 text-white'
+                      : isLight
+                        ? 'bg-slate-200 text-slate-700'
+                        : 'bg-slate-800 text-emerald-400'
+                  }`}
+                >
+                  {draftPool.length}
+                </span>
+              )}
             </button>
           </div>
 
@@ -448,21 +461,65 @@ export function TeamsDraftView({
           </button>
         </div>
       ) : subView === 'wheel' ? (
-        <TeamDraftWheel
-          draftPool={draftPool}
-          onRemoveFromPool={handleRemoveFromPool}
-          onShufflePool={handleShufflePool}
-          onOpenBrowser={() => setSubView('browse')}
-          onInspectTeam={(club) => setInspectTeam(club)}
-          league={league}
-          members={members}
-          isAdmin={isAdmin}
-          onSaveDraftedTeams={onSaveDraftedTeams}
-          lang={lang}
-          isLight={isLight}
-          surfaceBg={surfaceBg}
-          mutedText={mutedText}
-        />
+        isRegisteredUser ? (
+          <TeamDraftWheel
+            draftPool={draftPool}
+            onRemoveFromPool={handleRemoveFromPool}
+            onShufflePool={handleShufflePool}
+            onOpenBrowser={() => setSubView('browse')}
+            onInspectTeam={(club) => setInspectTeam(club)}
+            league={league}
+            members={members}
+            isAdmin={isAdmin}
+            onSaveDraftedTeams={onSaveDraftedTeams}
+            lang={lang}
+            isLight={isLight}
+            surfaceBg={surfaceBg}
+            mutedText={mutedText}
+          />
+        ) : (
+          <div className={`p-10 rounded-2xl border text-center space-y-4 ${surfaceBg}`}>
+            <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center mx-auto">
+              <Lock className="w-5 h-5 text-emerald-400" />
+            </div>
+            <div className="space-y-1 max-w-md mx-auto">
+              <h3 className="text-base font-black">
+                {lang === 'es'
+                  ? 'Inicia Sesión para Usar la Ruleta de Sorteo'
+                  : 'Sign In to Use the Draft Wheel'}
+              </h3>
+              <p className={`text-xs leading-relaxed ${mutedText}`}>
+                {lang === 'es'
+                  ? 'Cualquier visitante puede explorar los equipos de EA Sports FC y revisar las plantillas completas. Inicia sesión para armar el sorteo y girar la ruleta.'
+                  : 'Anyone can browse EA Sports FC clubs and inspect full player squads. Sign in to build a draft pool and spin the Draft Wheel.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              {onOpenAuthModal && (
+                <button
+                  type="button"
+                  onClick={onOpenAuthModal}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-900/25 transition-colors"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  {lang === 'es' ? 'Iniciar Sesión' : 'Sign In'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSubView('browse')}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-bold transition-colors ${
+                  isLight
+                    ? 'border-slate-300 bg-white hover:bg-slate-100 text-slate-800'
+                    : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                }`}
+              >
+                <Search className="w-3.5 h-3.5" />
+                {lang === 'es' ? 'Volver a Explorar Equipos' : 'Back to Review Teams'}
+              </button>
+            </div>
+          </div>
+        )
       ) : (
         /* ==================== REVIEW TEAMS BROWSER ==================== */
         <div className="space-y-4">
@@ -587,63 +644,88 @@ export function TeamsDraftView({
               </div>
             </div>
 
-            {/* Quick Draft Pool Builder Bar */}
-            <div
-              className={`pt-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
-                isLight ? 'border-slate-200' : 'border-slate-800/80'
-              }`}
-            >
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className={`text-[11px] font-bold flex items-center gap-1 mr-1 ${mutedText}`}>
-                  <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                  {lang === 'es' ? 'Cargar a Ruleta:' : 'Wheel Presets:'}
-                </span>
-                {[
-                  { id: 'top16', label: lang === 'es' ? 'Top 16' : 'Top 16' },
-                  { id: '5star', label: '5★ Clubs' },
-                  { id: '4.5star', label: '4.5★ Clubs' },
-                  {
-                    id: 'filtered',
-                    label: lang === 'es' ? 'Filtrados (máx 24)' : 'Filtered (max 24)',
-                  },
-                ].map((preset) => (
+            {/* Quick Draft Pool Builder Bar (Logged-in Users) or Sign-In Hint (Guests) */}
+            {isRegisteredUser ? (
+              <div
+                className={`pt-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                  isLight ? 'border-slate-200' : 'border-slate-800/80'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className={`text-[11px] font-bold flex items-center gap-1 mr-1 ${mutedText}`}>
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                    {lang === 'es' ? 'Cargar a Ruleta:' : 'Wheel Presets:'}
+                  </span>
+                  {[
+                    { id: 'top16', label: lang === 'es' ? 'Top 16' : 'Top 16' },
+                    { id: '5star', label: '5★ Clubs' },
+                    { id: '4.5star', label: '4.5★ Clubs' },
+                    {
+                      id: 'filtered',
+                      label: lang === 'es' ? 'Filtrados (máx 24)' : 'Filtered (max 24)',
+                    },
+                  ].map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => applyPoolPreset(preset.id)}
+                      className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                        isLight
+                          ? 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-700'
+                          : 'bg-slate-950/60 border-slate-800 hover:border-emerald-500/50 text-slate-300'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  {draftPool.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => applyPoolPreset('clear')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold hover:text-rose-400 transition-colors ${mutedText}`}
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      {lang === 'es' ? 'Limpiar' : 'Clear'}
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSubView('wheel')}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-md shadow-emerald-900/25 transition-colors shrink-0"
+                >
+                  <Dices className="w-3.5 h-3.5" />
+                  {lang === 'es'
+                    ? `Ir a la Ruleta (${draftPool.length})`
+                    : `Open Draft Wheel (${draftPool.length})`}
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <div
+                className={`pt-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                  isLight ? 'border-slate-200' : 'border-slate-800/80'
+                }`}
+              >
+                <p className={`text-xs flex items-center gap-2 ${mutedText}`}>
+                  <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  {lang === 'es'
+                    ? 'Modo público: explora todos los clubes y plantillas. Inicia sesión para usar la Ruleta de Sorteo.'
+                    : 'Public scout mode: browse all clubs and player squads. Sign in to run the Draft & Wheel.'}
+                </p>
+                {onOpenAuthModal && (
                   <button
-                    key={preset.id}
                     type="button"
-                    onClick={() => applyPoolPreset(preset.id)}
-                    className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
-                      isLight
-                        ? 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-700'
-                        : 'bg-slate-950/60 border-slate-800 hover:border-emerald-500/50 text-slate-300'
-                    }`}
+                    onClick={onOpenAuthModal}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors shrink-0"
                   >
-                    {preset.label}
-                  </button>
-                ))}
-                {draftPool.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => applyPoolPreset('clear')}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold hover:text-rose-400 transition-colors ${mutedText}`}
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    {lang === 'es' ? 'Limpiar' : 'Clear'}
+                    <LogIn className="w-3.5 h-3.5" />
+                    {lang === 'es' ? 'Iniciar Sesión para Sortear' : 'Sign In to Draft'}
                   </button>
                 )}
               </div>
-
-              <button
-                type="button"
-                onClick={() => setSubView('wheel')}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-md shadow-emerald-900/25 transition-colors shrink-0"
-              >
-                <Dices className="w-3.5 h-3.5" />
-                {lang === 'es'
-                  ? `Ir a la Ruleta (${draftPool.length})`
-                  : `Open Draft Wheel (${draftPool.length})`}
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            )}
           </div>
 
           {/* Results Summary Row */}
@@ -692,7 +774,7 @@ export function TeamsDraftView({
             <>
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
                 {filteredTeams.slice(0, visibleCount).map((club) => {
-                  const inPool = draftPoolSet.has(club.id);
+                  const inPool = isRegisteredUser && draftPoolSet.has(club.id);
                   return (
                     <div
                       key={club.id}
@@ -798,27 +880,29 @@ export function TeamsDraftView({
                           <Eye className="w-3.5 h-3.5" />
                           {lang === 'es' ? 'Ver Plantilla' : 'Inspect Squad'}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleTogglePool(club)}
-                          className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl text-xs font-bold transition-colors ${
-                            inPool
-                              ? 'bg-emerald-600/15 border border-emerald-500/60 text-emerald-400 hover:bg-emerald-600/25'
-                              : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                          }`}
-                        >
-                          {inPool ? (
-                            <>
-                              <Check className="w-3.5 h-3.5" />
-                              {lang === 'es' ? 'En Ruleta' : 'In Wheel'}
-                            </>
-                          ) : (
-                            <>
-                              <Plus className="w-3.5 h-3.5" />
-                              {lang === 'es' ? 'Ruleta' : 'Draft Pool'}
-                            </>
-                          )}
-                        </button>
+                        {isRegisteredUser && (
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePool(club)}
+                            className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl text-xs font-bold transition-colors ${
+                              inPool
+                                ? 'bg-emerald-600/15 border border-emerald-500/60 text-emerald-400 hover:bg-emerald-600/25'
+                                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                            }`}
+                          >
+                            {inPool ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" />
+                                {lang === 'es' ? 'En Ruleta' : 'In Wheel'}
+                              </>
+                            ) : (
+                              <>
+                                <Plus className="w-3.5 h-3.5" />
+                                {lang === 'es' ? 'Ruleta' : 'Draft Pool'}
+                              </>
+                            )}
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -850,8 +934,8 @@ export function TeamsDraftView({
       {/* Full Live Squad Inspection Modal */}
       <TeamSquadModal
         team={inspectTeam}
-        inDraftPool={Boolean(inspectTeam && draftPoolSet.has(inspectTeam.id))}
-        onToggleDraftPool={handleTogglePool}
+        inDraftPool={Boolean(isRegisteredUser && inspectTeam && draftPoolSet.has(inspectTeam.id))}
+        onToggleDraftPool={isRegisteredUser ? handleTogglePool : undefined}
         onTeamHydrated={handleTeamHydrated}
         lang={lang}
         isLight={isLight}

@@ -58,6 +58,7 @@ import {
   saveLeagueFixtures,
   saveLeagueRoster,
   saveLeagueSettings,
+  sendSupabasePasswordResetEmail,
   signInWithSupabaseEmail,
   signInWithSupabaseMagicLink,
   signOutSupabase,
@@ -69,6 +70,7 @@ import {
   updateMatchResult,
   updateMemberAvatar,
   updateMemberProfile,
+  updateSupabasePassword,
 } from './lib/supabase';
 import {
   detectLocalTimezone,
@@ -225,6 +227,7 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [supabaseUser, setSupabaseUser] = useState(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [passwordRecoveryMode, setPasswordRecoveryMode] = useState(false);
   const [pendingClaimMemberId, setPendingClaimMemberId] = useState('');
   const membersRef = useRef(members);
   const pendingClaimRef = useRef(pendingClaimMemberId);
@@ -770,12 +773,36 @@ export default function App() {
     return { needsEmailConfirmation: Boolean(user) };
   };
 
-  const handleSupabaseMagicLink = async (email) => {
+  const handleSupabaseMagicLink = async (email, gamertag = '') => {
     const redirectTo = buildAuthRedirectUrl(pendingClaimRef.current);
-    const { error } = await signInWithSupabaseMagicLink(email, { redirectTo });
+    const { error } = await signInWithSupabaseMagicLink(email, { gamertag, redirectTo });
     if (error) {
       return { error: formatSupabaseError(error, lang) };
     }
+    return { ok: true };
+  };
+
+  const handlePasswordResetEmail = async (email) => {
+    const redirectTo =
+      typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+    const { error } = await sendSupabasePasswordResetEmail(email, { redirectTo });
+    if (error) {
+      return { error: formatSupabaseError(error, lang) };
+    }
+    return { ok: true };
+  };
+
+  const handleUpdatePassword = async (newPassword) => {
+    const { error } = await updateSupabasePassword(newPassword);
+    if (error) {
+      return { error: formatSupabaseError(error, lang) };
+    }
+    setPasswordRecoveryMode(false);
+    showToast(
+      lang === 'es'
+        ? '¡Contraseña guardada! Ahora puedes iniciar sesión con correo y contraseña.'
+        : 'Password saved! You can now sign in anytime with Email & Password.'
+    );
     return { ok: true };
   };
 
@@ -886,8 +913,17 @@ export default function App() {
       if (cancelled) return;
       const authUser = session?.user || null;
       setSupabaseUser(authUser);
+      if (event === 'PASSWORD_RECOVERY') {
+        setPasswordRecoveryMode(true);
+        setShowAuthModal(true);
+      }
       if (!authUser) return;
-      if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'USER_UPDATED') {
+      if (
+        event === 'SIGNED_IN' ||
+        event === 'INITIAL_SESSION' ||
+        event === 'USER_UPDATED' ||
+        event === 'PASSWORD_RECOVERY'
+      ) {
         finalizeAuthenticatedMember(authUser, membersRef.current, pendingClaimRef.current);
       }
     });
@@ -2790,6 +2826,9 @@ export default function App() {
               onDeleteMemberProfile={handleDeleteMemberProfile}
               onUnlinkMemberAccount={handleUnlinkMemberAccount}
               onCopyClaimLink={handleCopyClaimLink}
+              onUpdatePassword={
+                isSupabaseConfigured && supabaseUser ? handleUpdatePassword : undefined
+              }
             />
           )}
 
@@ -2799,6 +2838,10 @@ export default function App() {
               league={league}
               members={members}
               isAdmin={isAdmin}
+              isRegisteredUser={isRegisteredUser}
+              onOpenAuthModal={() =>
+                isSupabaseConfigured ? setShowAuthModal(true) : setCurrentUserId('m1')
+              }
               onSaveDraftedTeams={handleSaveDraftedTeams}
               showToast={showToast}
               lang={lang}
@@ -2938,11 +2981,15 @@ export default function App() {
         surfaceBg={surfaceBg}
         mutedText={mutedText}
         claimMember={pendingClaimMemberId ? getMember(pendingClaimMemberId) : null}
+        passwordRecoveryMode={passwordRecoveryMode}
         onSignIn={handleSupabaseSignIn}
         onSignUp={handleSupabaseSignUp}
         onMagicLink={handleSupabaseMagicLink}
+        onPasswordResetEmail={handlePasswordResetEmail}
+        onUpdatePassword={handleUpdatePassword}
         onClose={() => {
           setShowAuthModal(false);
+          setPasswordRecoveryMode(false);
         }}
       />
     </div>

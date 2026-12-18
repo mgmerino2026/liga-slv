@@ -6,6 +6,7 @@ import {
   Clock,
   Edit3,
   Gamepad2,
+  KeyRound,
   Link2,
   Mail,
   MessageSquareQuote,
@@ -117,6 +118,7 @@ export function MembersDirectory({
   onDeleteMemberProfile,
   onUnlinkMemberAccount,
   onCopyClaimLink,
+  onUpdatePassword,
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
@@ -126,6 +128,11 @@ export function MembersDirectory({
   const [saving, setSaving] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [formError, setFormError] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
+  const [passwordSuccess, setPasswordSuccess] = useState('');
   const avatarInputRef = useRef(null);
 
   const { claimedCount, unclaimedCount } = useMemo(() => {
@@ -173,6 +180,10 @@ export function MembersDirectory({
   const openEditModal = (member) => {
     setFormError('');
     setConfirmDeleteId(null);
+    setNewPassword('');
+    setConfirmNewPassword('');
+    setPasswordError('');
+    setPasswordSuccess('');
     setEditingMember(member);
     const fallbackNames = splitNameFallback(member.displayName);
     setDraft({
@@ -198,6 +209,10 @@ export function MembersDirectory({
   const openCreateModal = () => {
     setFormError('');
     setConfirmDeleteId(null);
+    setNewPassword('');
+    setConfirmNewPassword('');
+    setPasswordError('');
+    setPasswordSuccess('');
     setEditingMember({ isNew: true });
     setDraft({
       ...EMPTY_DRAFT,
@@ -209,7 +224,48 @@ export function MembersDirectory({
     setEditingMember(null);
     setFormError('');
     setConfirmDeleteId(null);
+    setNewPassword('');
+    setConfirmNewPassword('');
+    setPasswordError('');
+    setPasswordSuccess('');
     if (avatarInputRef.current) avatarInputRef.current.value = '';
+  };
+
+  const handleSavePassword = async () => {
+    if (!onUpdatePassword) return;
+    setPasswordError('');
+    setPasswordSuccess('');
+    if (newPassword.length < 6) {
+      setPasswordError(
+        lang === 'es'
+          ? 'La contraseña debe tener al menos 6 caracteres.'
+          : 'Password must be at least 6 characters long.'
+      );
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPasswordError(
+        lang === 'es' ? 'Las contraseñas no coinciden.' : 'Passwords do not match.'
+      );
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      const res = await onUpdatePassword(newPassword);
+      if (res?.error) {
+        setPasswordError(res.error);
+      } else {
+        setNewPassword('');
+        setConfirmNewPassword('');
+        setPasswordSuccess(
+          lang === 'es'
+            ? '¡Contraseña guardada! Ahora puedes iniciar sesión con tu correo y contraseña.'
+            : 'Password saved! You can now sign in with Email & Password anytime.'
+        );
+      }
+    } finally {
+      setSavingPassword(false);
+    }
   };
 
   const handleAvatarUpload = (e) => {
@@ -1002,6 +1058,79 @@ export function MembersDirectory({
                   </div>
                 )}
               </div>
+
+              {/* Row 2c: Set / Change Password (Self-only when logged in via Supabase) */}
+              {!editingMember.isNew &&
+                editingMember.id === currentUser?.id &&
+                onUpdatePassword && (
+                  <div
+                    className={`p-3 rounded-xl border space-y-2.5 ${
+                      isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+                    }`}
+                  >
+                    <label
+                      className={`text-[11px] font-bold flex items-center gap-1.5 ${mutedText}`}
+                    >
+                      <KeyRound className="w-3.5 h-3.5 text-emerald-400" />
+                      {lang === 'es'
+                        ? 'Contraseña de Cuenta (Crear o Cambiar)'
+                        : 'Account Password (Set or Change)'}
+                    </label>
+                    <p className={`text-[10px] leading-snug ${mutedText}`}>
+                      {lang === 'es'
+                        ? '¿Reclamaste tu cuenta con un Enlace Mágico? Crea una contraseña aquí para iniciar sesión también con Correo y Contraseña.'
+                        : 'Claimed your account with a Magic Link? Set a password here so you can also sign in with Email & Password anytime.'}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        className={inputClass}
+                        placeholder={
+                          lang === 'es' ? 'Nueva contraseña (mín. 6)' : 'New password (min 6)'
+                        }
+                      />
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        value={confirmNewPassword}
+                        onChange={(e) => setConfirmNewPassword(e.target.value)}
+                        className={inputClass}
+                        placeholder={
+                          lang === 'es' ? 'Confirmar contraseña' : 'Confirm password'
+                        }
+                      />
+                    </div>
+                    {passwordError && (
+                      <p className="text-[11px] font-bold text-rose-400">{passwordError}</p>
+                    )}
+                    {passwordSuccess && (
+                      <p className="text-[11px] font-bold text-emerald-400 flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>{passwordSuccess}</span>
+                      </p>
+                    )}
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={savingPassword || !newPassword || !confirmNewPassword}
+                        onClick={handleSavePassword}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-bold transition-colors"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        {savingPassword
+                          ? lang === 'es'
+                            ? 'Guardando...'
+                            : 'Saving...'
+                          : lang === 'es'
+                            ? 'Guardar Contraseña'
+                            : 'Save Password'}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
               {/* Row 3: Discord & Twitch Usernames */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -256,6 +256,15 @@ export function formatSupabaseError(error, lang = 'en') {
       : `A record with that unique value already exists: ${rawMessage}`;
   }
 
+  if (
+    code === 'over_email_send_rate_limit' ||
+    /email rate limit exceeded|rate limit/i.test(rawMessage)
+  ) {
+    return lang === 'es'
+      ? 'Se alcanzó el límite temporal de correos enviados. Espera unos minutos antes de intentar de nuevo, o inicia sesión con Correo y Contraseña si ya tienes cuenta.'
+      : 'Email sending limit reached temporarily. Please wait a few minutes before requesting another email, or use Email & Password Sign In if you already have an account.';
+  }
+
   if (rawMessage) {
     return code ? `${rawMessage} (${code})` : rawMessage;
   }
@@ -629,15 +638,58 @@ export async function signUpWithSupabaseEmail(email, password, { gamertag = '', 
   }
 }
 
-export async function signInWithSupabaseMagicLink(email, { redirectTo = '' } = {}) {
+export async function signInWithSupabaseMagicLink(
+  email,
+  { gamertag = '', redirectTo = '' } = {}
+) {
   if (!supabase) {
     return { error: new Error('Supabase is not configured'), skipped: true };
   }
   try {
+    const options = {};
+    if (redirectTo) options.emailRedirectTo = redirectTo;
+    if (gamertag) options.data = { gamertag: String(gamertag).trim() };
     const { error } = await supabase.auth.signInWithOtp({
       email: normalizeEmail(email),
-      options: redirectTo ? { emailRedirectTo: redirectTo } : undefined,
+      options: Object.keys(options).length > 0 ? options : undefined,
     });
+    return { error, skipped: false };
+  } catch (error) {
+    return { error, skipped: false };
+  }
+}
+
+export async function updateSupabasePassword(newPassword) {
+  if (!supabase) {
+    return { user: null, error: new Error('Supabase is not configured'), skipped: true };
+  }
+  const cleanPassword = String(newPassword || '');
+  if (cleanPassword.length < 6 || cleanPassword.length > 128) {
+    return {
+      user: null,
+      error: new Error('Password must be between 6 and 128 characters long.'),
+      skipped: false,
+    };
+  }
+  try {
+    const { data, error } = await supabase.auth.updateUser({
+      password: cleanPassword,
+    });
+    return { user: data?.user || null, error, skipped: false };
+  } catch (error) {
+    return { user: null, error, skipped: false };
+  }
+}
+
+export async function sendSupabasePasswordResetEmail(email, { redirectTo = '' } = {}) {
+  if (!supabase) {
+    return { error: new Error('Supabase is not configured'), skipped: true };
+  }
+  try {
+    const { error } = await supabase.auth.resetPasswordForEmail(
+      normalizeEmail(email),
+      redirectTo ? { redirectTo } : undefined
+    );
     return { error, skipped: false };
   } catch (error) {
     return { error, skipped: false };

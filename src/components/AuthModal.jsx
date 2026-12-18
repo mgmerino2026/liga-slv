@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   CheckCircle2,
+  KeyRound,
   Lock,
   LogIn,
   Mail,
@@ -18,18 +20,30 @@ export function AuthModal({
   surfaceBg,
   mutedText,
   claimMember = null,
+  passwordRecoveryMode = false,
   onSignIn,
   onSignUp,
   onMagicLink,
+  onPasswordResetEmail,
+  onUpdatePassword,
   onClose,
 }) {
-  const [mode, setMode] = useState('signin'); // 'signin' | 'signup' | 'magic'
+  const [mode, setMode] = useState('signin'); // 'signin' | 'signup' | 'magic' | 'reset' | 'recovery'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [magicCooldown, setMagicCooldown] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+
+  useEffect(() => {
+    if (magicCooldown <= 0) return undefined;
+    const timer = window.setInterval(() => {
+      setMagicCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [magicCooldown]);
 
   useEffect(() => {
     if (!open) return;
@@ -37,7 +51,9 @@ export function AuthModal({
     setInfoMsg('');
     setPassword('');
     setConfirmPassword('');
-    if (claimMember) {
+    if (passwordRecoveryMode) {
+      setMode('recovery');
+    } else if (claimMember) {
       setMode('magic');
       if (claimMember.email) {
         setEmail(claimMember.email);
@@ -45,30 +61,91 @@ export function AuthModal({
     } else {
       setMode('signin');
     }
-  }, [open, claimMember]);
+  }, [open, claimMember, passwordRecoveryMode]);
 
   if (!open) return null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const trimmedEmail = email.trim().toLowerCase();
-    if (!trimmedEmail) return;
 
-    if (mode === 'magic') {
-      if (!onMagicLink) return;
+    // Complete password recovery / set new password after email reset link
+    if (mode === 'recovery') {
+      if (password.length < 6) {
+        setErrorMsg(
+          lang === 'es'
+            ? 'La contraseña debe tener al menos 6 caracteres.'
+            : 'Password must be at least 6 characters long.'
+        );
+        return;
+      }
+      if (password !== confirmPassword) {
+        setErrorMsg(
+          lang === 'es' ? 'Las contraseñas no coinciden.' : 'Passwords do not match.'
+        );
+        return;
+      }
+      if (!onUpdatePassword) return;
       setSubmitting(true);
       setErrorMsg('');
       setInfoMsg('');
       try {
-        const res = await onMagicLink(trimmedEmail);
+        const res = await onUpdatePassword(password);
         if (res?.error) {
           setErrorMsg(res.error);
         } else {
+          setPassword('');
+          setConfirmPassword('');
+          onClose();
+        }
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail) return;
+
+    // Request password reset / set-password email
+    if (mode === 'reset') {
+      if (!onPasswordResetEmail || magicCooldown > 0) return;
+      setSubmitting(true);
+      setErrorMsg('');
+      setInfoMsg('');
+      try {
+        const res = await onPasswordResetEmail(trimmedEmail);
+        if (res?.error) {
+          setErrorMsg(res.error);
+        } else {
+          setMagicCooldown(60);
+          setInfoMsg(
+            lang === 'es'
+              ? `Enviamos un enlace para crear o restablecer tu contraseña a ${trimmedEmail}. Ábrelo desde tu correo para elegir una nueva contraseña.`
+              : `We sent a password setup/reset link to ${trimmedEmail}. Open your email and tap the link to choose your new password.`
+          );
+        }
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (mode === 'magic') {
+      if (!onMagicLink || magicCooldown > 0) return;
+      setSubmitting(true);
+      setErrorMsg('');
+      setInfoMsg('');
+      try {
+        const res = await onMagicLink(trimmedEmail, claimMember?.gamertag || '');
+        if (res?.error) {
+          setErrorMsg(res.error);
+        } else {
+          setMagicCooldown(60);
           setInfoMsg(
             res?.message ||
               (lang === 'es'
-                ? `Te enviamos un enlace mágico a ${trimmedEmail}. Ábrelo desde tu correo para entrar automáticamente.`
-                : `Magic sign-in link sent to ${trimmedEmail}. Open your email and tap the link to sign in automatically.`)
+                ? `Te enviamos un enlace mágico a ${trimmedEmail}. Revisa tu bandeja (o Spam) y ábrelo para entrar automáticamente.`
+                : `Magic sign-in link sent to ${trimmedEmail}. Check your inbox (or Spam folder) and tap the link to sign in automatically.`)
           );
         }
       } finally {
@@ -163,7 +240,17 @@ export function AuthModal({
       >
         <div className="flex items-center justify-between">
           <h3 className="text-base font-black flex items-center gap-2">
-            {claimMember ? (
+            {mode === 'recovery' ? (
+              <>
+                <KeyRound className="w-4 h-4 text-emerald-400" />
+                {lang === 'es' ? 'Establecer Nueva Contraseña' : 'Set Your New Password'}
+              </>
+            ) : mode === 'reset' ? (
+              <>
+                <KeyRound className="w-4 h-4 text-emerald-400" />
+                {lang === 'es' ? 'Crear o Restablecer Contraseña' : 'Set or Reset Password'}
+              </>
+            ) : claimMember ? (
               <>
                 <UserCheck className="w-4 h-4 text-emerald-400" />
                 {lang === 'es'
@@ -187,7 +274,7 @@ export function AuthModal({
         </div>
 
         {/* Highlighted Claim Banner when arriving via ?claim=<memberId> */}
-        {claimMember && (
+        {claimMember && mode !== 'recovery' && mode !== 'reset' && (
           <div
             className={`p-3.5 rounded-xl border flex items-center gap-3 ${
               isLight
@@ -228,11 +315,49 @@ export function AuthModal({
         )}
 
         {/* Mode Switcher: Sign In / Create Account / Magic Link */}
-        <div
-          className={`p-1 rounded-xl border flex items-center gap-1 ${
-            isLight ? 'bg-slate-100 border-slate-200' : 'bg-slate-950/80 border-slate-800'
-          }`}
-        >
+        {mode !== 'recovery' && mode !== 'reset' && (
+          <div
+            className={`p-1 rounded-xl border flex items-center gap-1 ${
+              isLight ? 'bg-slate-100 border-slate-200' : 'bg-slate-950/80 border-slate-800'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setMode('signin');
+                setErrorMsg('');
+                setInfoMsg('');
+              }}
+              className={tabButtonClass(mode === 'signin')}
+            >
+              {lang === 'es' ? 'Iniciar Sesión' : 'Sign In'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('signup');
+                setErrorMsg('');
+                setInfoMsg('');
+              }}
+              className={tabButtonClass(mode === 'signup')}
+            >
+              {lang === 'es' ? 'Crear Cuenta' : 'Create Account'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('magic');
+                setErrorMsg('');
+                setInfoMsg('');
+              }}
+              className={tabButtonClass(mode === 'magic')}
+            >
+              {lang === 'es' ? 'Enlace Mágico' : 'Magic Link'}
+            </button>
+          </div>
+        )}
+
+        {mode === 'reset' && (
           <button
             type="button"
             onClick={() => {
@@ -240,59 +365,46 @@ export function AuthModal({
               setErrorMsg('');
               setInfoMsg('');
             }}
-            className={tabButtonClass(mode === 'signin')}
+            className={`inline-flex items-center gap-1 text-xs font-bold hover:text-emerald-400 transition-colors ${mutedText}`}
           >
-            {lang === 'es' ? 'Iniciar Sesión' : 'Sign In'}
+            <ArrowLeft className="w-3.5 h-3.5" />
+            {lang === 'es' ? 'Volver a Iniciar Sesión' : 'Back to Sign In'}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode('signup');
-              setErrorMsg('');
-              setInfoMsg('');
-            }}
-            className={tabButtonClass(mode === 'signup')}
-          >
-            {lang === 'es' ? 'Crear Cuenta' : 'Create Account'}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode('magic');
-              setErrorMsg('');
-              setInfoMsg('');
-            }}
-            className={tabButtonClass(mode === 'magic')}
-          >
-            {lang === 'es' ? 'Enlace Mágico' : 'Magic Link'}
-          </button>
-        </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-3">
-          <div>
-            <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
-              {lang === 'es' ? 'Correo Electrónico' : 'Email'}
-            </label>
-            <div className="relative">
-              <Mail
-                className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${mutedText}`}
-              />
-              <input
-                type="email"
-                required
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder={lang === 'es' ? 'tu@correo.com' : 'you@example.com'}
-                className={inputClass}
-              />
-            </div>
-          </div>
-
-          {mode !== 'magic' && (
+          {mode !== 'recovery' && (
             <div>
               <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
-                {lang === 'es' ? 'Contraseña' : 'Password'}
+                {lang === 'es' ? 'Correo Electrónico' : 'Email'}
+              </label>
+              <div className="relative">
+                <Mail
+                  className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${mutedText}`}
+                />
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder={lang === 'es' ? 'tu@correo.com' : 'you@example.com'}
+                  className={inputClass}
+                />
+              </div>
+            </div>
+          )}
+
+          {mode !== 'magic' && mode !== 'reset' && (
+            <div>
+              <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                {mode === 'recovery'
+                  ? lang === 'es'
+                    ? 'Nueva Contraseña'
+                    : 'New Password'
+                  : lang === 'es'
+                    ? 'Contraseña'
+                    : 'Password'}
               </label>
               <div className="relative">
                 <Lock
@@ -301,18 +413,39 @@ export function AuthModal({
                 <input
                   type="password"
                   required
-                  minLength={mode === 'signup' ? 6 : undefined}
-                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                  minLength={mode === 'signup' || mode === 'recovery' ? 6 : undefined}
+                  autoComplete={
+                    mode === 'signup' || mode === 'recovery'
+                      ? 'new-password'
+                      : 'current-password'
+                  }
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
                   className={inputClass}
                 />
               </div>
+              {mode === 'signin' && onPasswordResetEmail && (
+                <div className="mt-1.5 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('reset');
+                      setErrorMsg('');
+                      setInfoMsg('');
+                    }}
+                    className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300 transition-colors"
+                  >
+                    {lang === 'es'
+                      ? '¿Olvidaste o necesitas crear una contraseña?'
+                      : 'Forgot or need to set a password?'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
-          {mode === 'signup' && (
+          {(mode === 'signup' || mode === 'recovery') && (
             <div>
               <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
                 {lang === 'es' ? 'Confirmar Contraseña' : 'Confirm Password'}
@@ -343,6 +476,22 @@ export function AuthModal({
             </p>
           )}
 
+          {mode === 'reset' && (
+            <p className={`text-[11px] leading-relaxed ${mutedText}`}>
+              {lang === 'es'
+                ? '¿Reclamaste tu cuenta con un Enlace Mágico u olvidaste tu contraseña? Ingresa tu correo y te enviaremos un enlace para elegir tu contraseña.'
+                : 'Claimed your account via Magic Link or forgot your password? Enter your email and we will send you a link to set a new password.'}
+            </p>
+          )}
+
+          {mode === 'recovery' && (
+            <p className={`text-[11px] leading-relaxed ${mutedText}`}>
+              {lang === 'es'
+                ? 'Elige una contraseña de al menos 6 caracteres. Después podrás iniciar sesión con tu correo y contraseña en cualquier momento.'
+                : 'Choose a password of at least 6 characters. Afterwards you can sign in anytime with your Email & Password.'}
+            </p>
+          )}
+
           {infoMsg && (
             <div className="p-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-xs font-bold flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
@@ -368,13 +517,17 @@ export function AuthModal({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={
+                submitting || ((mode === 'magic' || mode === 'reset') && magicCooldown > 0)
+              }
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold"
             >
               {mode === 'signup' ? (
                 <UserPlus className="w-3.5 h-3.5" />
               ) : mode === 'magic' ? (
                 <Sparkles className="w-3.5 h-3.5" />
+              ) : mode === 'reset' || mode === 'recovery' ? (
+                <KeyRound className="w-3.5 h-3.5" />
               ) : (
                 <LogIn className="w-3.5 h-3.5" />
               )}
@@ -382,21 +535,37 @@ export function AuthModal({
                 ? lang === 'es'
                   ? 'Procesando...'
                   : 'Please wait...'
-                : mode === 'signup'
-                  ? claimMember
-                    ? lang === 'es'
-                      ? 'Crear Cuenta y Reclamar'
-                      : 'Create Account & Claim'
-                    : lang === 'es'
-                      ? 'Crear Cuenta'
-                      : 'Create Account'
-                  : mode === 'magic'
-                    ? lang === 'es'
-                      ? 'Enviar Enlace Mágico'
-                      : 'Send Magic Link'
-                    : lang === 'es'
-                      ? 'Iniciar Sesión'
-                      : 'Sign In'}
+                : mode === 'recovery'
+                  ? lang === 'es'
+                    ? 'Guardar Nueva Contraseña'
+                    : 'Save New Password'
+                  : mode === 'reset'
+                    ? magicCooldown > 0
+                      ? lang === 'es'
+                        ? `Reenviar en ${magicCooldown}s`
+                        : `Resend in ${magicCooldown}s`
+                      : lang === 'es'
+                        ? 'Enviar Enlace'
+                        : 'Send Reset Link'
+                    : mode === 'signup'
+                      ? claimMember
+                        ? lang === 'es'
+                          ? 'Crear Cuenta y Reclamar'
+                          : 'Create Account & Claim'
+                        : lang === 'es'
+                          ? 'Crear Cuenta'
+                          : 'Create Account'
+                      : mode === 'magic'
+                        ? magicCooldown > 0
+                          ? lang === 'es'
+                            ? `Reenviar en ${magicCooldown}s`
+                            : `Resend in ${magicCooldown}s`
+                          : lang === 'es'
+                            ? 'Enviar Enlace Mágico'
+                            : 'Send Magic Link'
+                        : lang === 'es'
+                          ? 'Iniciar Sesión'
+                          : 'Sign In'}
             </button>
           </div>
         </form>
