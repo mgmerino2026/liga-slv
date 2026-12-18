@@ -14,6 +14,7 @@ import {
   Dices,
   Calendar,
   Clock,
+  Info,
 } from 'lucide-react';
 import { APP_THEMES, getThemeConfig } from '../lib/themes';
 
@@ -178,6 +179,7 @@ export function Sidebar({
           { id: 'teams', label: lang === 'es' ? 'Equipos y Sorteo' : 'Teams & Draft', icon: Dices },
           { id: 'awards', label: lang === 'es' ? 'Vitrina y Premios' : 'Trophy Case', icon: Award },
           { id: 'rules', label: lang === 'es' ? 'Cómo Funciona' : 'How It Works', icon: BookOpen },
+          { id: 'about', label: lang === 'es' ? 'Acerca de' : 'About', icon: Info },
           ...(isAdmin
             ? [{ id: 'leagues', label: lang === 'es' ? 'Gestionar Ligas' : 'Manage Leagues', icon: Shield }]
             : []),
@@ -345,6 +347,21 @@ export function Sidebar({
                 : 'Sign In (MrMerino)'}
           </button>
         )}
+
+        {/* Legal Links (About) */}
+        <div
+          className={`pt-2 border-t flex items-center justify-center gap-3 text-[10px] font-semibold ${
+            isLight ? 'border-slate-200 text-slate-500' : 'border-slate-800/80 text-slate-500'
+          }`}
+        >
+          <a href="/privacy" className="hover:text-emerald-400 transition-colors">
+            {lang === 'es' ? 'Privacidad' : 'Privacy'}
+          </a>
+          <span>·</span>
+          <a href="/terms" className="hover:text-emerald-400 transition-colors">
+            {lang === 'es' ? 'Términos' : 'Terms'}
+          </a>
+        </div>
       </div>
     </aside>
   );

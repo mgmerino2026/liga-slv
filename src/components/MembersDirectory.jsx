@@ -120,12 +120,24 @@ export function MembersDirectory({
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
+  const [claimFilter, setClaimFilter] = useState('all'); // 'all' | 'claimed' | 'unclaimed'
   const [editingMember, setEditingMember] = useState(null); // member object or { isNew: true }
   const [draft, setDraft] = useState(EMPTY_DRAFT);
   const [saving, setSaving] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [formError, setFormError] = useState('');
   const avatarInputRef = useRef(null);
+
+  const { claimedCount, unclaimedCount } = useMemo(() => {
+    const activeMembers = members.filter((m) => m.id !== 'm0');
+    let claimed = 0;
+    let unclaimed = 0;
+    for (const m of activeMembers) {
+      if (m.authUserId) claimed += 1;
+      else unclaimed += 1;
+    }
+    return { claimedCount: claimed, unclaimedCount: unclaimed };
+  }, [members]);
 
   const visibleMembers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -134,6 +146,8 @@ export function MembersDirectory({
       .filter((m) => {
         if (roleFilter === 'admin' && m.role !== 'admin') return false;
         if (roleFilter === 'player' && m.role === 'admin') return false;
+        if (claimFilter === 'claimed' && !m.authUserId) return false;
+        if (claimFilter === 'unclaimed' && m.authUserId) return false;
         if (!q) return true;
         return (
           m.gamertag.toLowerCase().includes(q) ||
@@ -146,7 +160,7 @@ export function MembersDirectory({
           (m.twitchUsername || '').toLowerCase().includes(q)
         );
       });
-  }, [members, searchQuery, roleFilter, isAdmin]);
+  }, [members, searchQuery, roleFilter, claimFilter, isAdmin]);
 
   const buildClaimLink = (memberId) => {
     const base =
@@ -229,8 +243,8 @@ export function MembersDirectory({
     if (!isValidEmail(normalizedEmail)) {
       setFormError(
         lang === 'es'
-          ? 'Ingresa un correo electrónico válido (ej. jugador@gmail.com).'
-          : 'Please enter a valid email address (e.g. player@gmail.com).'
+          ? 'Ingresa un correo electrónico válido (ej. jugador@ejemplo.com).'
+          : 'Please enter a valid email address (e.g. player@example.com).'
       );
       return;
     }
@@ -370,6 +384,25 @@ export function MembersDirectory({
             <option value="player">{lang === 'es' ? 'Jugadores' : 'Players'}</option>
           </select>
 
+          <select
+            value={claimFilter}
+            onChange={(e) => setClaimFilter(e.target.value)}
+            aria-label={lang === 'es' ? 'Filtrar por estado de cuenta' : 'Filter by account claim status'}
+            className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
+              isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
+            }`}
+          >
+            <option value="all">
+              {lang === 'es' ? 'Todas las Cuentas' : 'All Accounts'}
+            </option>
+            <option value="claimed">
+              {lang === 'es' ? `Vinculadas (${claimedCount})` : `Claimed (${claimedCount})`}
+            </option>
+            <option value="unclaimed">
+              {lang === 'es' ? `Sin Vincular (${unclaimedCount})` : `Unclaimed (${unclaimedCount})`}
+            </option>
+          </select>
+
           {isAdmin && (
             <button
               type="button"
@@ -461,7 +494,7 @@ export function MembersDirectory({
                             {lang === 'es' ? 'Tu Cuenta' : 'You'}
                           </span>
                         )}
-                        {isAdmin && (
+                        {(isAdmin || isRegisteredUser || claimFilter !== 'all') && (
                           m.authUserId ? (
                             <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[9px] font-bold">
                               <CheckCircle2 className="w-2.5 h-2.5" />
@@ -768,7 +801,7 @@ export function MembersDirectory({
                     value={draft.gamertag}
                     onChange={(e) => setDraft((prev) => ({ ...prev, gamertag: e.target.value }))}
                     className={inputClass}
-                    placeholder="e.g. MrMerino"
+                    placeholder={lang === 'es' ? 'Ingresa el gamertag' : 'Enter gamertag'}
                   />
                 </div>
               </div>
@@ -785,7 +818,7 @@ export function MembersDirectory({
                     value={draft.firstName}
                     onChange={(e) => setDraft((prev) => ({ ...prev, firstName: e.target.value }))}
                     className={inputClass}
-                    placeholder="e.g. Melvin"
+                    placeholder={lang === 'es' ? 'Nombre' : 'First name'}
                   />
                 </div>
                 <div>
@@ -798,7 +831,7 @@ export function MembersDirectory({
                     value={draft.lastName}
                     onChange={(e) => setDraft((prev) => ({ ...prev, lastName: e.target.value }))}
                     className={inputClass}
-                    placeholder="e.g. Merino"
+                    placeholder={lang === 'es' ? 'Apellido' : 'Last name'}
                   />
                 </div>
               </div>
@@ -836,7 +869,7 @@ export function MembersDirectory({
                   value={draft.email}
                   onChange={(e) => setDraft((prev) => ({ ...prev, email: e.target.value }))}
                   className={inputClass}
-                  placeholder="player@gmail.com"
+                  placeholder={lang === 'es' ? 'correo@ejemplo.com' : 'email@example.com'}
                 />
 
                 <p className={`text-[10px] leading-snug ${mutedText}`}>
@@ -932,7 +965,7 @@ export function MembersDirectory({
                       setDraft((prev) => ({ ...prev, discordUsername: e.target.value }))
                     }
                     className={inputClass}
-                    placeholder="e.g. mrmerino"
+                    placeholder={lang === 'es' ? 'Usuario de Discord' : 'Discord username'}
                   />
                 </div>
                 <div>
@@ -947,7 +980,7 @@ export function MembersDirectory({
                       setDraft((prev) => ({ ...prev, twitchUsername: e.target.value }))
                     }
                     className={inputClass}
-                    placeholder="e.g. mrmerino_live"
+                    placeholder={lang === 'es' ? 'Usuario de Twitch' : 'Twitch username'}
                   />
                 </div>
               </div>

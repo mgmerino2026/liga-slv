@@ -10,6 +10,7 @@ import {
   Trophy,
 } from 'lucide-react';
 
+import AboutView from './components/AboutView';
 import AdminControls from './components/AdminControls';
 import AuthModal from './components/AuthModal';
 import EditMatchModal from './components/EditMatchModal';
@@ -2747,6 +2748,17 @@ export default function App() {
           {/* ==================== HOW IT WORKS / RULES TAB ==================== */}
           {activeTab === 'rules' && (
             <HowItWorks
+              lang={lang}
+              isLight={isLight}
+              surfaceBg={surfaceBg}
+              mutedText={mutedText}
+            />
+          )}
+
+          {/* ==================== ABOUT & LEGAL TAB ==================== */}
+          {activeTab === 'about' && (
+            <AboutView
+              league={league}
               lang={lang}
               isLight={isLight}
               surfaceBg={surfaceBg}

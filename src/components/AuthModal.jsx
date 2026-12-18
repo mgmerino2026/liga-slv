@@ -283,7 +283,7 @@ export function AuthModal({
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@gmail.com"
+                placeholder={lang === 'es' ? 'tu@correo.com' : 'you@example.com'}
                 className={inputClass}
               />
             </div>
