@@ -629,6 +629,8 @@ export default function App() {
 
       if (!mRes.error && Array.isArray(mRes.data) && mRes.data.length > 0) {
         setMembers(mRes.data.map(mapMemberRow));
+      } else if (mRes.error) {
+        console.error('Supabase members fetch error:', mRes.error);
       } else if (!mRes.error && (!mRes.data || mRes.data.length === 0)) {
         // Seed initial 20 members once if table is empty (requires auth/policy)
         const { data: sessionData } = await supabase.auth.getSession();
@@ -702,6 +704,10 @@ export default function App() {
     const emailLower = (authUser.email || '').toLowerCase();
     const byEmail = members.find((m) => (m.email || '').toLowerCase() === emailLower);
     if (byEmail) return byEmail;
+    // Safety fallback for the league owner account
+    if (emailLower === 'mrmerino@ligaslv.com') {
+      return members.find((m) => m.id === 'm1') || null;
+    }
     return null;
   }, [authUser, members]);
 
@@ -2119,15 +2125,71 @@ export default function App() {
       {/* REGISTER MODAL */}
       {showRegisterModal && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <form onSubmit={handleRegisterPlayer} className={`w-full max-w-md p-6 rounded-2xl border space-y-3 ${surfaceBg}`}>
-            <h3 className="text-lg font-black">Player Registration</h3>
-            <input required type="text" value={regGamertag} onChange={(e) => setRegGamertag(e.target.value)} placeholder="Gamertag *" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            <input type="text" value={regDisplayName} onChange={(e) => setRegDisplayName(e.target.value)} placeholder="Display Name" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            <input type="email" value={regEmail} onChange={(e) => setRegEmail(e.target.value)} placeholder="Email" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            <input type="tel" value={regPhone} onChange={(e) => setRegPhone(e.target.value)} placeholder="+50370000000" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+          <form onSubmit={handleRegisterPlayer} className={`w-full max-w-md max-h-[90vh] overflow-y-auto p-6 rounded-2xl border space-y-3 ${surfaceBg}`}>
+            <h3 className="text-lg font-black">{lang === 'es' ? 'Registro de Jugador' : 'Player Registration'}</h3>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Gamertag *</label>
+                <input required type="text" value={regGamertag} onChange={(e) => setRegGamertag(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Nombre' : 'Display Name'}</label>
+                <input type="text" value={regDisplayName} onChange={(e) => setRegDisplayName(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Email</label>
+              <input type="email" value={regEmail} onChange={(e) => setRegEmail(e.target.value)} placeholder="player@email.com" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Número de Teléfono (E.164 / WhatsApp)' : 'Phone Number (E.164 / WhatsApp)'}</label>
+              <input type="tel" value={regPhone} onChange={(e) => setRegPhone(e.target.value)} onBlur={() => setRegPhone(formatE164(regPhone, regCountry))} placeholder="+50370000000 / +13015550199" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Plataforma' : 'Platform'}</label>
+                <select value={regPlatform} onChange={(e) => setRegPlatform(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
+                  <option value="PlayStation">PlayStation</option>
+                  <option value="Xbox">Xbox</option>
+                  <option value="PC">PC</option>
+                  <option value="Nintendo Switch">Nintendo Switch</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Platform User ID</label>
+                <input type="text" value={regPlatformId} onChange={(e) => setRegPlatformId(e.target.value)} placeholder="PSN / Xbox / EA ID" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'País' : 'Country'}</label>
+                <select value={regCountry} onChange={(e) => setRegCountry(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
+                  <option value="SV">🇸🇻 El Salvador</option>
+                  <option value="US">🇺🇸 USA</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Equipo / Club' : 'Club / Team'}</label>
+                <input type="text" value={regTeamName} onChange={(e) => setRegTeamName(e.target.value)} placeholder="e.g. Real Madrid" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Discord Username</label>
+              <input type="text" value={regDiscord} onChange={(e) => setRegDiscord(e.target.value)} placeholder="e.g. mrmerino" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            </div>
+            <div className="grid grid-cols-2 gap-3 items-end">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Twitch Username</label>
+                <input type="text" value={regTwitch} onChange={(e) => setRegTwitch(e.target.value)} placeholder="e.g. mrmerino_sv" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+              </div>
+              <label className="flex items-center gap-2 text-xs font-semibold pb-2 cursor-pointer">
+                <input type="checkbox" checked={regIsLive} onChange={(e) => setRegIsLive(e.target.checked)} />
+                {lang === 'es' ? 'En vivo ahora' : 'LIVE now'}
+              </label>
+            </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setShowRegisterModal(false)} className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold">Cancel</button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold">Register</button>
+              <button type="button" onClick={() => { setShowRegisterModal(false); setInviteLeagueId(null); }} className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold">{lang === 'es' ? 'Cancelar' : 'Cancel'}</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold">{lang === 'es' ? 'Registrarse' : 'Register'}</button>
             </div>
           </form>
         </div>
@@ -2136,14 +2198,59 @@ export default function App() {
       {/* EDIT PROFILE MODAL */}
       {editProfileId && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <form onSubmit={handleSaveProfile} className={`w-full max-w-md p-6 rounded-2xl border space-y-3 ${surfaceBg}`}>
-            <h3 className="text-lg font-black">Edit Profile</h3>
-            <input type="text" value={editDisplayName} onChange={(e) => setEditDisplayName(e.target.value)} placeholder="Display Name" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="Email" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            <input type="tel" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder="+50370000000" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+          <form onSubmit={handleSaveProfile} className={`w-full max-w-md max-h-[90vh] overflow-y-auto p-6 rounded-2xl border space-y-3 ${surfaceBg}`}>
+            <h3 className="text-lg font-black">{lang === 'es' ? 'Editar Perfil' : 'Edit Profile'}</h3>
+            <div>
+              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Nombre' : 'Display Name'}</label>
+              <input type="text" value={editDisplayName} onChange={(e) => setEditDisplayName(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Email</label>
+              <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="player@email.com" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Número de Teléfono (E.164 / WhatsApp)' : 'Phone Number (E.164 / WhatsApp)'}</label>
+              <input type="tel" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} onBlur={() => setEditPhone(formatE164(editPhone, editCountry))} placeholder="+50370000000 / +13015550199" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Plataforma' : 'Platform'}</label>
+                <select value={editPlatform} onChange={(e) => setEditPlatform(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
+                  <option value="PlayStation">PlayStation</option>
+                  <option value="Xbox">Xbox</option>
+                  <option value="PC">PC</option>
+                  <option value="Nintendo Switch">Nintendo Switch</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Platform User ID</label>
+                <input type="text" value={editPlatformId} onChange={(e) => setEditPlatformId(e.target.value)} placeholder="PSN / Xbox / EA ID" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'País' : 'Country'}</label>
+              <select value={editCountry} onChange={(e) => setEditCountry(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
+                <option value="SV">🇸🇻 El Salvador</option>
+                <option value="US">🇺🇸 USA</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Discord Username</label>
+              <input type="text" value={editDiscord} onChange={(e) => setEditDiscord(e.target.value)} placeholder="e.g. mrmerino" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            </div>
+            <div className="grid grid-cols-2 gap-3 items-end">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Twitch Username</label>
+                <input type="text" value={editTwitch} onChange={(e) => setEditTwitch(e.target.value)} placeholder="e.g. mrmerino_sv" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+              </div>
+              <label className="flex items-center gap-2 text-xs font-semibold pb-2 cursor-pointer">
+                <input type="checkbox" checked={editIsLive} onChange={(e) => setEditIsLive(e.target.checked)} />
+                {lang === 'es' ? 'En vivo ahora' : 'LIVE now'}
+              </label>
+            </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setEditProfileId(null)} className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold">Cancel</button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold">Save</button>
+              <button type="button" onClick={() => setEditProfileId(null)} className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold">{lang === 'es' ? 'Cancelar' : 'Cancel'}</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold">{lang === 'es' ? 'Guardar' : 'Save'}</button>
             </div>
           </form>
         </div>
