@@ -29,10 +29,16 @@ import {
 
 // Lightweight Supabase REST/Auth client helper (avoids hard bundler failure if @supabase/supabase-js is absent)
 const createLightweightSupabaseClient = (supabaseUrl, supabaseAnonKey) => {
-  // Strip accidental Markdown link formatting or whitespace from env var
+  // Strip accidental Markdown link formatting, whitespace, or trailing API paths (e.g. /rest/v1)
   const rawUrl = String(supabaseUrl || '').trim();
   const mdMatch = rawUrl.match(/https?:\/\/[^\s)\]]+/);
-  const baseUrl = (mdMatch ? mdMatch[0] : rawUrl).replace(/\/+$/, '');
+  const candidateUrl = mdMatch ? mdMatch[0] : rawUrl;
+  let baseUrl = candidateUrl.replace(/\/+$/, '');
+  try {
+    baseUrl = new URL(candidateUrl).origin;
+  } catch {
+    baseUrl = candidateUrl.replace(/\/(rest|auth|storage)\/v1.*$/i, '').replace(/\/+$/, '');
+  }
   const storageKey = `sb-${baseUrl.replace(/^https?:\/\//, '').split('.')[0]}-auth-token`;
 
   const readSession = () => {
@@ -69,13 +75,18 @@ const createLightweightSupabaseClient = (supabaseUrl, supabaseAnonKey) => {
 
   const getHeaders = (extra = {}) => {
     const session = readSession();
-    const token = session?.access_token || supabaseAnonKey;
-    return {
+    const token = session?.access_token;
+    const headers = {
       apikey: supabaseAnonKey,
-      Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
       ...extra,
     };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    } else if (String(supabaseAnonKey).startsWith('eyJ')) {
+      headers.Authorization = `Bearer ${supabaseAnonKey}`;
+    }
+    return headers;
   };
 
   const buildQuery = (table) => {
