@@ -8,6 +8,7 @@ import {
   Repeat,
   Search,
   Shield,
+  Sparkles,
   Table2,
   Trophy,
   Users,
@@ -214,6 +215,8 @@ export function AdminControls({
   setMatches,
   onGenerateFixtures,
   onCompleteLeagueSeason,
+  onToggleAiOcr,
+  onPersistAiOcrOverride,
   lang,
   isLight,
   surfaceBg,
@@ -244,6 +247,7 @@ export function AdminControls({
   const [newLeagueFinalLegs, setNewLeagueFinalLegs] = useState('single');
   const [newLeagueNoShow, setNewLeagueNoShow] = useState(true);
   const [newLeagueTwoParty, setNewLeagueTwoParty] = useState(true);
+  const [newLeagueAiOcr, setNewLeagueAiOcr] = useState(true);
   const [newLeagueDiscord, setNewLeagueDiscord] = useState('');
   const [newLeagueMemberIds, setNewLeagueMemberIds] = useState([]);
   const [createLocationFilter, setCreateLocationFilter] = useState('all');
@@ -340,7 +344,12 @@ export function AdminControls({
     }
 
     setSettingsError('');
-    const normalizedLeague = { ...draft, discordWebhook: webhookCheck.value };
+    const aiScoreOcrValue = draft.aiScoreOcr !== false;
+    const normalizedLeague = {
+      ...draft,
+      aiScoreOcr: aiScoreOcrValue,
+      discordWebhook: webhookCheck.value,
+    };
     const previousLeague = modalLeague;
     updateLeagueInList(normalizedLeague.id, normalizedLeague);
 
@@ -353,8 +362,12 @@ export function AdminControls({
       return;
     }
 
+    onPersistAiOcrOverride?.(normalizedLeague.id, aiScoreOcrValue);
     if (data) {
-      updateLeagueInList(normalizedLeague.id, data);
+      updateLeagueInList(normalizedLeague.id, {
+        ...data,
+        aiScoreOcr: aiScoreOcrValue,
+      });
     }
     setShowManageLeague(false);
     setSettingsDraft(null);
@@ -489,6 +502,7 @@ export function AdminControls({
       finalLegs: newLeagueFinalLegs === 'home_away' ? 'home_away' : 'single',
       noShowPenalty: newLeagueNoShow,
       twoPartyVerify: newLeagueTwoParty,
+      aiScoreOcr: newLeagueAiOcr,
       discordWebhook: webhookCheck.value,
       status: 'draft',
       memberIds: selectedMembers,
@@ -501,7 +515,8 @@ export function AdminControls({
       showToast(msg);
       return;
     }
-    const savedLeague = data || createdLeague;
+    const savedLeague = { ...(data || createdLeague), aiScoreOcr: newLeagueAiOcr };
+    onPersistAiOcrOverride?.(savedLeague.id, newLeagueAiOcr);
     setLeagues((prev) => [...prev, savedLeague]);
     setActiveLeagueId?.(savedLeague.id);
     setNewLeagueName('');
@@ -510,6 +525,7 @@ export function AdminControls({
     setNewLeagueFormat('round_robin');
     setNewLeagueMatchLegs('single');
     setNewLeagueFinalLegs('single');
+    setNewLeagueAiOcr(true);
     setNewLeagueMemberIds([]);
     setCreateLocationFilter('all');
     setCreatePlayerSearch('');
@@ -607,6 +623,37 @@ export function AdminControls({
             >
               {lang === 'es' ? 'Invitar / QR' : 'Invite / QR'}
             </button>
+            {onToggleAiOcr && (
+              <button
+                type="button"
+                onClick={() => onToggleAiOcr(league)}
+                title={
+                  league.aiScoreOcr !== false
+                    ? lang === 'es'
+                      ? 'Haz clic para desactivar el reconocimiento de marcador con IA'
+                      : 'Click to turn OFF AI scoreboard recognition (zero AI API cost)'
+                    : lang === 'es'
+                      ? 'Haz clic para activar el reconocimiento de marcador con IA'
+                      : 'Click to turn ON AI scoreboard recognition'
+                }
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                  league.aiScoreOcr !== false
+                    ? 'bg-indigo-600 hover:bg-indigo-500 border-indigo-500 text-white'
+                    : isLight
+                      ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-600'
+                      : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {league.aiScoreOcr !== false
+                  ? lang === 'es'
+                    ? 'IA Marcador: ACTIVA'
+                    : 'AI Recognition: ON'
+                  : lang === 'es'
+                    ? 'IA Marcador: APAGADA'
+                    : 'AI Recognition: OFF'}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -706,6 +753,20 @@ export function AdminControls({
                             ? (lang === 'es' ? 'No-Show: -1 pt' : 'No-Show: -1 pt')
                             : (lang === 'es' ? 'Sin Penalización' : 'No Penalty')}
                         </span>
+                        <span>•</span>
+                        <span
+                          className={`font-bold ${
+                            item.aiScoreOcr !== false ? 'text-indigo-400' : 'text-amber-400'
+                          }`}
+                        >
+                          {item.aiScoreOcr !== false
+                            ? lang === 'es'
+                              ? 'IA Marcador: Activa'
+                              : 'AI Recognition: ON'
+                            : lang === 'es'
+                              ? 'IA Marcador: Apagada (Manual)'
+                              : 'AI Recognition: OFF (Manual)'}
+                        </span>
                       </div>
                     </div>
 
@@ -781,6 +842,28 @@ export function AdminControls({
                     >
                       {lang === 'es' ? 'Invitar / QR' : 'Invite / QR'}
                     </button>
+                    {onToggleAiOcr && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleAiOcr(item)}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold transition-colors ${
+                          item.aiScoreOcr !== false
+                            ? 'bg-indigo-600 hover:bg-indigo-500 border-indigo-500 text-white'
+                            : isLight
+                              ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-700'
+                              : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+                        }`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        {item.aiScoreOcr !== false
+                          ? lang === 'es'
+                            ? 'IA: Activa'
+                            : 'AI OCR: ON'
+                          : lang === 'es'
+                            ? 'IA: Apagada'
+                            : 'AI OCR: OFF'}
+                      </button>
+                    )}
                     <button
                       onClick={() => handleResetLeague(item)}
                       className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold"
@@ -960,6 +1043,36 @@ export function AdminControls({
                   />
                   {lang === 'es' ? 'Verificación de Dos Partes' : 'Two-Party Verification'}
                 </label>
+                <div
+                  className={`mt-1 p-3 rounded-xl border ${
+                    isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+                  }`}
+                >
+                  <label className="flex items-center gap-2 font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={activeDraft.aiScoreOcr !== false}
+                      onChange={(e) =>
+                        setSettingsDraft((prev) => ({
+                          ...(prev || activeDraft),
+                          aiScoreOcr: e.target.checked,
+                        }))
+                      }
+                      className="accent-indigo-500"
+                    />
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                    <span>
+                      {lang === 'es'
+                        ? 'Reconocimiento IA de Marcador (OCR)'
+                        : 'AI Score Recognition (OCR)'}
+                    </span>
+                  </label>
+                  <p className={`text-[10px] mt-1 pl-5 leading-snug ${mutedText}`}>
+                    {lang === 'es'
+                      ? 'Lee automáticamente el marcador desde las capturas. Desactívalo para ingresar goles manualmente sin consumo de API de IA.'
+                      : 'Automatically reads scores from uploaded screenshots. Turn off to use manual score entry with zero AI API usage.'}
+                  </p>
+                </div>
               </div>
             </div>
             {settingsError && (
@@ -1262,6 +1375,18 @@ export function AdminControls({
                       className="accent-emerald-500"
                     />
                     {lang === 'es' ? 'Verificación de Dos Partes' : 'Two-Party Verification'}
+                  </label>
+                  <label className="flex items-center gap-2 font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newLeagueAiOcr}
+                      onChange={(e) => setNewLeagueAiOcr(e.target.checked)}
+                      className="accent-indigo-500"
+                    />
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                    {lang === 'es'
+                      ? 'Reconocimiento IA de Marcador'
+                      : 'AI Score Recognition'}
                   </label>
                 </div>
               </div>

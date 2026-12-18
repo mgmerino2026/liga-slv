@@ -2,6 +2,8 @@ import React, { useState, useMemo, useEffect } from 'react';
 import {
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Lock,
   LogIn,
@@ -74,17 +76,58 @@ import {
   readSavedTheme,
 } from './lib/themes';
 
+const AI_OCR_OVERRIDES_KEY = 'liga_slv_ai_ocr_overrides';
+
+function readAiOcrOverrides() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(AI_OCR_OVERRIDES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeAiOcrOverride(leagueId, enabled) {
+  if (!leagueId) return;
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const current = readAiOcrOverrides();
+    current[leagueId] = Boolean(enabled);
+    window.localStorage.setItem(AI_OCR_OVERRIDES_KEY, JSON.stringify(current));
+  } catch {
+    // Ignore localStorage quota / private browsing errors
+  }
+}
+
+function applyAiOcrOverridesToLeagues(list) {
+  if (!Array.isArray(list)) return [];
+  const overrides = readAiOcrOverrides();
+  return list.map((lg) => {
+    if (!lg || !lg.id) return lg;
+    if (typeof overrides[lg.id] === 'boolean') {
+      return { ...lg, aiScoreOcr: overrides[lg.id] };
+    }
+    return { ...lg, aiScoreOcr: lg.aiScoreOcr !== false };
+  });
+}
+
 export default function App() {
   const [theme, setTheme] = useState(() => readSavedTheme());
   const [lang, setLang] = useState('en');
   const [activeTab, setActiveTab] = useState('dashboard');
   const [members, setMembers] = useState(INITIAL_MEMBERS);
-  const [leagues, setLeagues] = useState([INITIAL_LEAGUE]);
+  const [leagues, setLeagues] = useState(() =>
+    applyAiOcrOverridesToLeagues([INITIAL_LEAGUE])
+  );
   const [activeLeagueId, setActiveLeagueId] = useState(INITIAL_LEAGUE.id);
   const league = useMemo(
     () => leagues.find((l) => l.id === activeLeagueId) || leagues[0] || INITIAL_LEAGUE,
     [leagues, activeLeagueId]
   );
+  const aiOcrEnabled = league?.aiScoreOcr !== false;
   const [fixtures, setFixtures] = useState(() =>
     isSupabaseConfigured ? [] : INITIAL_FIXTURES
   );
@@ -99,6 +142,8 @@ export default function App() {
   );
   const [fixturePlayerFilter, setFixturePlayerFilter] = useState('all');
   const [fixtureOpponentFilter, setFixtureOpponentFilter] = useState('all');
+  const [upcomingCollapsed, setUpcomingCollapsed] = useState(false);
+  const [submitReturnTab, setSubmitReturnTab] = useState('dashboard');
 
   // Submit form state (locked to selected fixture)
   const [subFixtureLocked, setSubFixtureLocked] = useState(false);
@@ -512,7 +557,12 @@ export default function App() {
       setSupabaseUser(null);
     }
     setCurrentUserId(null);
-    if (activeTab === 'submit' || activeTab === 'leagues') {
+    if (
+      activeTab === 'submit' ||
+      activeTab === 'leagues' ||
+      activeTab === 'pending' ||
+      activeTab === 'fixtures'
+    ) {
       setActiveTab('dashboard');
     }
   };
@@ -535,10 +585,10 @@ export default function App() {
             setMembers(data.members);
           }
           if (data.leagues && data.leagues.length > 0) {
-            setLeagues(data.leagues);
+            setLeagues(applyAiOcrOverridesToLeagues(data.leagues));
             setActiveLeagueId(data.league?.id || data.leagues[0].id);
           } else if (data.league) {
-            setLeagues([data.league]);
+            setLeagues(applyAiOcrOverridesToLeagues([data.league]));
             setActiveLeagueId(data.league.id);
           }
           if (Array.isArray(data.fixtures)) setFixtures(data.fixtures);
@@ -671,6 +721,23 @@ export default function App() {
     );
     return mine || null;
   }, [unplayedFixtures, currentUser, isRegisteredUser]);
+
+  const pendingBadgeCount = useMemo(() => {
+    if (!isRegisteredUser || !currentUser) return 0;
+    const myPendingMatches = pendingMatches.filter(
+      (mt) => mt.homeId === currentUser.id || mt.awayId === currentUser.id
+    );
+    const myUnplayedCount = unplayedFixtures.filter(
+      (fx) => fx.homeId === currentUser.id || fx.awayId === currentUser.id
+    ).length;
+    const ownTotal = myPendingMatches.length + myUnplayedCount;
+    if (isAdmin) {
+      return Math.max(ownTotal, pendingMatches.length);
+    }
+    return ownTotal;
+  }, [isRegisteredUser, currentUser, pendingMatches, unplayedFixtures, isAdmin]);
+
+  const upcomingBadgeCount = isRegisteredUser ? unplayedFixtures.length : 0;
 
   const standings = useMemo(
     () => computeLeagueStandings(league, matches, members),
@@ -808,6 +875,49 @@ export default function App() {
       lang === 'es'
         ? `${updatedCount} equipos sorteados guardados en ${league.name}.`
         : `Saved ${updatedCount} drafted clubs to ${league.name}!`
+    );
+    return true;
+  };
+
+  const handleToggleAiOcr = async (targetLeagueOrId = league) => {
+    const targetLeague =
+      typeof targetLeagueOrId === 'string'
+        ? leagues.find((lg) => lg.id === targetLeagueOrId) || league
+        : targetLeagueOrId || league;
+    if (!isAdmin || !targetLeague) return false;
+
+    const nextEnabled = targetLeague.aiScoreOcr === false;
+    const previousLeagues = leagues;
+    const updatedLeague = { ...targetLeague, aiScoreOcr: nextEnabled };
+
+    setLeagues((prev) =>
+      prev.map((lg) => (lg.id === targetLeague.id ? updatedLeague : lg))
+    );
+    writeAiOcrOverride(targetLeague.id, nextEnabled);
+
+    const { error } = await saveLeagueSettings(updatedLeague);
+    if (error) {
+      setLeagues(previousLeagues);
+      writeAiOcrOverride(targetLeague.id, !nextEnabled);
+      showToast(formatSupabaseError(error, lang));
+      return false;
+    }
+
+    if (!nextEnabled) {
+      setOcrStatus('');
+      setOcrMeta(null);
+      setOcr2Status('');
+      setOcr2Meta(null);
+    }
+
+    showToast(
+      nextEnabled
+        ? lang === 'es'
+          ? 'Reconocimiento IA de marcador ACTIVADO.'
+          : 'AI Score Recognition turned ON.'
+        : lang === 'es'
+          ? 'Reconocimiento IA DESACTIVADO — marcador manual (sin costo de API).'
+          : 'AI Score Recognition turned OFF — manual score entry only (zero AI API cost).'
     );
     return true;
   };
@@ -960,6 +1070,7 @@ export default function App() {
     setSubUploadIp('');
     setSubUploadTimestamp('');
     setSubFixtureLocked(true);
+    setSubmitReturnTab(activeTab === 'submit' ? 'dashboard' : activeTab);
     setActiveTab('submit');
   };
 
@@ -1028,6 +1139,7 @@ export default function App() {
     setHomeScore,
     setAwayScore,
   }) => {
+    if (!aiOcrEnabled) return;
     if (!targetDataUrl || !targetDataUrl.startsWith('data:image/')) {
       setMeta({ error: true });
       setStatus(
@@ -1178,7 +1290,7 @@ export default function App() {
       reader.onload = () => {
         const dataUrl = String(reader.result || '');
         setPreview(dataUrl);
-        if (dataUrl) {
+        if (dataUrl && aiOcrEnabled) {
           onImageReady(dataUrl);
         }
       };
@@ -1411,7 +1523,7 @@ export default function App() {
             ? 'Resultado aprobado y tabla actualizada.'
             : 'Result approved & standings updated.'
     );
-    setActiveTab('dashboard');
+    setActiveTab(submitReturnTab || 'dashboard');
   };
 
   const handleConfirmMatch = async (matchId, approve) => {
@@ -1554,6 +1666,8 @@ export default function App() {
         setCurrentUserId={setCurrentUserId}
         myNextFixture={myNextFixture}
         openSubmitForFixture={openSubmitForFixture}
+        pendingBadgeCount={pendingBadgeCount}
+        upcomingBadgeCount={upcomingBadgeCount}
         isSupabaseConfigured={isSupabaseConfigured}
         supabaseUser={supabaseUser}
         onOpenAuthModal={() => setShowAuthModal(true)}
@@ -1576,6 +1690,8 @@ export default function App() {
               setMatches={setMatches}
               onGenerateFixtures={handleGenerateFixtures}
               onCompleteLeagueSeason={handleCompleteLeagueSeason}
+              onToggleAiOcr={handleToggleAiOcr}
+              onPersistAiOcrOverride={writeAiOcrOverride}
               lang={lang}
               isLight={isLight}
               surfaceBg={surfaceBg}
@@ -1834,30 +1950,144 @@ export default function App() {
                 />
               )}
 
-              {/* Account-Aware Pending Games Review Panel (Signed-in players only) */}
-              {isRegisteredUser && (
-                <PendingGamesPanel
-                  currentUser={currentUser}
-                  isAdmin={isAdmin}
-                  isRegisteredUser={isRegisteredUser}
-                  pendingMatches={pendingMatches}
-                  unplayedFixtures={unplayedFixtures}
-                  getMember={getMember}
-                  viewerTimezone={viewerTimezone}
+              {/* League Standings Table(s) — immediately visible under KPI cards */}
+              {dashboardStandingsList.length > 1 ? (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-black uppercase tracking-wider text-emerald-400 flex items-center gap-2">
+                      <Trophy className="w-4 h-4" />
+                      {lang === 'es'
+                        ? `Tablas de Tus Ligas (${dashboardStandingsList.length})`
+                        : `Your League Standings (${dashboardStandingsList.length})`}
+                    </h2>
+                  </div>
+                  {dashboardStandingsList.map((entry) => (
+                    <StandingsTable
+                      key={entry.league.id}
+                      standings={entry.standings}
+                      leagueTitle={entry.league.name}
+                      leagueSeason={entry.league.season}
+                      isActiveLeague={entry.league.id === league.id}
+                      onSelectLeague={() => setActiveLeagueId(entry.league.id)}
+                      lang={lang}
+                      isLight={isLight}
+                      surfaceBg={surfaceBg}
+                      mutedText={mutedText}
+                      onInspectMember={(memberId) => {
+                        setInspectMemberId(memberId);
+                        setStatsTab('ratings');
+                      }}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <StandingsTable
+                  standings={standings}
                   lang={lang}
                   isLight={isLight}
                   surfaceBg={surfaceBg}
                   mutedText={mutedText}
-                  onViewProof={(mt) => openProofViewer(mt, pendingMatches)}
-                  onConfirmMatch={handleConfirmMatch}
-                  onEditMatch={isAdmin ? setEditingMatch : undefined}
-                  onOpenSubmitForFixture={openSubmitForFixture}
-                  onOpenScheduleFixture={handleOpenScheduleFixture}
+                  onInspectMember={(memberId) => {
+                    setInspectMemberId(memberId);
+                    setStatsTab('ratings');
+                  }}
                 />
               )}
 
-              {/* Upcoming Fixtures (Signed-in players only) */}
-              {isRegisteredUser && (
+              {/* Submitted Matches & Proof / Media Review (Collapsible) */}
+              <SubmittedMatchesReview
+                leagues={leagues}
+                activeLeague={league}
+                matches={matches}
+                currentUser={currentUser}
+                isAdmin={isAdmin}
+                isRegisteredUser={isRegisteredUser}
+                getMember={getMember}
+                viewerTimezone={viewerTimezone}
+                lang={lang}
+                isLight={isLight}
+                surfaceBg={surfaceBg}
+                mutedText={mutedText}
+                onInspectProof={openProofViewer}
+                onConfirmMatch={handleConfirmMatch}
+                onEditMatch={isAdmin ? setEditingMatch : undefined}
+                onDeleteMatch={isAdmin ? handleDeleteMatch : undefined}
+                onOpenAuthModal={() =>
+                  isSupabaseConfigured ? setShowAuthModal(true) : setCurrentUserId('m1')
+                }
+                mode="dashboard"
+              />
+            </>
+          )}
+
+          {/* ==================== PENDING GAMES TAB ==================== */}
+          {activeTab === 'pending' &&
+            (isRegisteredUser ? (
+              <PendingGamesPanel
+                standalone
+                currentUser={currentUser}
+                isAdmin={isAdmin}
+                isRegisteredUser={isRegisteredUser}
+                pendingMatches={pendingMatches}
+                unplayedFixtures={unplayedFixtures}
+                getMember={getMember}
+                viewerTimezone={viewerTimezone}
+                lang={lang}
+                isLight={isLight}
+                surfaceBg={surfaceBg}
+                mutedText={mutedText}
+                onViewProof={(mt) => openProofViewer(mt, pendingMatches)}
+                onConfirmMatch={handleConfirmMatch}
+                onEditMatch={isAdmin ? setEditingMatch : undefined}
+                onOpenSubmitForFixture={openSubmitForFixture}
+                onOpenScheduleFixture={handleOpenScheduleFixture}
+              />
+            ) : (
+              <div className={`max-w-lg mx-auto p-6 rounded-2xl border text-center space-y-4 ${surfaceBg}`}>
+                <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-400 flex items-center justify-center mx-auto">
+                  <Lock className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="text-base font-black">
+                    {lang === 'es'
+                      ? 'Inicio de sesión requerido'
+                      : 'Registered User Sign-In Required'}
+                  </h2>
+                  <p className={`text-xs ${mutedText}`}>
+                    {lang === 'es'
+                      ? 'Inicia sesión para ver y confirmar tus partidos pendientes.'
+                      : 'Sign in with your account to view and confirm your pending games.'}
+                  </p>
+                </div>
+                <div className="flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      isSupabaseConfigured
+                        ? setShowAuthModal(true)
+                        : setCurrentUserId('m1')
+                    }
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    {lang === 'es' ? 'Iniciar Sesión' : 'Sign In'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('dashboard')}
+                    className={`px-4 py-2 rounded-xl border text-xs font-bold ${
+                      isLight ? 'border-slate-300' : 'border-slate-700'
+                    }`}
+                  >
+                    {lang === 'es' ? 'Volver al Panel' : 'Back to Dashboard'}
+                  </button>
+                </div>
+              </div>
+            ))}
+
+          {/* ==================== UPCOMING FIXTURES TAB ==================== */}
+          {activeTab === 'fixtures' &&
+            (isRegisteredUser ? (
               <div className={`p-5 rounded-2xl border space-y-4 ${surfaceBg}`}>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h2 className="font-bold text-base flex items-center gap-2">
@@ -1867,78 +2097,109 @@ export default function App() {
                       : `Upcoming Fixtures (${filteredFixtures.length})`}
                   </h2>
                   <div className="flex flex-wrap items-center gap-2">
-                    <select
-                      value={fixturePlayerFilter}
-                      aria-label={lang === 'es' ? 'Filtrar jugador' : 'Filter player'}
-                      onChange={(e) => {
-                        const nextVal = e.target.value;
-                        setFixturePlayerFilter(nextVal);
-                        if (nextVal !== 'all' && nextVal === fixtureOpponentFilter) {
-                          setFixtureOpponentFilter('all');
-                        }
-                      }}
-                      className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
-                        isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
-                      }`}
-                    >
-                      <option value="all">
-                        {lang === 'es' ? 'Todos los Jugadores' : 'All Players'}
-                      </option>
-                      {league.memberIds.map((id) => {
-                        const m = getMember(id);
-                        return m ? (
-                          <option key={id} value={id}>
-                            {m.gamertag}
+                    {!upcomingCollapsed && (
+                      <>
+                        <select
+                          value={fixturePlayerFilter}
+                          aria-label={lang === 'es' ? 'Filtrar jugador' : 'Filter player'}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            setFixturePlayerFilter(nextVal);
+                            if (nextVal !== 'all' && nextVal === fixtureOpponentFilter) {
+                              setFixtureOpponentFilter('all');
+                            }
+                          }}
+                          className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
+                            isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
+                          }`}
+                        >
+                          <option value="all">
+                            {lang === 'es' ? 'Todos los Jugadores' : 'All Players'}
                           </option>
-                        ) : null;
-                      })}
-                    </select>
+                          {league.memberIds.map((id) => {
+                            const m = getMember(id);
+                            return m ? (
+                              <option key={id} value={id}>
+                                {m.gamertag}
+                              </option>
+                            ) : null;
+                          })}
+                        </select>
 
-                    <span className={`text-[11px] font-black uppercase ${mutedText}`}>vs</span>
+                        <span className={`text-[11px] font-black uppercase ${mutedText}`}>vs</span>
 
-                    <select
-                      value={fixtureOpponentFilter}
-                      aria-label={lang === 'es' ? 'Seleccionar rival' : 'Select opponent'}
-                      onChange={(e) => setFixtureOpponentFilter(e.target.value)}
-                      className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
-                        isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
+                        <select
+                          value={fixtureOpponentFilter}
+                          aria-label={lang === 'es' ? 'Seleccionar rival' : 'Select opponent'}
+                          onChange={(e) => setFixtureOpponentFilter(e.target.value)}
+                          className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
+                            isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
+                          }`}
+                        >
+                          <option value="all">
+                            {lang === 'es' ? 'Cualquier Rival' : 'Any Opponent'}
+                          </option>
+                          {league.memberIds
+                            .filter((id) => id !== fixturePlayerFilter)
+                            .map((id) => {
+                              const m = getMember(id);
+                              return m ? (
+                                <option key={id} value={id}>
+                                  {m.gamertag}
+                                </option>
+                              ) : null;
+                            })}
+                        </select>
+
+                        {(fixturePlayerFilter !== 'all' || fixtureOpponentFilter !== 'all') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFixturePlayerFilter('all');
+                              setFixtureOpponentFilter('all');
+                            }}
+                            className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors ${
+                              isLight
+                                ? 'border-slate-300 text-slate-600 hover:bg-slate-100'
+                                : 'border-slate-700 text-slate-300 hover:bg-slate-800'
+                            }`}
+                          >
+                            {lang === 'es' ? 'Todos' : 'Clear'}
+                          </button>
+                        )}
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setUpcomingCollapsed((prev) => !prev)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors ${
+                        isLight
+                          ? 'border-slate-300 text-slate-600 hover:bg-slate-100'
+                          : 'border-slate-700 text-slate-300 hover:bg-slate-800'
                       }`}
                     >
-                      <option value="all">
-                        {lang === 'es' ? 'Cualquier Rival' : 'Any Opponent'}
-                      </option>
-                      {league.memberIds
-                        .filter((id) => id !== fixturePlayerFilter)
-                        .map((id) => {
-                          const m = getMember(id);
-                          return m ? (
-                            <option key={id} value={id}>
-                              {m.gamertag}
-                            </option>
-                          ) : null;
-                        })}
-                    </select>
-
-                    {(fixturePlayerFilter !== 'all' || fixtureOpponentFilter !== 'all') && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFixturePlayerFilter('all');
-                          setFixtureOpponentFilter('all');
-                        }}
-                        className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors ${
-                          isLight
-                            ? 'border-slate-300 text-slate-600 hover:bg-slate-100'
-                            : 'border-slate-700 text-slate-300 hover:bg-slate-800'
-                        }`}
-                      >
-                        {lang === 'es' ? 'Todos' : 'Clear'}
-                      </button>
-                    )}
+                      {upcomingCollapsed ? (
+                        <>
+                          <ChevronDown className="w-3.5 h-3.5" />
+                          {lang === 'es' ? 'Mostrar' : 'Expand'}
+                        </>
+                      ) : (
+                        <>
+                          <ChevronUp className="w-3.5 h-3.5" />
+                          {lang === 'es' ? 'Minimizar' : 'Minimize'}
+                        </>
+                      )}
+                    </button>
                   </div>
                 </div>
 
-                {filteredFixtures.length === 0 ? (
+                {upcomingCollapsed ? (
+                  <p className={`text-xs ${mutedText}`}>
+                    {lang === 'es'
+                      ? `${filteredFixtures.length} partidos visibles de ${unplayedFixtures.length} pendientes. Haz clic en Mostrar para ver la lista.`
+                      : `${filteredFixtures.length} matching fixtures out of ${unplayedFixtures.length} unplayed. Click Expand to view the full list.`}
+                  </p>
+                ) : filteredFixtures.length === 0 ? (
                   <p className={`text-xs ${mutedText}`}>
                     {lang === 'es'
                       ? 'No hay partidos pendientes para este filtro.'
@@ -2047,77 +2308,48 @@ export default function App() {
                   </div>
                 )}
               </div>
-              )}
-
-              {/* Submitted Matches & Proof / Media Review */}
-              <SubmittedMatchesReview
-                leagues={leagues}
-                activeLeague={league}
-                matches={matches}
-                currentUser={currentUser}
-                isAdmin={isAdmin}
-                isRegisteredUser={isRegisteredUser}
-                getMember={getMember}
-                viewerTimezone={viewerTimezone}
-                lang={lang}
-                isLight={isLight}
-                surfaceBg={surfaceBg}
-                mutedText={mutedText}
-                onInspectProof={openProofViewer}
-                onConfirmMatch={handleConfirmMatch}
-                onEditMatch={isAdmin ? setEditingMatch : undefined}
-                onDeleteMatch={isAdmin ? handleDeleteMatch : undefined}
-                onOpenAuthModal={() =>
-                  isSupabaseConfigured ? setShowAuthModal(true) : setCurrentUserId('m1')
-                }
-                mode="dashboard"
-              />
-
-              {/* League Standings Table(s) — shows all leagues when logged-in user belongs to > 1 */}
-              {dashboardStandingsList.length > 1 ? (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-sm font-black uppercase tracking-wider text-emerald-400 flex items-center gap-2">
-                      <Trophy className="w-4 h-4" />
-                      {lang === 'es'
-                        ? `Tablas de Tus Ligas (${dashboardStandingsList.length})`
-                        : `Your League Standings (${dashboardStandingsList.length})`}
-                    </h2>
-                  </div>
-                  {dashboardStandingsList.map((entry) => (
-                    <StandingsTable
-                      key={entry.league.id}
-                      standings={entry.standings}
-                      leagueTitle={entry.league.name}
-                      leagueSeason={entry.league.season}
-                      isActiveLeague={entry.league.id === league.id}
-                      onSelectLeague={() => setActiveLeagueId(entry.league.id)}
-                      lang={lang}
-                      isLight={isLight}
-                      surfaceBg={surfaceBg}
-                      mutedText={mutedText}
-                      onInspectMember={(memberId) => {
-                        setInspectMemberId(memberId);
-                        setStatsTab('ratings');
-                      }}
-                    />
-                  ))}
+            ) : (
+              <div className={`max-w-lg mx-auto p-6 rounded-2xl border text-center space-y-4 ${surfaceBg}`}>
+                <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-400 flex items-center justify-center mx-auto">
+                  <Lock className="w-6 h-6" />
                 </div>
-              ) : (
-                <StandingsTable
-                  standings={standings}
-                  lang={lang}
-                  isLight={isLight}
-                  surfaceBg={surfaceBg}
-                  mutedText={mutedText}
-                  onInspectMember={(memberId) => {
-                    setInspectMemberId(memberId);
-                    setStatsTab('ratings');
-                  }}
-                />
-              )}
-            </>
-          )}
+                <div className="space-y-1">
+                  <h2 className="text-base font-black">
+                    {lang === 'es'
+                      ? 'Inicio de sesión requerido'
+                      : 'Registered User Sign-In Required'}
+                  </h2>
+                  <p className={`text-xs ${mutedText}`}>
+                    {lang === 'es'
+                      ? 'Inicia sesión para ver el calendario de próximos partidos y programar horarios.'
+                      : 'Sign in with your account to view upcoming fixtures and schedule games.'}
+                  </p>
+                </div>
+                <div className="flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      isSupabaseConfigured
+                        ? setShowAuthModal(true)
+                        : setCurrentUserId('m1')
+                    }
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    {lang === 'es' ? 'Iniciar Sesión' : 'Sign In'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('dashboard')}
+                    className={`px-4 py-2 rounded-xl border text-xs font-bold ${
+                      isLight ? 'border-slate-300' : 'border-slate-700'
+                    }`}
+                  >
+                    {lang === 'es' ? 'Volver al Panel' : 'Back to Dashboard'}
+                  </button>
+                </div>
+              </div>
+            ))}
 
           {/* ==================== MATCHES & PROOF REVIEW TAB ==================== */}
           {activeTab === 'matches' && (
@@ -2158,6 +2390,7 @@ export default function App() {
                 currentUser={currentUser}
                 isAdmin={isAdmin}
                 fixtureLocked={subFixtureLocked}
+                aiOcrEnabled={aiOcrEnabled}
                 getMember={getMember}
                 subHomeId={subHomeId}
                 subAwayId={subAwayId}
@@ -2196,7 +2429,7 @@ export default function App() {
                 onBack={() => {
                   resetSecondGameState();
                   setSubFixtureLocked(false);
-                  setActiveTab('dashboard');
+                  setActiveTab(submitReturnTab || 'dashboard');
                 }}
               />
             ) : (

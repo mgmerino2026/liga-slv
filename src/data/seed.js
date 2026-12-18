@@ -43,6 +43,7 @@ export const INITIAL_LEAGUE = {
   maxClubs: 20,
   noShowPenalty: true,
   twoPartyVerify: true,
+  aiScoreOcr: true,
   discordWebhook: '',
   status: 'active',
   format: 'round_robin',

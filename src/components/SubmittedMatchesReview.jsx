@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   ExternalLink,
   Eye,
@@ -64,6 +66,7 @@ export function SubmittedMatchesReview({
   const [statusFilter, setStatusFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [collapsed, setCollapsed] = useState(false);
 
   const leagueById = useMemo(() => {
     const map = new Map();
@@ -186,7 +189,7 @@ export function SubmittedMatchesReview({
   }
 
   return (
-    <div className={`p-5 rounded-2xl border space-y-4 ${surfaceBg}`}>
+    <div className={`p-5 rounded-2xl border ${collapsed ? '' : 'space-y-4'} ${surfaceBg}`}>
       {/* Header & League Selector */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -196,36 +199,65 @@ export function SubmittedMatchesReview({
               ? `Partidos Enviados y Pruebas / Media (${filteredMatches.length})`
               : `Submitted Matches & Proof / Media (${filteredMatches.length})`}
           </h2>
-          <p className={`text-xs mt-0.5 ${mutedText}`}>
-            {lang === 'es'
-              ? 'Todos los miembros de cada liga o torneo pueden revisar los partidos enviados y sus capturas o videos de prueba.'
-              : 'All members of each league or tournament can review submitted matches and inspect their attached proof and media.'}
-          </p>
+          {!collapsed && (
+            <p className={`text-xs mt-0.5 ${mutedText}`}>
+              {lang === 'es'
+                ? 'Todos los miembros de cada liga o torneo pueden revisar los partidos enviados y sus capturas o videos de prueba.'
+                : 'All members of each league or tournament can review submitted matches and inspect their attached proof and media.'}
+            </p>
+          )}
         </div>
 
-        {/* League switcher when user belongs to > 1 league (or admin has > 1 league) */}
-        {accessibleLeagues.length > 1 && (
-          <select
-            value={effectiveLeagueFilter}
-            onChange={(e) => setSelectedLeagueFilter(e.target.value)}
-            className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
-              isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {/* League switcher when user belongs to > 1 league (or admin has > 1 league) */}
+          {!collapsed && accessibleLeagues.length > 1 && (
+            <select
+              value={effectiveLeagueFilter}
+              onChange={(e) => setSelectedLeagueFilter(e.target.value)}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
+                isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
+              }`}
+            >
+              <option value="all_my_leagues">
+                {lang === 'es'
+                  ? `Todas Mis Ligas (${accessibleLeagues.length})`
+                  : `All My Leagues (${accessibleLeagues.length})`}
+              </option>
+              {accessibleLeagues.map((lg) => (
+                <option key={lg.id} value={lg.id}>
+                  {lg.name} ({lg.season})
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setCollapsed((prev) => !prev)}
+            aria-expanded={!collapsed}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+              isLight
+                ? 'border-slate-300 hover:bg-slate-100 text-slate-600'
+                : 'border-slate-700 hover:bg-slate-800 text-slate-300'
             }`}
           >
-            <option value="all_my_leagues">
-              {lang === 'es'
-                ? `Todas Mis Ligas (${accessibleLeagues.length})`
-                : `All My Leagues (${accessibleLeagues.length})`}
-            </option>
-            {accessibleLeagues.map((lg) => (
-              <option key={lg.id} value={lg.id}>
-                {lg.name} ({lg.season})
-              </option>
-            ))}
-          </select>
-        )}
+            {collapsed ? (
+              <>
+                <ChevronDown className="w-3.5 h-3.5" />
+                <span>{lang === 'es' ? 'Mostrar' : 'Expand'}</span>
+              </>
+            ) : (
+              <>
+                <ChevronUp className="w-3.5 h-3.5" />
+                <span>{lang === 'es' ? 'Minimizar' : 'Minimize'}</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
+      {!collapsed && (
+        <>
       {/* Filters Row */}
       {scopedMatches.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -627,6 +659,8 @@ export function SubmittedMatchesReview({
             );
           })}
         </div>
+      )}
+        </>
       )}
     </div>
   );

@@ -33,6 +33,7 @@ function MatchScoreAndProofSection({
   ocrLoading,
   ocrStatus,
   ocrMeta,
+  aiOcrEnabled = true,
   onProofFileChange,
   onAutoDetectOCR,
 }) {
@@ -144,21 +145,27 @@ function MatchScoreAndProofSection({
                 ? 'Evidencia del Partido (Captura / Video)'
                 : 'Match Proof (Screenshot / Video)'}
           </label>
-          <button
-            type="button"
-            onClick={() => onAutoDetectOCR()}
-            disabled={ocrLoading || !proofPreview}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-[11px] font-bold disabled:opacity-50"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            {ocrLoading
-              ? lang === 'es'
-                ? 'Leyendo marcador con IA...'
-                : 'Reading Scoreboard with AI...'
-              : lang === 'es'
-                ? 'Leer Marcador con IA'
-                : 'Read Score with AI'}
-          </button>
+          {aiOcrEnabled ? (
+            <button
+              type="button"
+              onClick={() => onAutoDetectOCR()}
+              disabled={ocrLoading || !proofPreview}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-[11px] font-bold disabled:opacity-50"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {ocrLoading
+                ? lang === 'es'
+                  ? 'Leyendo marcador con IA...'
+                  : 'Reading Scoreboard with AI...'
+                : lang === 'es'
+                  ? 'Leer Marcador con IA'
+                  : 'Read Score with AI'}
+            </button>
+          ) : (
+            <span className={`text-[11px] font-bold ${mutedText}`}>
+              {lang === 'es' ? 'Marcador Manual' : 'Manual Score Entry'}
+            </span>
+          )}
         </div>
 
         <input
@@ -168,7 +175,7 @@ function MatchScoreAndProofSection({
           className="block w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-600/20 file:text-emerald-400 hover:file:bg-emerald-600/30"
         />
 
-        {ocrStatus && (
+        {aiOcrEnabled && ocrStatus && (
           <div
             className={`p-3 rounded-xl border text-xs space-y-1.5 ${
               ocrMeta?.error
@@ -250,6 +257,7 @@ export function SubmitResultView({
   currentUser,
   isAdmin = false,
   fixtureLocked = false,
+  aiOcrEnabled = true,
   getMember,
   subHomeId,
   subAwayId,
@@ -341,9 +349,13 @@ export function SubmitResultView({
             {lang === 'es' ? 'Enviar Resultado con Prueba' : 'Submit Match Result & Proof'}
           </h2>
           <p className={`text-[11px] ${mutedText}`}>
-            {lang === 'es'
-              ? 'Sube una captura del marcador final para que la IA lea el resultado automáticamente.'
-              : 'Upload a match scoreboard screenshot and AI will read the score for this specific game.'}
+            {aiOcrEnabled
+              ? lang === 'es'
+                ? 'Sube una captura del marcador final para que la IA lea el resultado automáticamente.'
+                : 'Upload a match scoreboard screenshot and AI will read the score for this specific game.'
+              : lang === 'es'
+                ? 'Sube la captura del marcador final y selecciona el resultado manualmente arriba.'
+                : 'Upload a match scoreboard screenshot and set the final score manually above.'}
           </p>
         </div>
         <button
@@ -415,6 +427,7 @@ export function SubmitResultView({
           ocrLoading={ocrLoading}
           ocrStatus={ocrStatus}
           ocrMeta={ocrMeta}
+          aiOcrEnabled={aiOcrEnabled}
           onProofFileChange={onProofFileChange}
           onAutoDetectOCR={onAutoDetectOCR}
         />
@@ -497,6 +510,7 @@ export function SubmitResultView({
                 ocrLoading={ocr2Loading}
                 ocrStatus={ocr2Status}
                 ocrMeta={ocr2Meta}
+                aiOcrEnabled={aiOcrEnabled}
                 onProofFileChange={onSecondProofFileChange}
                 onAutoDetectOCR={onAutoDetectOCR2}
               />

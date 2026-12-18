@@ -12,6 +12,8 @@ import {
   Film,
   Palette,
   Dices,
+  Calendar,
+  Clock,
 } from 'lucide-react';
 import { APP_THEMES, getThemeConfig } from '../lib/themes';
 
@@ -35,6 +37,8 @@ export function Sidebar({
   supabaseUser = null,
   onOpenAuthModal,
   onSignOut,
+  pendingBadgeCount = 0,
+  upcomingBadgeCount = 0,
 }) {
   const activeThemeConfig = getThemeConfig(theme);
 
@@ -147,7 +151,25 @@ export function Sidebar({
       {/* Navigation */}
       <nav className="p-3 flex-1 flex flex-row md:flex-col gap-1.5 overflow-x-auto md:overflow-x-visible">
         {[
-          { id: 'dashboard', label: lang === 'es' ? 'Tabla & Partidos' : 'Dashboard & Table', icon: Trophy },
+          { id: 'dashboard', label: lang === 'es' ? 'Tabla & Panel' : 'Dashboard & Table', icon: Trophy },
+          ...(isRegisteredUser
+            ? [
+                {
+                  id: 'pending',
+                  label: lang === 'es' ? 'Partidos Pendientes' : 'Pending Games',
+                  icon: Clock,
+                  badge: pendingBadgeCount > 0 ? pendingBadgeCount : null,
+                  badgeTone: 'amber',
+                },
+                {
+                  id: 'fixtures',
+                  label: lang === 'es' ? 'Próximos Partidos' : 'Upcoming Fixtures',
+                  icon: Calendar,
+                  badge: upcomingBadgeCount > 0 ? upcomingBadgeCount : null,
+                  badgeTone: 'emerald',
+                },
+              ]
+            : []),
           { id: 'matches', label: lang === 'es' ? 'Pruebas y Media' : 'Matches & Proof', icon: Film },
           ...(isRegisteredUser
             ? [{ id: 'submit', label: lang === 'es' ? 'Enviar Resultado' : 'Submit Result', icon: Upload }]
@@ -166,7 +188,7 @@ export function Sidebar({
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors md:w-full ${
+              className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors md:w-full ${
                 active
                   ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/25'
                   : isLight
@@ -174,8 +196,23 @@ export function Sidebar({
                     : 'text-slate-400 hover:bg-slate-900 hover:text-slate-100'
               }`}
             >
-              <Icon className="w-4 h-4 shrink-0" />
-              {tab.label}
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{tab.label}</span>
+              </span>
+              {tab.badge != null && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-black tabular-nums shrink-0 ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : tab.badgeTone === 'amber'
+                        ? 'bg-amber-500/15 text-amber-400'
+                        : 'bg-emerald-500/15 text-emerald-400'
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+              )}
             </button>
           );
         })}

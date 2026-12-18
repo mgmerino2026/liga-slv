@@ -28,6 +28,7 @@ ALTER TABLE IF EXISTS public.leagues
   ADD COLUMN IF NOT EXISTS max_clubs integer DEFAULT 20,
   ADD COLUMN IF NOT EXISTS no_show_penalty boolean DEFAULT true,
   ADD COLUMN IF NOT EXISTS two_party_verify boolean DEFAULT true,
+  ADD COLUMN IF NOT EXISTS ai_score_ocr boolean DEFAULT true,
   ADD COLUMN IF NOT EXISTS discord_webhook text DEFAULT '',
   ADD COLUMN IF NOT EXISTS status text DEFAULT 'active',
   ADD COLUMN IF NOT EXISTS champion_id text DEFAULT '',
