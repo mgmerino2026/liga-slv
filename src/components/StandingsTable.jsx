@@ -100,15 +100,60 @@ export function StandingsTable({
               >
                 <th className="py-2 pr-3">#</th>
                 <th className="py-2 pr-3">{lang === 'es' ? 'Jugador' : 'Player'}</th>
-                <th className="py-2 px-2 text-center">P</th>
-                <th className="py-2 px-2 text-center">W</th>
-                <th className="py-2 px-2 text-center">D</th>
-                <th className="py-2 px-2 text-center">L</th>
-                <th className="py-2 px-2 text-center">GF</th>
-                <th className="py-2 px-2 text-center">GA</th>
-                <th className="py-2 px-2 text-center">GD</th>
-                <th className="py-2 px-2 text-center">Win%</th>
-                <th className="py-2 px-2 text-center font-black">PTS</th>
+                <th
+                  className="py-2 px-2 text-center"
+                  title={lang === 'es' ? 'Partidos Jugados' : 'Games Played'}
+                >
+                  {lang === 'es' ? 'PJ' : 'P'}
+                </th>
+                <th
+                  className="py-2 px-2 text-center"
+                  title={lang === 'es' ? 'Ganes' : 'Wins'}
+                >
+                  {lang === 'es' ? 'G' : 'W'}
+                </th>
+                <th
+                  className="py-2 px-2 text-center"
+                  title={lang === 'es' ? 'Empates' : 'Draws'}
+                >
+                  {lang === 'es' ? 'E' : 'D'}
+                </th>
+                <th
+                  className="py-2 px-2 text-center"
+                  title={lang === 'es' ? 'Perdidos' : 'Losses'}
+                >
+                  {lang === 'es' ? 'P' : 'L'}
+                </th>
+                <th
+                  className="py-2 px-2 text-center"
+                  title={lang === 'es' ? 'Goles a Favor' : 'Goals For'}
+                >
+                  GF
+                </th>
+                <th
+                  className="py-2 px-2 text-center"
+                  title={lang === 'es' ? 'Goles en Contra' : 'Goals Against'}
+                >
+                  {lang === 'es' ? 'GC' : 'GA'}
+                </th>
+                <th
+                  className="py-2 px-2 text-center"
+                  title={lang === 'es' ? 'Diferencia de Goles' : 'Goal Difference'}
+                >
+                  {lang === 'es' ? 'DG' : 'GD'}
+                </th>
+                <th
+                  className="py-2 px-2 text-center"
+                  title={lang === 'es' ? 'Porcentaje de Ganes' : 'Win Percentage'}
+                >
+                  {lang === 'es' ? '% G' : 'Win%'}
+                </th>
+                <th
+                  className="py-2 px-2 text-center font-black"
+                  title={lang === 'es' ? 'Puntos' : 'Points'}
+                >
+                  PTS
+                </th>
               </tr>
             </thead>
             <tbody>

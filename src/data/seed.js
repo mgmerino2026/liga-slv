@@ -1,11 +1,11 @@
 export const AWARDS_LIST = [
   { icon: '🏆', en: 'League Champion', es: 'Campeón de Liga', descEn: 'Finishes 1st in the standings leaderboard.', descEs: 'Termina 1.º en la tabla de posiciones.' },
-  { icon: '🛡️', en: 'Unbeaten Hero', es: 'Héroe Invicto', descEn: 'Completes the season with 0 losses.', descEs: 'Completa la temporada con 0 derrotas.' },
+  { icon: '🛡️', en: 'Unbeaten Hero', es: 'Héroe Invicto', descEn: 'Completes the season with 0 losses.', descEs: 'Completa la temporada con 0 perdidos.' },
   { icon: '⚽', en: 'Goal Machine', es: 'Máquina de Goles', descEn: 'Most total Goals For (GF) scored.', descEs: 'Mayor cantidad de goles a favor (GF).' },
-  { icon: '🧱', en: 'The Wall', es: 'La Muralla', descEn: 'Fewest Goals Against (GA) conceded.', descEs: 'Menor cantidad de goles en contra (GA).' },
+  { icon: '🧱', en: 'The Wall', es: 'La Muralla', descEn: 'Fewest Goals Against (GA) conceded.', descEs: 'Menor cantidad de goles en contra (GC).' },
   { icon: '🚀', en: 'Demolition Man', es: 'Demolición Total', descEn: 'Biggest single-match win margin.', descEs: 'Mayor diferencia de goles en un partido.' },
   { icon: '🧤', en: 'Clean Sheet King', es: 'Rey del Arco en Cero', descEn: 'Most matches with 0 goals conceded.', descEs: 'Más partidos sin recibir goles.' },
-  { icon: '🔥', en: 'Hot Streak', es: 'Racha Imparable', descEn: 'Longest consecutive win streak.', descEs: 'Racha más larga de victorias seguidas.' },
+  { icon: '🔥', en: 'Hot Streak', es: 'Racha Imparable', descEn: 'Longest consecutive win streak.', descEs: 'Racha más larga de ganes seguidos.' },
   { icon: '🤝', en: 'Fair Play Award', es: 'Juego Limpio', descEn: 'Zero disputes and zero no-shows.', descEs: 'Cero disputas y cero inasistencias.' },
 ];
 

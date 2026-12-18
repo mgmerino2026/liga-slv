@@ -3,7 +3,13 @@ import { Award, BarChart3, Camera, Check, Shield, Trash2, X } from 'lucide-react
 import Flag from './Flag';
 import WhatsAppIcon from './WhatsAppIcon';
 import { AWARDS_LIST } from '../data/seed';
-import { BASE_PLAYER_OVR, computePlayerDetailedStats } from '../lib/stats';
+import {
+  BASE_PLAYER_OVR,
+  computePlayerDetailedStats,
+  formatFormLabel,
+  formatFormLetter,
+  formatRecord,
+} from '../lib/stats';
 import { getShortTimezoneLabel } from '../lib/timezones';
 import { buildLeagueWhatsAppMessage, buildWhatsAppUrl } from '../lib/whatsapp';
 
@@ -342,7 +348,8 @@ export function PlayerStatsModal({
               🏅 <strong>{pRow.pts}</strong> {lang === 'es' ? 'Pts (3G/1E/0P)' : 'Pts (3W/1T/0L)'}
             </span>
             <span>
-              🛡️ Integrity: <strong>{detailed.integrity}%</strong>
+              🛡️ {lang === 'es' ? 'Integridad:' : 'Integrity:'}{' '}
+              <strong>{detailed.integrity}%</strong>
             </span>
             <span>
               🏆 <strong>{playerHonors?.goldCount || 0}</strong>{' '}
@@ -405,7 +412,7 @@ export function PlayerStatsModal({
                   <div className="flex items-center justify-between">
                     <p className="text-xs font-black uppercase tracking-wider">{league.game}</p>
                     <span className="text-xs font-bold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
-                      {pRow.p >= 5 ? 'Pro' : 'Rookie'}
+                      {pRow.p >= 5 ? 'Pro' : lang === 'es' ? 'Novato' : 'Rookie'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-xs">
@@ -419,7 +426,7 @@ export function PlayerStatsModal({
                       {lang === 'es' ? 'Puntos de Liga' : 'League Points'}
                     </span>
                     <span className="font-black text-emerald-300">
-                      {pRow.pts} ({detailed.ppg} PPG)
+                      {pRow.pts} ({detailed.ppg} {lang === 'es' ? 'PPJ' : 'PPG'})
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-xs">
@@ -429,16 +436,38 @@ export function PlayerStatsModal({
                     <span className="font-bold">{pRow.p}</span>
                   </div>
                   <div className="flex items-center justify-between text-xs">
-                    <span className={mutedText}>{lang === 'es' ? 'Récord' : 'Record'}</span>
-                    <span className="font-bold">
-                      <span className="text-emerald-400">{pRow.w}W</span> -{' '}
-                      <span className="text-amber-400">{pRow.d}T</span> -{' '}
-                      <span className="text-rose-400">{pRow.l}L</span>
+                    <span className={mutedText}>
+                      {lang === 'es' ? 'Récord (G-E-P)' : 'Record (W-D-L)'}
+                    </span>
+                    <span className="font-bold tabular-nums">
+                      <span
+                        className="text-emerald-400"
+                        title={lang === 'es' ? 'Ganes' : 'Wins'}
+                      >
+                        {pRow.w}
+                        {lang === 'es' ? 'G' : 'W'}
+                      </span>{' '}
+                      -{' '}
+                      <span
+                        className="text-amber-400"
+                        title={lang === 'es' ? 'Empates' : 'Draws'}
+                      >
+                        {pRow.d}
+                        {lang === 'es' ? 'E' : 'D'}
+                      </span>{' '}
+                      -{' '}
+                      <span
+                        className="text-rose-400"
+                        title={lang === 'es' ? 'Perdidos' : 'Losses'}
+                      >
+                        {pRow.l}
+                        {lang === 'es' ? 'P' : 'L'}
+                      </span>
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-xs">
                     <span className={mutedText}>
-                      {lang === 'es' ? 'Porcentaje de Victoria' : 'Win Rate'}
+                      {lang === 'es' ? 'Porcentaje de Ganes' : 'Win Rate'}
                     </span>
                     <span className="font-bold">{pRow.winPct.toFixed(1)}%</span>
                   </div>
@@ -458,7 +487,7 @@ export function PlayerStatsModal({
                       {lang === 'es' ? 'Goles a Favor / En Contra' : 'Goals For / Against'}
                     </span>
                     <span className="font-bold">
-                      {pRow.gf} GF / {pRow.ga} GA{' '}
+                      {pRow.gf} GF / {pRow.ga} {lang === 'es' ? 'GC' : 'GA'}{' '}
                       <span
                         className={
                           pRow.gd > 0
@@ -477,7 +506,7 @@ export function PlayerStatsModal({
                       {lang === 'es' ? 'Promedio de Goles' : 'Goals / Game'}
                     </span>
                     <span className="font-bold">
-                      {detailed.gpg} GF • {detailed.gapg} GA
+                      {detailed.gpg} GF • {detailed.gapg} {lang === 'es' ? 'GC' : 'GA'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-xs">
@@ -488,10 +517,12 @@ export function PlayerStatsModal({
                   </div>
                   <div className="flex items-center justify-between text-xs">
                     <span className={mutedText}>
-                      {lang === 'es' ? 'Mejor Racha / Mayor Victoria' : 'Best Streak / Biggest Win'}
+                      {lang === 'es' ? 'Mejor Racha / Mayor Gane' : 'Best Streak / Biggest Win'}
                     </span>
                     <span className="font-bold">
-                      {detailed.bestWinStreak}W / +{detailed.biggestWin} GD
+                      {detailed.bestWinStreak}
+                      {lang === 'es' ? 'G' : 'W'} / +{detailed.biggestWin}{' '}
+                      {lang === 'es' ? 'DG' : 'GD'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-xs">
@@ -509,6 +540,7 @@ export function PlayerStatsModal({
                         detailed.recentForm.map((res, idx) => (
                           <span
                             key={idx}
+                            title={formatFormLabel(res, lang)}
                             className={`w-5 h-5 rounded-md text-[10px] font-black flex items-center justify-center ${
                               res === 'W'
                                 ? 'bg-emerald-500/20 text-emerald-400'
@@ -517,7 +549,7 @@ export function PlayerStatsModal({
                                   : 'bg-rose-500/20 text-rose-400'
                             }`}
                           >
-                            {res}
+                            {formatFormLetter(res, lang)}
                           </span>
                         ))
                       ) : (
@@ -537,9 +569,11 @@ export function PlayerStatsModal({
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-bold flex items-center gap-1.5">
                     <BarChart3 className="w-3.5 h-3.5 text-emerald-400" />
-                    Rating Trend
+                    {lang === 'es' ? 'Tendencia de Rating' : 'Rating Trend'}
                   </span>
-                  <span className={mutedText}>{pRow.p} events</span>
+                  <span className={mutedText}>
+                    {pRow.p} {lang === 'es' ? 'partidos' : 'events'}
+                  </span>
                 </div>
                 <svg viewBox="0 0 400 80" className="w-full h-20">
                   <line
@@ -576,14 +610,30 @@ export function PlayerStatsModal({
                   const isHome = mt.homeId === member.id;
                   const myGoals = isHome ? mt.homeScore : mt.awayScore;
                   const oppGoals = isHome ? mt.awayScore : mt.homeScore;
-                  const outcome =
+                  const outcomeType =
                     mt.status !== 'approved'
-                      ? 'PENDING'
+                      ? 'pending'
                       : myGoals > oppGoals
-                        ? 'W (+3)'
+                        ? 'win'
                         : myGoals < oppGoals
-                          ? 'L (0)'
-                          : 'T (+1)';
+                          ? 'loss'
+                          : 'draw';
+                  const outcomeLabel =
+                    outcomeType === 'pending'
+                      ? lang === 'es'
+                        ? 'PENDIENTE'
+                        : 'PENDING'
+                      : outcomeType === 'win'
+                        ? lang === 'es'
+                          ? 'G (+3)'
+                          : 'W (+3)'
+                        : outcomeType === 'loss'
+                          ? lang === 'es'
+                            ? 'P (0)'
+                            : 'L (0)'
+                          : lang === 'es'
+                            ? 'E (+1)'
+                            : 'D (+1)';
                   return (
                     <div
                       key={mt.id}
@@ -602,22 +652,22 @@ export function PlayerStatsModal({
                           {getMember(mt.awayId)?.gamertag}
                         </p>
                         <p className={`text-[10px] ${mutedText}`}>
-                          GW {mt.gw} • {mt.date}
+                          {lang === 'es' ? `J${mt.gw}` : `GW ${mt.gw}`} • {mt.date}
                         </p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <span
                           className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
-                            outcome.startsWith('W')
+                            outcomeType === 'win'
                               ? 'bg-emerald-500/15 text-emerald-400'
-                              : outcome.startsWith('T')
+                              : outcomeType === 'draw'
                                 ? 'bg-amber-500/15 text-amber-400'
-                                : outcome === 'PENDING'
+                                : outcomeType === 'pending'
                                   ? 'bg-blue-500/15 text-blue-400'
                                   : 'bg-rose-500/15 text-rose-400'
                           }`}
                         >
-                          {outcome}
+                          {outcomeLabel}
                         </span>
                         {mt.proofUrl && (
                           <button
@@ -708,7 +758,10 @@ export function PlayerStatsModal({
                           🏆 {t.leagueName} · <span className={mutedText}>{t.season}</span>
                         </span>
                         <span className={`tabular-nums ${mutedText}`}>
-                          {t.record} ({t.pts} pts)
+                          {typeof t.w === 'number'
+                            ? formatRecord(t.w, t.d, t.l, lang)
+                            : t.record}{' '}
+                          ({t.pts} pts)
                         </span>
                       </div>
                     ))}

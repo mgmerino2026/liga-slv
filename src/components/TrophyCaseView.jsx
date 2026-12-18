@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import Flag from './Flag';
 import { AWARDS_LIST } from '../data/seed';
-import { computeLeagueAwards, computeLeagueStandings } from '../lib/stats';
+import { computeLeagueAwards, computeLeagueStandings, formatRecord } from '../lib/stats';
 
 const PLAQUE_PRESETS = [
   { category: 'mvp', en: 'Tournament MVP', es: 'MVP del Torneo' },
@@ -88,8 +88,8 @@ export function TrophyCaseView({
   }, [selectedAwardScope, leagueMap, activeLeague]);
 
   const leagueAwardsSummary = useMemo(
-    () => computeLeagueAwards(activeScopeLeague, matches, members, leagues),
-    [activeScopeLeague, matches, members, leagues]
+    () => computeLeagueAwards(activeScopeLeague, matches, members, leagues, lang),
+    [activeScopeLeague, matches, members, leagues, lang]
   );
 
   const targetCompleteLeague = useMemo(
@@ -367,7 +367,12 @@ export function TrophyCaseView({
                             <Flag country={entry.member.country} />
                           </div>
                           <div className={`text-[11px] tabular-nums ${mutedText}`}>
-                            {entry.careerStats.w}W-{entry.careerStats.d}T-{entry.careerStats.l}L
+                            {formatRecord(
+                              entry.careerStats.w,
+                              entry.careerStats.d,
+                              entry.careerStats.l,
+                              lang
+                            )}
                             {' · '}
                             {entry.careerStats.gf} GF
                           </div>
@@ -396,7 +401,10 @@ export function TrophyCaseView({
                                 {t.season}
                                 {' · '}
                                 <span className="tabular-nums">
-                                  {t.record} ({t.pts} pts)
+                                  {typeof t.w === 'number'
+                                    ? formatRecord(t.w, t.d, t.l, lang)
+                                    : t.record}{' '}
+                                  ({t.pts} pts)
                                 </span>
                               </span>
                             </p>
@@ -694,7 +702,8 @@ export function TrophyCaseView({
                           >
                             <p className="font-bold truncate">{slot.data.gamertag}</p>
                             <p className={`text-[10px] tabular-nums ${mutedText}`}>
-                              {slot.data.pts} pts · {slot.data.w}W-{slot.data.d}T-{slot.data.l}L
+                              {slot.data.pts} pts ·{' '}
+                              {formatRecord(slot.data.w, slot.data.d, slot.data.l, lang)}
                             </p>
                           </button>
                         ) : (
@@ -1046,11 +1055,22 @@ export function TrophyCaseView({
                     {targetCompleteStandings.slice(0, 3).map((row, idx) => (
                       <div key={row.id} className="flex items-center justify-between">
                         <span className="font-bold">
-                          {idx === 0 ? '1st 🏆' : idx === 1 ? '2nd 🥈' : '3rd 🥉'}{' '}
+                          {idx === 0
+                            ? lang === 'es'
+                              ? '1.º 🏆'
+                              : '1st 🏆'
+                            : idx === 1
+                              ? lang === 'es'
+                                ? '2.º 🥈'
+                                : '2nd 🥈'
+                              : lang === 'es'
+                                ? '3.º 🥉'
+                                : '3rd 🥉'}{' '}
                           {row.gamertag}
                         </span>
                         <span className={mutedText}>
-                          {row.pts} pts · {row.w}W-{row.d}T-{row.l}L · GD {row.gd >= 0 ? `+${row.gd}` : row.gd}
+                          {row.pts} pts · {formatRecord(row.w, row.d, row.l, lang)} ·{' '}
+                          {lang === 'es' ? 'DG' : 'GD'} {row.gd >= 0 ? `+${row.gd}` : row.gd}
                         </span>
                       </div>
                     ))}

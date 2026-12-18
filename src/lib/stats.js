@@ -1109,11 +1109,41 @@ function computeBestWinStreakForMember(memberId, approvedMatches) {
   return best;
 }
 
+export function formatRecord(w = 0, d = 0, l = 0, lang = 'en') {
+  return lang === 'es' ? `${w}G-${d}E-${l}P` : `${w}W-${d}D-${l}L`;
+}
+
+export function formatFormLetter(res, lang = 'en') {
+  if (lang === 'es') {
+    if (res === 'W') return 'G';
+    if (res === 'D') return 'E';
+    return 'P';
+  }
+  return res;
+}
+
+export function formatFormLabel(res, lang = 'en') {
+  if (lang === 'es') {
+    if (res === 'W') return 'Gane';
+    if (res === 'D') return 'Empate';
+    return 'Perdido';
+  }
+  if (res === 'W') return 'Win';
+  if (res === 'D') return 'Draw';
+  return 'Loss';
+}
+
 /**
  * Computes live or final winners for all 8 standard awards in a given league
  * (or across all leagues when `targetLeague` is null / 'all').
  */
-export function computeLeagueAwards(targetLeague, allMatches, members, allLeagues = []) {
+export function computeLeagueAwards(
+  targetLeague,
+  allMatches,
+  members,
+  allLeagues = [],
+  lang = 'en'
+) {
   const isAllTime = !targetLeague || targetLeague === 'all';
   const scopedMatches = (allMatches || [])
     .filter((mt) => (isAllTime ? true : mt.leagueId === targetLeague.id))
@@ -1264,6 +1294,8 @@ export function computeLeagueAwards(targetLeague, allMatches, members, allLeague
     (a, b) => b.p - a.p || b.pts - a.pts
   );
 
+  const isEs = lang === 'es';
+
   return {
     isFinal,
     approvedCount: approved.length,
@@ -1271,49 +1303,57 @@ export function computeLeagueAwards(targetLeague, allMatches, members, allLeague
       'League Champion': champRow
         ? {
             winner: champRow.member,
-            stat: `${champRow.pts} pts · ${champRow.w}W-${champRow.d}T-${champRow.l}L`,
+            stat: `${champRow.pts} pts · ${formatRecord(champRow.w, champRow.d, champRow.l, lang)}`,
           }
         : null,
       'Unbeaten Hero': unbeatenRow
         ? {
             winner: unbeatenRow.member,
-            stat: `${unbeatenRow.w}W-${unbeatenRow.d}T-0L (${unbeatenRow.p} GP)`,
+            stat: `${formatRecord(unbeatenRow.w, unbeatenRow.d, 0, lang)} (${unbeatenRow.p} ${isEs ? 'PJ' : 'GP'})`,
           }
         : null,
       'Goal Machine': goalRow
         ? {
             winner: goalRow.member,
-            stat: `${goalRow.gf} GF (${goalRow.p > 0 ? (goalRow.gf / goalRow.p).toFixed(1) : '0.0'}/game)`,
+            stat: `${goalRow.gf} GF (${goalRow.p > 0 ? (goalRow.gf / goalRow.p).toFixed(1) : '0.0'}/${isEs ? 'partido' : 'game'})`,
           }
         : null,
       'The Wall': wallRow
         ? {
             winner: wallRow.member,
-            stat: `${wallRow.ga} GA (${wallRow.gapg.toFixed(2)}/game)`,
+            stat: `${wallRow.ga} ${isEs ? 'GC' : 'GA'} (${wallRow.gapg.toFixed(2)}/${isEs ? 'partido' : 'game'})`,
           }
         : null,
       'Demolition Man': demoRow
         ? {
             winner: demoRow.member,
-            stat: `+${demoRow.biggestWin} GD single-match margin`,
+            stat: isEs
+              ? `+${demoRow.biggestWin} DG en un partido`
+              : `+${demoRow.biggestWin} GD single-match margin`,
           }
         : null,
       'Clean Sheet King': csRow
         ? {
             winner: csRow.member,
-            stat: `${csRow.cleanSheets} clean sheet${csRow.cleanSheets === 1 ? '' : 's'}`,
+            stat: isEs
+              ? `${csRow.cleanSheets} arco${csRow.cleanSheets === 1 ? '' : 's'} en cero`
+              : `${csRow.cleanSheets} clean sheet${csRow.cleanSheets === 1 ? '' : 's'}`,
           }
         : null,
       'Hot Streak': streakRow
         ? {
             winner: streakRow.member,
-            stat: `${streakRow.bestWinStreak} consecutive wins`,
+            stat: isEs
+              ? `${streakRow.bestWinStreak} ganes consecutivos`
+              : `${streakRow.bestWinStreak} consecutive wins`,
           }
         : null,
       'Fair Play Award': fairRow
         ? {
             winner: fairRow.member,
-            stat: `${fairRow.p} verified games · 0 pending`,
+            stat: isEs
+              ? `${fairRow.p} partidos verificados · 0 pendientes`
+              : `${fairRow.p} verified games · 0 pending`,
           }
         : null,
     },
@@ -1457,13 +1497,16 @@ export function computeTrophyCaseData(leagues, matches, members, customAwards = 
         const honor = honorsByMemberId[row.id];
         if (!honor) return;
 
-        const recordStr = `${row.w}W-${row.d}T-${row.l}L`;
+        const recordStr = `${row.w}W-${row.d}D-${row.l}L`;
         honor.podiums.push({
           rank,
           leagueId: lg.id,
           leagueName: lg.name,
           season: lg.season,
           pts: row.pts,
+          w: row.w,
+          d: row.d,
+          l: row.l,
           record: recordStr,
         });
 
@@ -1477,6 +1520,9 @@ export function computeTrophyCaseData(leagues, matches, members, customAwards = 
             endDate: lg.endDate || lg.startDate || '',
             pts: row.pts,
             gd: row.gd,
+            w: row.w,
+            d: row.d,
+            l: row.l,
             record: recordStr,
           });
         } else if (rank === 2) {

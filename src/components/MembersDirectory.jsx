@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import Flag from './Flag';
 import WhatsAppIcon from './WhatsAppIcon';
-import { BASE_PLAYER_OVR } from '../lib/stats';
+import { BASE_PLAYER_OVR, formatFormLabel, formatFormLetter } from '../lib/stats';
 import {
   isValidE164Phone,
   isValidEmail,
@@ -677,8 +677,9 @@ export function MembersDirectory({
                     </p>
                     <p
                       className={`text-[11px] font-bold uppercase tracking-wider mt-1.5 ${mutedText}`}
+                      title={lang === 'es' ? 'Partidos Jugados' : 'Games Played'}
                     >
-                      GP
+                      {lang === 'es' ? 'PJ' : 'GP'}
                     </p>
                   </div>
                   <div>
@@ -687,8 +688,13 @@ export function MembersDirectory({
                     </p>
                     <p
                       className={`text-[11px] font-bold uppercase tracking-wider mt-1.5 ${mutedText}`}
+                      title={
+                        lang === 'es'
+                          ? 'Ganes - Empates - Perdidos'
+                          : 'Wins - Draws - Losses'
+                      }
                     >
-                      W-D-L
+                      {lang === 'es' ? 'G-E-P' : 'W-D-L'}
                     </p>
                   </div>
                   <div>
@@ -730,6 +736,7 @@ export function MembersDirectory({
                       r.recentForm.map((res, idx) => (
                         <span
                           key={idx}
+                          title={formatFormLabel(res, lang)}
                           className={`w-6 h-6 rounded-lg text-xs font-black flex items-center justify-center ${
                             res === 'W'
                               ? 'bg-emerald-500/20 text-emerald-400'
@@ -738,7 +745,7 @@ export function MembersDirectory({
                                 : 'bg-rose-500/20 text-rose-400'
                           }`}
                         >
-                          {res}
+                          {formatFormLetter(res, lang)}
                         </span>
                       ))
                     ) : (

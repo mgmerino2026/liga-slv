@@ -2123,19 +2123,19 @@ export default function App() {
                         <div>
                           <p className="text-xl font-black text-emerald-400">3</p>
                           <p className={`text-[10px] ${mutedText}`}>
-                            {lang === 'es' ? 'Victoria' : 'Win'}
+                            {lang === 'es' ? 'Gane' : 'Win'}
                           </p>
                         </div>
                         <div>
                           <p className="text-xl font-black text-amber-400">1</p>
                           <p className={`text-[10px] ${mutedText}`}>
-                            {lang === 'es' ? 'Empate' : 'Tie'}
+                            {lang === 'es' ? 'Empate' : 'Draw'}
                           </p>
                         </div>
                         <div>
                           <p className="text-xl font-black">0</p>
                           <p className={`text-[10px] ${mutedText}`}>
-                            {lang === 'es' ? 'Derrota' : 'Loss'}
+                            {lang === 'es' ? 'Perdido' : 'Loss'}
                           </p>
                         </div>
                         <div>

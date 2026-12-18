@@ -36,7 +36,7 @@ export function HowItWorks({ lang, isLight, surfaceBg, mutedText }) {
               step: '04',
               title: lang === 'es' ? 'Sistema de Puntos y Desempate' : 'Points System & Tiebreakers',
               desc: lang === 'es'
-                ? 'Victoria: +3 pts • Empate: +1 pt • Derrota: 0 pts • Inasistencia (No-Show): -1 pt. El desempate es por GD y luego GF.'
+                ? 'Gane: +3 pts • Empate: +1 pt • Perdido: 0 pts • Inasistencia (No-Show): -1 pt. El desempate es por DG y luego GF.'
                 : 'Win: +3 pts • Draw: +1 pt • Loss: 0 pts • No-Show: -1 pt. Tiebreakers are Goal Difference (GD) followed by Goals For (GF).',
             },
             {
