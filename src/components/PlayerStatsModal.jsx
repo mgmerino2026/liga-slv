@@ -3,7 +3,7 @@ import { Award, BarChart3, Camera, Check, Shield, Trash2, X } from 'lucide-react
 import Flag from './Flag';
 import WhatsAppIcon from './WhatsAppIcon';
 import { AWARDS_LIST } from '../data/seed';
-import { computePlayerDetailedStats } from '../lib/stats';
+import { BASE_PLAYER_OVR, computePlayerDetailedStats } from '../lib/stats';
 import { getShortTimezoneLabel } from '../lib/timezones';
 import { buildLeagueWhatsAppMessage, buildWhatsAppUrl } from '../lib/whatsapp';
 
@@ -137,14 +137,14 @@ export function PlayerStatsModal({
   const chartPoints = (() => {
     const series = detailed.ratingSeries;
     if (!series || series.length === 0) {
-      const y = Math.max(10, Math.min(70, 72 - Number(member.rating || 6) * 6));
+      const y = Math.max(10, Math.min(70, 72 - BASE_PLAYER_OVR * 6));
       return [
         { x: 0, y },
         { x: 400, y },
       ];
     }
     if (series.length === 1) {
-      const y0 = Math.max(10, Math.min(70, 72 - Number(member.rating || 6) * 6));
+      const y0 = Math.max(10, Math.min(70, 72 - BASE_PLAYER_OVR * 6));
       const y1 = Math.max(10, Math.min(70, 72 - series[0].rating * 6));
       return [
         { x: 0, y: y0 },
@@ -410,8 +410,8 @@ export function PlayerStatsModal({
                   </div>
                   <div className="flex items-center justify-between text-xs">
                     <span className={mutedText}>Rating (OVR)</span>
-                    <span className="text-xl font-black text-emerald-400">
-                      {Number(member.rating || 0).toFixed(1)}
+                    <span className="text-xl font-black text-emerald-400 tabular-nums">
+                      {Number(detailed.ovr ?? BASE_PLAYER_OVR).toFixed(1)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-xs">

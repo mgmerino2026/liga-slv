@@ -3,6 +3,18 @@
  * Scoring rules: Win = 3 pts, Tie/Draw = 1 pt, Loss = 0 pts.
  */
 
+export const BASE_PLAYER_OVR = 6.0;
+
+function applyOvrMatchDelta(currentOvr, scored, conceded) {
+  if (scored > conceded) {
+    return Math.min(9.9, currentOvr + 0.25 + Math.min(0.2, (scored - conceded) * 0.05));
+  }
+  if (scored < conceded) {
+    return Math.max(4.0, currentOvr - 0.2);
+  }
+  return Math.min(9.9, currentOvr + 0.05);
+}
+
 export function computeLeagueStandings(league, matches, members) {
   const map = {};
   (league?.memberIds || []).forEach((id) => {
@@ -20,6 +32,7 @@ export function computeLeagueStandings(league, matches, members) {
       gf: 0,
       ga: 0,
       pts: 0,
+      ovr: BASE_PLAYER_OVR,
       cleanSheets: 0,
       biggestWin: 0,
       form: [],
@@ -70,11 +83,14 @@ export function computeLeagueStandings(league, matches, members) {
       h.form.push('D');
       a.form.push('D');
     }
+    h.ovr = applyOvrMatchDelta(h.ovr, hs, as);
+    a.ovr = applyOvrMatchDelta(a.ovr, as, hs);
   });
 
   return Object.values(map)
     .map((r) => ({
       ...r,
+      ovr: Number(r.ovr.toFixed(1)),
       gd: r.gf - r.ga,
       winPct: r.p > 0 ? Math.round((r.w / r.p) * 100) : 0,
       ppg: r.p > 0 ? Number((r.pts / r.p).toFixed(2)) : 0,
@@ -114,9 +130,7 @@ export function computePlayerDetailedStats(member, leagueMatches, allLeagues, fi
   const form = [];
   const ratingSeries = [];
 
-  let runningRating = Number(member.rating) || 6.0;
-  const baseStart = Math.max(4.5, Math.min(9.9, runningRating - approved.length * 0.1));
-  let cursorRating = baseStart;
+  let cursorRating = BASE_PLAYER_OVR;
 
   approved.forEach((mt) => {
     const isHome = mt.homeId === member.id;
@@ -134,18 +148,16 @@ export function computePlayerDetailedStats(member, leagueMatches, allLeagues, fi
       biggestWin = Math.max(biggestWin, scored - conceded);
       currentWinStreak += 1;
       bestWinStreak = Math.max(bestWinStreak, currentWinStreak);
-      cursorRating = Math.min(9.9, cursorRating + 0.25 + Math.min(0.2, (scored - conceded) * 0.05));
     } else if (scored < conceded) {
       l += 1;
       result = 'L';
       currentWinStreak = 0;
-      cursorRating = Math.max(4.0, cursorRating - 0.2);
     } else {
       d += 1;
       result = 'D';
       currentWinStreak = 0;
-      cursorRating = Math.min(9.9, cursorRating + 0.05);
     }
+    cursorRating = applyOvrMatchDelta(cursorRating, scored, conceded);
 
     form.push(result);
     ratingSeries.push({
@@ -198,6 +210,7 @@ export function computePlayerDetailedStats(member, leagueMatches, allLeagues, fi
     currentWinStreak,
     bestWinStreak,
     integrity,
+    ovr: Number(cursorRating.toFixed(1)),
     recentForm: form.slice(-5),
     ratingSeries,
     pendingCount: pending.length,

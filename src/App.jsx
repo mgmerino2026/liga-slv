@@ -193,7 +193,7 @@ export default function App() {
         role: isSupabaseAdminAuth ? 'admin' : 'player',
         country: 'US',
         platform: 'PlayStation',
-        rating: 8.6,
+        rating: 6.0,
         color: '#10b981',
         authUserId: supabaseUser.id,
       };

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import Flag from './Flag';
 import WhatsAppIcon from './WhatsAppIcon';
+import { BASE_PLAYER_OVR } from '../lib/stats';
 import { isValidE164Phone, normalizeE164Phone } from '../lib/supabase';
 import {
   TIMEZONE_OPTIONS,
@@ -82,7 +83,7 @@ const EMPTY_DRAFT = {
   role: 'player',
   country: 'SV',
   timezone: 'America/El_Salvador',
-  rating: 6.5,
+  rating: BASE_PLAYER_OVR,
   color: '#10b981',
   avatarUrl: '',
 };
@@ -151,7 +152,7 @@ export function MembersDirectory({
       role: member.role === 'admin' ? 'admin' : 'player',
       country: member.country === 'US' ? 'US' : 'SV',
       timezone: normalizeTimezone(member.timezone, member.country),
-      rating: Number(member.rating) || 6.0,
+      rating: BASE_PLAYER_OVR,
       color: member.color || '#10b981',
       avatarUrl: member.avatarUrl || '',
     });
@@ -228,7 +229,7 @@ export function MembersDirectory({
         twitchUsername: draft.twitchUsername.trim().replace(/^@+/, ''),
         quote: draft.quote.trim(),
         phone: normalizedPhone,
-        rating: Math.min(9.9, Math.max(0, Number(draft.rating) || 6.0)),
+        rating: BASE_PLAYER_OVR,
       };
       if (editingMember?.isNew) {
         const res = await onCreateMemberProfile?.(payload);
@@ -523,8 +524,8 @@ export function MembersDirectory({
                     <p className={`text-[10px] ${mutedText}`}>GF</p>
                   </div>
                   <div>
-                    <p className="font-black text-amber-400">
-                      {Number(m.rating || 0).toFixed(1)}
+                    <p className="font-black text-amber-400 tabular-nums">
+                      {Number(r?.ovr ?? BASE_PLAYER_OVR).toFixed(1)}
                     </p>
                     <p className={`text-[10px] ${mutedText}`}>OVR</p>
                   </div>
@@ -888,17 +889,21 @@ export function MembersDirectory({
 
                   <div>
                     <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
-                      {lang === 'es' ? 'Rating Base (OVR)' : 'Base Rating (OVR)'}
+                      {lang === 'es' ? 'OVR Actual (Automático)' : 'Live OVR (Auto)'}
                     </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0"
-                      max="9.9"
-                      value={draft.rating}
-                      onChange={(e) => setDraft((prev) => ({ ...prev, rating: e.target.value }))}
-                      className={inputClass}
-                    />
+                    <div
+                      className={`${inputClass} flex items-center justify-between opacity-85 cursor-default`}
+                    >
+                      <span className="font-black text-amber-400 tabular-nums">
+                        {Number(
+                          standings.find((s) => s.id === editingMember?.id)?.ovr ??
+                            BASE_PLAYER_OVR
+                        ).toFixed(1)}
+                      </span>
+                      <span className={`text-[10px] ${mutedText}`}>
+                        {lang === 'es' ? 'Base 6.0 + partidos' : 'Base 6.0 + matches'}
+                      </span>
+                    </div>
                   </div>
                 </div>
               )}
