@@ -264,25 +264,46 @@ export function generateRoundRobinFixtures(
   }
 
   const isHomeAway = league?.matchLegs === 'home_away';
-  const pairKey = isHomeAway
-    ? (homeId, awayId) => `${homeId}::${awayId}`
-    : (a, b) => (a < b ? `${a}::${b}` : `${b}::${a}`);
-  const coveredPairs = new Set();
+  const maxPerUnorderedPair = isHomeAway ? 2 : 1;
+  const unorderedKey = (a, b) => (a < b ? `${a}::${b}` : `${b}::${a}`);
+  const directedKey = (homeId, awayId) => `${homeId}::${awayId}`;
+  const directedCovered = new Set();
+  const unorderedCounts = new Map();
 
+  const markExistingPairing = (homeId, awayId) => {
+    const h = String(homeId || '');
+    const a = String(awayId || '');
+    if (!h || !a || h === a) return;
+    const dKey = directedKey(h, a);
+    const uKey = unorderedKey(h, a);
+    directedCovered.add(dKey);
+    unorderedCounts.set(uKey, (unorderedCounts.get(uKey) || 0) + 1);
+  };
+
+  // Deduplicate existing fixtures per directed pairing before counting so prior duplicates don't skew counts
+  const seenExistingFixtures = new Set();
   (existingFixtures || [])
     .filter((fx) => fx.leagueId === league.id)
     .forEach((fx) => {
-      if (fx.homeId && fx.awayId) {
-        coveredPairs.add(pairKey(String(fx.homeId), String(fx.awayId)));
-      }
+      if (!fx.homeId || !fx.awayId || fx.homeId === fx.awayId) return;
+      const key = isHomeAway
+        ? directedKey(String(fx.homeId), String(fx.awayId))
+        : unorderedKey(String(fx.homeId), String(fx.awayId));
+      if (seenExistingFixtures.has(key)) return;
+      seenExistingFixtures.add(key);
+      markExistingPairing(fx.homeId, fx.awayId);
     });
 
   (existingMatches || [])
     .filter((mt) => mt.leagueId === league.id)
     .forEach((mt) => {
-      if (mt.homeId && mt.awayId) {
-        coveredPairs.add(pairKey(String(mt.homeId), String(mt.awayId)));
-      }
+      if (!mt.homeId || !mt.awayId || mt.homeId === mt.awayId) return;
+      const key = isHomeAway
+        ? directedKey(String(mt.homeId), String(mt.awayId))
+        : unorderedKey(String(mt.homeId), String(mt.awayId));
+      if (seenExistingFixtures.has(key)) return;
+      seenExistingFixtures.add(key);
+      markExistingPairing(mt.homeId, mt.awayId);
     });
 
   const existingMaxGw = (existingFixtures || [])
@@ -348,9 +369,12 @@ export function generateRoundRobinFixtures(
   for (let round = 0; round < totalScheduleRounds; round += 1) {
     const roundPairs = [];
     for (const pair of allRounds[round]) {
-      const key = pairKey(pair.homeId, pair.awayId);
-      if (coveredPairs.has(key)) continue;
-      coveredPairs.add(key);
+      const uKey = unorderedKey(pair.homeId, pair.awayId);
+      const dKey = directedKey(pair.homeId, pair.awayId);
+      if ((unorderedCounts.get(uKey) || 0) >= maxPerUnorderedPair) continue;
+      if (isHomeAway && directedCovered.has(dKey)) continue;
+      directedCovered.add(dKey);
+      unorderedCounts.set(uKey, (unorderedCounts.get(uKey) || 0) + 1);
       roundPairs.push(pair);
     }
 
@@ -798,6 +822,182 @@ export function generateLeagueFixtures(
     return generateBracketFixtures(league, existingFixtures, existingMatches, members);
   }
   return generateRoundRobinFixtures(league, existingFixtures, existingMatches);
+}
+
+/**
+ * Deduplicates and normalizes fixtures for a league according to its format
+ * and matchLegs setting ('single' = max 1 game per pair, 'home_away' = max 2
+ * games per pair, 1 Home & 1 Away), and computes the exact unplayed fixtures
+ * after subtracting already-played/submitted matches.
+ */
+export function normalizeLeagueFixtures(
+  league,
+  allFixtures = [],
+  allMatches = []
+) {
+  if (!league?.id) {
+    return { validFixtures: [], unplayedFixtures: [], duplicateFixtureIds: [] };
+  }
+
+  const leagueFixtures = (allFixtures || []).filter((fx) => fx && fx.leagueId === league.id);
+  const leagueMatches = (allMatches || []).filter((mt) => mt && mt.leagueId === league.id);
+
+  const rosterIds = Array.isArray(league.memberIds)
+    ? league.memberIds.map(String).filter(Boolean)
+    : [];
+  const rosterSet = rosterIds.length > 0 ? new Set(rosterIds) : null;
+
+  const unorderedKey = (a, b) => {
+    const sa = String(a || '');
+    const sb = String(b || '');
+    return sa < sb ? `${sa}::${sb}` : `${sb}::${sa}`;
+  };
+
+  const sortFixtureCandidates = (a, b, matchedGwSet) => {
+    const aMatched = matchedGwSet?.has(Number(a.gw)) ? 1 : 0;
+    const bMatched = matchedGwSet?.has(Number(b.gw)) ? 1 : 0;
+    if (aMatched !== bMatched) return bMatched - aMatched;
+
+    const aSchedRank =
+      a.scheduleStatus === 'confirmed' ? 2 : a.scheduledAt ? 1 : 0;
+    const bSchedRank =
+      b.scheduleStatus === 'confirmed' ? 2 : b.scheduledAt ? 1 : 0;
+    if (aSchedRank !== bSchedRank) return bSchedRank - aSchedRank;
+
+    const gwDiff = (Number(a.gw) || 0) - (Number(b.gw) || 0);
+    if (gwDiff !== 0) return gwDiff;
+
+    const dateDiff = String(a.date || '').localeCompare(String(b.date || ''));
+    if (dateDiff !== 0) return dateDiff;
+
+    return String(a.id || '').localeCompare(String(b.id || ''));
+  };
+
+  const duplicateFixtureIds = [];
+  const validFixtures = [];
+  const unplayedFixtures = [];
+
+  if (league.format === 'bracket') {
+    const seenKeys = new Set();
+    const sorted = [...leagueFixtures].sort((a, b) => sortFixtureCandidates(a, b, null));
+    for (const fx of sorted) {
+      if (!fx.homeId || !fx.awayId || fx.homeId === fx.awayId) {
+        duplicateFixtureIds.push(fx.id);
+        continue;
+      }
+      if (rosterSet && (!rosterSet.has(String(fx.homeId)) || !rosterSet.has(String(fx.awayId)))) {
+        duplicateFixtureIds.push(fx.id);
+        continue;
+      }
+      const key = `${Number(fx.gw) || 1}::${unorderedKey(fx.homeId, fx.awayId)}`;
+      if (seenKeys.has(key)) {
+        duplicateFixtureIds.push(fx.id);
+        continue;
+      }
+      seenKeys.add(key);
+      validFixtures.push(fx);
+      const played = leagueMatches.some(
+        (mt) =>
+          Number(mt.gw) === Number(fx.gw) &&
+          unorderedKey(mt.homeId, mt.awayId) === unorderedKey(fx.homeId, fx.awayId)
+      );
+      if (!played) {
+        unplayedFixtures.push(fx);
+      }
+    }
+    return { validFixtures, unplayedFixtures, duplicateFixtureIds };
+  }
+
+  // Round Robin: strictly enforce max 1 fixture per pair (single) or max 2 (home_away: 1 per direction)
+  const isHomeAway = league.matchLegs === 'home_away';
+  const maxPerPair = isHomeAway ? 2 : 1;
+
+  const matchesByPair = new Map();
+  for (const mt of leagueMatches) {
+    if (!mt.homeId || !mt.awayId || mt.homeId === mt.awayId) continue;
+    const uKey = unorderedKey(mt.homeId, mt.awayId);
+    if (!matchesByPair.has(uKey)) matchesByPair.set(uKey, []);
+    matchesByPair.get(uKey).push(mt);
+  }
+
+  const fixturesByPair = new Map();
+  for (const fx of leagueFixtures) {
+    if (!fx.homeId || !fx.awayId || fx.homeId === fx.awayId) {
+      duplicateFixtureIds.push(fx.id);
+      continue;
+    }
+    if (rosterSet && (!rosterSet.has(String(fx.homeId)) || !rosterSet.has(String(fx.awayId)))) {
+      duplicateFixtureIds.push(fx.id);
+      continue;
+    }
+    const uKey = unorderedKey(fx.homeId, fx.awayId);
+    if (!fixturesByPair.has(uKey)) fixturesByPair.set(uKey, []);
+    fixturesByPair.get(uKey).push(fx);
+  }
+
+  for (const [uKey, pairFixtures] of fixturesByPair.entries()) {
+    const pairMatches = matchesByPair.get(uKey) || [];
+    const matchedGwSet = new Set(pairMatches.map((mt) => Number(mt.gw)));
+    const sorted = [...pairFixtures].sort((a, b) => sortFixtureCandidates(a, b, matchedGwSet));
+
+    const kept = [];
+    const seenDirections = new Set();
+
+    for (const fx of sorted) {
+      if (kept.length >= maxPerPair) {
+        duplicateFixtureIds.push(fx.id);
+        continue;
+      }
+      if (isHomeAway) {
+        const dirKey = `${fx.homeId}::${fx.awayId}`;
+        if (seenDirections.has(dirKey)) {
+          duplicateFixtureIds.push(fx.id);
+          continue;
+        }
+        seenDirections.add(dirKey);
+      }
+      kept.push(fx);
+    }
+
+    validFixtures.push(...kept);
+
+    // Subtract already-played/submitted matches for this pair (exact GW first, then remaining played games)
+    const remainingKept = [...kept];
+    const unmatchedPlayed = [];
+
+    for (const mt of pairMatches) {
+      const exactIdx = remainingKept.findIndex((fx) => Number(fx.gw) === Number(mt.gw));
+      if (exactIdx !== -1) {
+        remainingKept.splice(exactIdx, 1);
+      } else {
+        unmatchedPlayed.push(mt);
+      }
+    }
+
+    for (const mt of unmatchedPlayed) {
+      if (remainingKept.length === 0) break;
+      const sameDirIdx = remainingKept.findIndex(
+        (fx) => fx.homeId === mt.homeId && fx.awayId === mt.awayId
+      );
+      if (sameDirIdx !== -1) {
+        remainingKept.splice(sameDirIdx, 1);
+      } else {
+        remainingKept.shift();
+      }
+    }
+
+    unplayedFixtures.push(...remainingKept);
+  }
+
+  const byScheduleOrder = (a, b) =>
+    (Number(a.gw) || 0) - (Number(b.gw) || 0) ||
+    String(a.date || '').localeCompare(String(b.date || '')) ||
+    String(a.id || '').localeCompare(String(b.id || ''));
+
+  validFixtures.sort(byScheduleOrder);
+  unplayedFixtures.sort(byScheduleOrder);
+
+  return { validFixtures, unplayedFixtures, duplicateFixtureIds };
 }
 
 export const CAREER_MILESTONES = [

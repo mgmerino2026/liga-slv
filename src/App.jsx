@@ -40,6 +40,7 @@ import {
   computeTrophyCaseData,
   formatLeagueFormatSummary,
   generateLeagueFixtures,
+  normalizeLeagueFixtures,
 } from './lib/stats';
 import {
   autoLinkMemberByEmail,
@@ -48,6 +49,7 @@ import {
   createCustomAward,
   createMemberProfile,
   deleteCustomAward,
+  deleteFixturesByIds,
   deleteMatchResult,
   deleteMemberProfile,
   fetchInitialLeagueData,
@@ -229,6 +231,9 @@ export default function App() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [passwordRecoveryMode, setPasswordRecoveryMode] = useState(false);
   const [pendingClaimMemberId, setPendingClaimMemberId] = useState('');
+  const [generatingFixtures, setGeneratingFixtures] = useState(false);
+  const [cleaningDuplicates, setCleaningDuplicates] = useState(false);
+  const generatingFixturesRef = useRef(false);
   const membersRef = useRef(members);
   const pendingClaimRef = useRef(pendingClaimMemberId);
   const leagueIdRef = useRef(activeLeagueId);
@@ -944,19 +949,14 @@ export default function App() {
     [completedLeagueMatches]
   );
 
-  const unplayedFixtures = useMemo(() => {
-    return fixtures.filter((fx) => {
-      if (fx.leagueId !== league.id) return false;
-      const alreadyPlayed = matches.some(
-        (mt) =>
-          mt.leagueId === league.id &&
-          Number(mt.gw) === Number(fx.gw) &&
-          ((mt.homeId === fx.homeId && mt.awayId === fx.awayId) ||
-            (mt.homeId === fx.awayId && mt.awayId === fx.homeId))
-      );
-      return !alreadyPlayed;
-    });
-  }, [fixtures, league.id, matches]);
+  const {
+    validFixtures: normalizedLeagueFixtures,
+    unplayedFixtures,
+    duplicateFixtureIds,
+  } = useMemo(
+    () => normalizeLeagueFixtures(league, fixtures, matches),
+    [league, fixtures, matches]
+  );
 
   const filteredFixtures = useMemo(() => {
     return unplayedFixtures.filter((fx) => {
@@ -1206,9 +1206,9 @@ export default function App() {
   const activeBracket = useMemo(
     () =>
       league?.format === 'bracket'
-        ? computeTournamentBracket(league, matches, fixtures, members)
+        ? computeTournamentBracket(league, matches, normalizedLeagueFixtures, members)
         : null,
-    [league, matches, fixtures, members]
+    [league, matches, normalizedLeagueFixtures, members]
   );
 
   const userMemberLeagues = useMemo(() => {
@@ -1238,6 +1238,7 @@ export default function App() {
   }, [league, userMemberLeagues, matches, members]);
 
   const handleGenerateFixtures = async (targetLeagueOrId = league) => {
+    if (generatingFixturesRef.current) return;
     const targetLeague =
       typeof targetLeagueOrId === 'string'
         ? leagues.find((lg) => lg.id === targetLeagueOrId) || league
@@ -1263,10 +1264,25 @@ export default function App() {
       return;
     }
 
-    const newFixtures = generateLeagueFixtures(targetLeague, fixtures, matches, members);
+    const { validFixtures: cleanExistingFixtures } = normalizeLeagueFixtures(
+      targetLeague,
+      fixtures,
+      matches
+    );
+    const newFixtures = generateLeagueFixtures(
+      targetLeague,
+      cleanExistingFixtures,
+      matches,
+      members
+    );
     if (newFixtures.length === 0) {
       if (targetLeague.format === 'bracket') {
-        const br = computeTournamentBracket(targetLeague, matches, fixtures, members);
+        const br = computeTournamentBracket(
+          targetLeague,
+          matches,
+          cleanExistingFixtures,
+          members
+        );
         showToast(
           br?.championId
             ? lang === 'es'
@@ -1286,23 +1302,78 @@ export default function App() {
       return;
     }
 
-    const { data, error } = await saveLeagueFixtures(newFixtures);
-    if (error) {
-      showToast(formatSupabaseError(error, lang));
+    generatingFixturesRef.current = true;
+    setGeneratingFixtures(true);
+    try {
+      const { data, error } = await saveLeagueFixtures(newFixtures);
+      if (error) {
+        showToast(formatSupabaseError(error, lang));
+        return;
+      }
+
+      const savedFixtures = Array.isArray(data) && data.length > 0 ? data : newFixtures;
+      setFixtures((prev) => [...prev, ...savedFixtures]);
+      showToast(
+        targetLeague.format === 'bracket'
+          ? lang === 'es'
+            ? `Se generaron ${savedFixtures.length} partidos de llaves para ${targetLeague.name}.`
+            : `Generated ${savedFixtures.length} bracket fixtures for ${targetLeague.name}!`
+          : lang === 'es'
+            ? `Se generaron ${savedFixtures.length} partidos para ${targetLeague.name}.`
+            : `Generated ${savedFixtures.length} fixtures for ${targetLeague.name}!`
+      );
+    } finally {
+      generatingFixturesRef.current = false;
+      setGeneratingFixtures(false);
+    }
+  };
+
+  const handleCleanupDuplicateFixtures = async (targetLeagueOrId = league) => {
+    if (cleaningDuplicates) return;
+    const targetLeague =
+      typeof targetLeagueOrId === 'string'
+        ? leagues.find((lg) => lg.id === targetLeagueOrId) || league
+        : targetLeagueOrId || league;
+    if (!isAdmin) {
+      showToast(
+        lang === 'es'
+          ? 'Se requieren permisos de administrador.'
+          : 'Admin permission required.'
+      );
       return;
     }
 
-    const savedFixtures = Array.isArray(data) && data.length > 0 ? data : newFixtures;
-    setFixtures((prev) => [...prev, ...savedFixtures]);
-    showToast(
-      targetLeague.format === 'bracket'
-        ? lang === 'es'
-          ? `Se generaron ${savedFixtures.length} partidos de llaves para ${targetLeague.name}.`
-          : `Generated ${savedFixtures.length} bracket fixtures for ${targetLeague.name}!`
-        : lang === 'es'
-          ? `Se generaron ${savedFixtures.length} partidos para ${targetLeague.name}.`
-          : `Generated ${savedFixtures.length} fixtures for ${targetLeague.name}!`
+    const { duplicateFixtureIds: dupIds } = normalizeLeagueFixtures(
+      targetLeague,
+      fixtures,
+      matches
     );
+    if (dupIds.length === 0) {
+      showToast(
+        lang === 'es'
+          ? 'No se encontraron partidos duplicados en esta liga.'
+          : 'No duplicate fixtures found for this league.'
+      );
+      return;
+    }
+
+    setCleaningDuplicates(true);
+    try {
+      const { error } = await deleteFixturesByIds(dupIds);
+      if (error) {
+        showToast(formatSupabaseError(error, lang));
+        return;
+      }
+      const removedSet = new Set(dupIds);
+      setFixtures((prev) => prev.filter((fx) => !removedSet.has(fx.id)));
+      showToast(
+        lang === 'es'
+          ? `Se eliminaron ${dupIds.length} partidos duplicados de ${targetLeague.name}.`
+          : `Removed ${dupIds.length} duplicate fixtures from ${targetLeague.name}.`
+      );
+    } finally {
+      setCleaningDuplicates(false);
+    }
   };
 
   const resetSecondGameState = () => {
@@ -1970,6 +2041,10 @@ export default function App() {
               members={members}
               setMatches={setMatches}
               onGenerateFixtures={handleGenerateFixtures}
+              generatingFixtures={generatingFixtures}
+              duplicateFixtureCount={duplicateFixtureIds.length}
+              cleaningDuplicates={cleaningDuplicates}
+              onCleanupDuplicateFixtures={handleCleanupDuplicateFixtures}
               onCompleteLeagueSeason={handleCompleteLeagueSeason}
               onToggleAiOcr={handleToggleAiOcr}
               onPersistAiOcrOverride={writeAiOcrOverride}

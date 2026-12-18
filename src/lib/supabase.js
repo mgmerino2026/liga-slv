@@ -1018,17 +1018,53 @@ export async function saveLeagueFixtures(fixturesList) {
   }
   try {
     const saved = [];
-    for (const fx of list) {
-      const payload = mapFixtureToDb(fx);
-      const { data, error } = await runAdaptiveInsert('fixtures', payload);
-      if (error) {
-        return { data: saved, error, skipped: false };
+    const CHUNK_SIZE = 50;
+    for (let i = 0; i < list.length; i += CHUNK_SIZE) {
+      const chunk = list.slice(i, i + CHUNK_SIZE);
+      const payloads = chunk.map((fx) => filterPayloadForTable('fixtures', mapFixtureToDb(fx)));
+      const { data, error } = await supabase.from('fixtures').insert(payloads).select();
+      if (!error && Array.isArray(data)) {
+        saved.push(...data.map(mapFixtureFromDb).filter(Boolean));
+        continue;
       }
-      saved.push(data ? mapFixtureFromDb(data) : fx);
+      // Fallback to adaptive single-row inserts if an optional column is missing on an older schema
+      for (const fx of chunk) {
+        const payload = mapFixtureToDb(fx);
+        const res = await runAdaptiveInsert('fixtures', payload);
+        if (res.error) {
+          return { data: saved, error: res.error, skipped: false };
+        }
+        saved.push(res.data ? mapFixtureFromDb(res.data) : fx);
+      }
     }
     return { data: saved, error: null, skipped: false };
   } catch (error) {
     return { data: null, error, skipped: false };
+  }
+}
+
+export async function deleteFixturesByIds(fixtureIds) {
+  const ids = [...new Set((fixtureIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
+  if (ids.length === 0) {
+    return { deletedIds: [], error: null, skipped: true };
+  }
+  if (!supabase) {
+    return { deletedIds: ids, error: null, skipped: true };
+  }
+  try {
+    const deletedIds = [];
+    const CHUNK_SIZE = 100;
+    for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+      const chunk = ids.slice(i, i + CHUNK_SIZE);
+      const { error } = await supabase.from('fixtures').delete().in('id', chunk);
+      if (error) {
+        return { deletedIds, error, skipped: false };
+      }
+      deletedIds.push(...chunk);
+    }
+    return { deletedIds, error: null, skipped: false };
+  } catch (error) {
+    return { deletedIds: [], error, skipped: false };
   }
 }
 
