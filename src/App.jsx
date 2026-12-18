@@ -109,7 +109,7 @@ export default function App() {
   const [theme, setTheme] = useState('dark');
   const [lang, setLang] = useState('en');
   const [activeTab, setActiveTab] = useState('dashboard');
-  const [members] = useState(INITIAL_MEMBERS);
+  const [members, setMembers] = useState(INITIAL_MEMBERS);
   const [league] = useState(INITIAL_LEAGUE);
   const [fixtures] = useState(INITIAL_FIXTURES);
   const [matches, setMatches] = useState(INITIAL_MATCHES);
@@ -152,21 +152,48 @@ export default function App() {
   };
 
   const getMember = (id) => members.find((m) => m.id === id);
+  const isAdmin = currentUser?.role === 'admin';
 
-  // Check if a fixture already has a pending or approved submission
-  const isFixtureSubmitted = (fx) =>
-    matches.some(
-      (mt) =>
-        mt.leagueId === fx.leagueId &&
-        Number(mt.gw) === Number(fx.gw) &&
-        ((mt.homeId === fx.homeId && mt.awayId === fx.awayId) ||
-          (mt.homeId === fx.awayId && mt.awayId === fx.homeId))
-    );
+  const handleAvatarUpload = (memberId, e) => {
+    const file = e.target.files?.[0];
+    if (!file || !file.type.startsWith('image/')) {
+      showToast(lang === 'es' ? 'Selecciona una imagen válida.' : 'Please select a valid image file.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      setMembers((prev) =>
+        prev.map((m) => (m.id === memberId ? { ...m, avatarUrl: dataUrl } : m))
+      );
+      showToast(lang === 'es' ? 'Foto de perfil actualizada.' : 'Profile picture updated!');
+    };
+    reader.readAsDataURL(file);
+  };
 
-  const unplayedFixtures = useMemo(
-    () => fixtures.filter((fx) => fx.leagueId === league.id && !isFixtureSubmitted(fx)),
-    [fixtures, matches, league.id]
+  const completedLeagueMatches = useMemo(
+    () => matches.filter((mt) => mt.leagueId === league.id),
+    [matches, league.id]
   );
+
+  const pendingMatches = useMemo(
+    () => completedLeagueMatches.filter((mt) => mt.status === 'pending'),
+    [completedLeagueMatches]
+  );
+
+  const unplayedFixtures = useMemo(() => {
+    return fixtures.filter((fx) => {
+      if (fx.leagueId !== league.id) return false;
+      const alreadyPlayed = matches.some(
+        (mt) =>
+          mt.leagueId === league.id &&
+          Number(mt.gw) === Number(fx.gw) &&
+          ((mt.homeId === fx.homeId && mt.awayId === fx.awayId) ||
+            (mt.homeId === fx.awayId && mt.awayId === fx.homeId))
+      );
+      return !alreadyPlayed;
+    });
+  }, [fixtures, league.id, matches]);
 
   const filteredFixtures = useMemo(() => {
     if (fixturePlayerFilter === 'all') return unplayedFixtures;
@@ -177,40 +204,31 @@ export default function App() {
 
   const myNextFixture = useMemo(() => {
     if (currentUser) {
-      return (
-        unplayedFixtures.find(
-          (fx) => fx.homeId === currentUser.id || fx.awayId === currentUser.id
-        ) || unplayedFixtures[0] || null
+      const mine = unplayedFixtures.find(
+        (fx) => fx.homeId === currentUser.id || fx.awayId === currentUser.id
       );
+      if (mine) return mine;
     }
     return unplayedFixtures[0] || null;
   }, [unplayedFixtures, currentUser]);
 
-  const completedLeagueMatches = useMemo(
-    () =>
-      matches
-        .filter((mt) => mt.leagueId === league.id)
-        .sort((a, b) => b.gw - a.gw || String(b.id).localeCompare(String(a.id))),
-    [matches, league.id]
-  );
-
-  const pendingMatches = useMemo(
-    () => completedLeagueMatches.filter((mt) => mt.status === 'pending'),
-    [completedLeagueMatches]
-  );
-
-  // Standings calculation
   const standings = useMemo(() => {
     const map = {};
     league.memberIds.forEach((id) => {
-      const m = getMember(id);
+      const m = members.find((x) => x.id === id);
       if (!m) return;
       map[id] = {
         id,
         gamertag: m.gamertag,
         country: m.country,
-        team: league.teamNames?.[id] || '',
-        p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, gd: 0, pts: 0, winPct: 0,
+        team: league.teamNames[id] || '',
+        p: 0,
+        w: 0,
+        d: 0,
+        l: 0,
+        gf: 0,
+        ga: 0,
+        pts: 0,
       };
     });
 
@@ -436,7 +454,14 @@ export default function App() {
               onClick={() => setCurrentUserId(null)}
               className={`w-full flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-bold ${isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-800 hover:bg-slate-900'}`}
             >
-              <span className="text-emerald-400 truncate">{currentUser.gamertag}</span>
+              <span className="flex items-center gap-1.5 min-w-0">
+                <span className="text-emerald-400 truncate">{currentUser.gamertag}</span>
+                {isAdmin && (
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[9px] font-black uppercase shrink-0">
+                    Admin
+                  </span>
+                )}
+              </span>
               <LogOut className="w-3.5 h-3.5 shrink-0" />
             </button>
           ) : (
@@ -453,540 +478,578 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Compact Mobile Top Bar */}
-        <div className={`md:hidden px-4 py-2 border-b flex items-center justify-between gap-2 ${isLight ? 'bg-white border-slate-200' : 'bg-slate-950 border-slate-800'}`}>
-          <button
-            onClick={() => openSubmitForFixture(myNextFixture)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            {lang === 'es' ? 'Enviar' : 'Submit'}
-          </button>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setLang((l) => (l === 'en' ? 'es' : 'en'))}
-              className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold ${isLight ? 'border-slate-300' : 'border-slate-800'}`}
-            >
-              {lang.toUpperCase()}
-            </button>
-            <button
-              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-              className={`p-1.5 rounded-lg border ${isLight ? 'border-slate-300' : 'border-slate-800'}`}
-            >
-              {isLight ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
-            </button>
-          </div>
-        </div>
-
-        <main className="max-w-6xl w-full mx-auto px-4 py-6 space-y-6">
-        {/* ==================== DASHBOARD TAB ==================== */}
-        {activeTab === 'dashboard' && (
-          <>
-            {/* Top KPI Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className={`p-5 rounded-2xl border ${surfaceBg}`}>
-                <p className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
-                  {lang === 'es' ? 'Sistema de Puntos' : 'Points System'}
-                </p>
-                <div className="mt-3 flex items-center justify-between text-center">
-                  <div><p className="text-xl font-black text-emerald-400">3</p><p className={`text-[10px] ${mutedText}`}>Win</p></div>
-                  <div><p className="text-xl font-black text-amber-400">1</p><p className={`text-[10px] ${mutedText}`}>Draw</p></div>
-                  <div><p className="text-xl font-black">0</p><p className={`text-[10px] ${mutedText}`}>Loss</p></div>
-                  <div><p className="text-xl font-black text-rose-400">-1</p><p className={`text-[10px] ${mutedText}`}>No-Show</p></div>
-                </div>
-              </div>
-
-              <div className={`p-5 rounded-2xl border ${surfaceBg}`}>
-                <p className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
-                  {lang === 'es' ? 'Capacidad' : 'Roster Capacity'}
-                </p>
-                <div className="mt-3 flex items-end justify-between">
-                  <p className="text-2xl font-black">{league.memberIds.length} <span className={`text-sm font-normal ${mutedText}`}>/ {league.maxClubs}</span></p>
-                  <span className="text-xs font-bold text-emerald-400">Full</span>
-                </div>
-                <div className="mt-2 h-2 rounded-full bg-slate-800 overflow-hidden">
-                  <div className="h-full bg-emerald-500 rounded-full" style={{ width: '100%' }} />
-                </div>
-              </div>
-
-              <div className={`p-5 rounded-2xl border ${surfaceBg}`}>
-                <p className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
-                  {lang === 'es' ? 'Mi Próximo Partido' : 'My Next Fixture'}
-                </p>
-                {myNextFixture ? (
-                  <div className="mt-3 flex items-center justify-between gap-2">
-                    <div>
-                      <p className="text-sm font-black">
-                        {getMember(myNextFixture.homeId)?.gamertag} <span className={`font-normal ${mutedText}`}>vs</span> {getMember(myNextFixture.awayId)?.gamertag}
-                      </p>
-                      <p className={`text-[11px] ${mutedText}`}>
-                        {lang === 'es' ? `Jornada ${myNextFixture.gw}` : `Matchday ${myNextFixture.gw}`} • {myNextFixture.date}
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => openSubmitForFixture(myNextFixture)}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
-                    >
-                      {lang === 'es' ? 'Enviar' : 'Submit'}
-                    </button>
+        <main className="w-full px-5 md:px-8 py-6 space-y-6">
+          {/* ==================== DASHBOARD TAB ==================== */}
+          {activeTab === 'dashboard' && (
+            <>
+              {/* Admin Controls Bar */}
+              {isAdmin && (
+                <div className={`p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${isLight ? 'bg-emerald-50 border-emerald-200' : 'bg-emerald-500/10 border-emerald-500/30'}`}>
+                  <div className="flex items-center gap-2 text-xs font-black text-emerald-400">
+                    <Shield className="w-4 h-4" />
+                    <span>{lang === 'es' ? 'Panel de Administrador' : 'Admin Controls'}</span>
                   </div>
-                ) : (
-                  <p className={`mt-3 text-xs ${mutedText}`}>All fixtures completed!</p>
-                )}
-              </div>
-            </div>
-
-            {/* Pending Matches Awaiting Confirmation */}
-            {pendingMatches.length > 0 && (
-              <div className="p-4 rounded-2xl border border-amber-500/30 bg-amber-500/5 space-y-3">
-                <p className="text-sm font-bold text-amber-400 flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4" />
-                  {lang === 'es' ? `Esperando Confirmación (${pendingMatches.length})` : `Awaiting Opponent Confirmation (${pendingMatches.length})`}
-                </p>
-                {pendingMatches.map((mt) => (
-                  <div key={mt.id} className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${surfaceBg}`}>
-                    <div>
-                      <p className="font-bold text-sm">
-                        {getMember(mt.homeId)?.gamertag} <span className="text-emerald-400 mx-1">{mt.homeScore} - {mt.awayScore}</span> {getMember(mt.awayId)?.gamertag}
-                      </p>
-                      <p className={`text-[11px] ${mutedText}`}>
-                        {lang === 'es' ? `Jornada ${mt.gw}` : `Matchday ${mt.gw}`} • Submitted by {mt.submittedBy}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {mt.proofUrl && (
-                        <button
-                          onClick={() => setProofViewerMatch(mt)}
-                          className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold ${isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-700 hover:bg-slate-800'}`}
-                        >
-                          <ExternalLink className="w-3.5 h-3.5 text-blue-400" />
-                          {lang === 'es' ? 'Ver Prueba' : 'View Proof'}
-                        </button>
-                      )}
-                      <button onClick={() => handleConfirmMatch(mt.id, true)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">
-                        <Check className="w-3.5 h-3.5" /> Confirm
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[
+                      { label: lang === 'es' ? 'Iniciar Liga' : 'Start League', msg: 'League is active!' },
+                      { label: lang === 'es' ? 'Gestionar Plantilla' : 'Manage Roster', msg: 'Roster management ready.' },
+                      { label: lang === 'es' ? 'Generar Jornadas' : 'Generate Fixtures', msg: 'Fixtures up to date.' },
+                      { label: lang === 'es' ? 'Invitar / QR' : 'Invite / QR', msg: 'Invite link copied!' },
+                    ].map((btn) => (
+                      <button
+                        key={btn.label}
+                        onClick={() => showToast(btn.msg)}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition-colors"
+                      >
+                        {btn.label}
                       </button>
-                      <button onClick={() => handleConfirmMatch(mt.id, false)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">
-                        <X className="w-3.5 h-3.5" /> Dispute
-                      </button>
-                    </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            )}
+                </div>
+              )}
 
-            {/* Upcoming Fixtures */}
-            <div className={`p-5 rounded-2xl border space-y-4 ${surfaceBg}`}>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="font-bold text-base flex items-center gap-2">
-                  <Calendar className="w-4 h-4 text-emerald-400" />
-                  {lang === 'es' ? `Próximos Partidos (${filteredFixtures.length})` : `Upcoming Fixtures (${filteredFixtures.length})`}
-                </h2>
-                <select
-                  value={fixturePlayerFilter}
-                  onChange={(e) => setFixturePlayerFilter(e.target.value)}
-                  className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                >
-                  <option value="all">{lang === 'es' ? 'Todos los Jugadores' : 'All Players'}</option>
-                  {league.memberIds.map((id) => {
-                    const m = getMember(id);
-                    return m ? <option key={id} value={id}>{m.gamertag}</option> : null;
-                  })}
-                </select>
-              </div>
+              {/* Top KPI Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className={`p-5 rounded-2xl border ${surfaceBg}`}>
+                  <p className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
+                    {lang === 'es' ? 'Sistema de Puntos' : 'Points System'}
+                  </p>
+                  <div className="mt-3 flex items-center justify-between text-center">
+                    <div><p className="text-xl font-black text-emerald-400">3</p><p className={`text-[10px] ${mutedText}`}>Win</p></div>
+                    <div><p className="text-xl font-black text-amber-400">1</p><p className={`text-[10px] ${mutedText}`}>Draw</p></div>
+                    <div><p className="text-xl font-black">0</p><p className={`text-[10px] ${mutedText}`}>Loss</p></div>
+                    <div><p className="text-xl font-black text-rose-400">-1</p><p className={`text-[10px] ${mutedText}`}>No-Show</p></div>
+                  </div>
+                </div>
 
-              {filteredFixtures.length === 0 ? (
-                <p className={`text-xs ${mutedText}`}>
-                  {lang === 'es' ? 'No hay partidos pendientes para este filtro.' : 'No upcoming fixtures for this filter.'}
-                </p>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {filteredFixtures.map((fx) => (
-                    <div key={fx.id} className={`p-3.5 rounded-xl border flex items-center justify-between gap-2 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
+                <div className={`p-5 rounded-2xl border ${surfaceBg}`}>
+                  <p className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
+                    {lang === 'es' ? 'Capacidad' : 'Roster Capacity'}
+                  </p>
+                  <div className="mt-3 flex items-end justify-between">
+                    <p className="text-2xl font-black">{league.memberIds.length} <span className={`text-sm font-normal ${mutedText}`}>/ {league.maxClubs}</span></p>
+                    <span className="text-xs font-bold text-emerald-400">Full</span>
+                  </div>
+                  <div className="mt-2 h-2 rounded-full bg-slate-800 overflow-hidden">
+                    <div className="h-full bg-emerald-500 rounded-full" style={{ width: '100%' }} />
+                  </div>
+                </div>
+
+                <div className={`p-5 rounded-2xl border ${surfaceBg}`}>
+                  <p className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
+                    {lang === 'es' ? 'Mi Próximo Partido' : 'My Next Fixture'}
+                  </p>
+                  {myNextFixture ? (
+                    <div className="mt-3 flex items-center justify-between gap-2">
                       <div>
-                        <p className="text-sm font-bold flex items-center gap-1.5">
-                          {getFlag(getMember(fx.homeId)?.country)} {getMember(fx.homeId)?.gamertag}
-                          <span className={`text-xs font-normal ${mutedText}`}>vs</span>
-                          {getFlag(getMember(fx.awayId)?.country)} {getMember(fx.awayId)?.gamertag}
+                        <p className="text-sm font-black">
+                          {getMember(myNextFixture.homeId)?.gamertag} <span className={`font-normal ${mutedText}`}>vs</span> {getMember(myNextFixture.awayId)?.gamertag}
                         </p>
                         <p className={`text-[11px] ${mutedText}`}>
-                          {lang === 'es' ? `Jornada ${fx.gw}` : `Matchday ${fx.gw}`} • {fx.date}
+                          {lang === 'es' ? `Jornada ${myNextFixture.gw}` : `Matchday ${myNextFixture.gw}`} • {myNextFixture.date}
                         </p>
                       </div>
                       <button
-                        onClick={() => openSubmitForFixture(fx)}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white text-xs font-bold transition-colors"
+                        onClick={() => openSubmitForFixture(myNextFixture)}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
                       >
                         {lang === 'es' ? 'Enviar' : 'Submit'}
                       </button>
                     </div>
-                  ))}
+                  ) : (
+                    <p className={`mt-3 text-xs ${mutedText}`}>All fixtures completed!</p>
+                  )}
                 </div>
-              )}
-            </div>
+              </div>
 
-            {/* Submitted Matches / History */}
-            {completedLeagueMatches.length > 0 && (
-              <div className={`p-5 rounded-2xl border space-y-4 ${surfaceBg}`}>
-                <h3 className="font-bold text-base flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  {lang === 'es' ? `Partidos Enviados / Historial (${completedLeagueMatches.length})` : `Submitted Matches / History (${completedLeagueMatches.length})`}
-                </h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {completedLeagueMatches.map((mt) => (
-                    <div key={mt.id} className={`p-3.5 rounded-xl border flex items-center justify-between gap-2 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'}`}>
+              {/* Pending Matches Awaiting Confirmation */}
+              {pendingMatches.length > 0 && (
+                <div className="p-4 rounded-2xl border border-amber-500/30 bg-amber-500/5 space-y-3">
+                  <p className="text-sm font-bold text-amber-400 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4" />
+                    {lang === 'es' ? `Esperando Confirmación (${pendingMatches.length})` : `Awaiting Opponent Confirmation (${pendingMatches.length})`}
+                  </p>
+                  {pendingMatches.map((mt) => (
+                    <div key={mt.id} className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${surfaceBg}`}>
                       <div>
-                        <p className="text-sm font-bold">
+                        <p className="font-bold text-sm">
                           {getMember(mt.homeId)?.gamertag} <span className="text-emerald-400 mx-1">{mt.homeScore} - {mt.awayScore}</span> {getMember(mt.awayId)?.gamertag}
                         </p>
                         <p className={`text-[11px] ${mutedText}`}>
-                          {lang === 'es' ? `Jornada ${mt.gw}` : `Matchday ${mt.gw}`} • {mt.date}
+                          {lang === 'es' ? `Jornada ${mt.gw}` : `Matchday ${mt.gw}`} • Submitted by {mt.submittedBy}
                         </p>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-2">
                         {mt.proofUrl && (
                           <button
                             onClick={() => setProofViewerMatch(mt)}
-                            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[10px] font-bold ${isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-700 hover:bg-slate-800'}`}
+                            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold ${isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-700 hover:bg-slate-800'}`}
                           >
-                            <ExternalLink className="w-3 h-3 text-blue-400" />
-                            {lang === 'es' ? 'Prueba' : 'Proof'}
+                            <ExternalLink className="w-3.5 h-3.5 text-blue-400" />
+                            {lang === 'es' ? 'Ver Prueba' : 'View Proof'}
                           </button>
                         )}
-                        <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase ${
-                          mt.status === 'approved' ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-500/15 text-amber-400'
-                        }`}>
-                          {mt.status === 'approved' ? (lang === 'es' ? 'Aprobado' : 'Approved') : (lang === 'es' ? 'Pendiente' : 'Pending')}
-                        </span>
+                        <button onClick={() => handleConfirmMatch(mt.id, true)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">
+                          <Check className="w-3.5 h-3.5" /> Confirm
+                        </button>
+                        <button onClick={() => handleConfirmMatch(mt.id, false)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">
+                          <X className="w-3.5 h-3.5" /> Dispute
+                        </button>
                       </div>
                     </div>
                   ))}
                 </div>
-              </div>
-            )}
-
-            {/* League Standings Table */}
-            <div className={`p-5 rounded-2xl border space-y-4 ${surfaceBg}`}>
-              <div className="flex items-center justify-between">
-                <h2 className="font-bold text-base flex items-center gap-2">
-                  <BarChart3 className="w-4 h-4 text-emerald-400" />
-                  {lang === 'es' ? 'Tabla de Posiciones' : 'League Standings'}
-                </h2>
-                <span className={`text-[11px] ${mutedText}`}>
-                  {lang === 'es' ? 'Doble clic en un jugador para ver estadísticas' : 'Click any player to inspect stats'}
-                </span>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className={`border-b ${isLight ? 'border-slate-200 text-slate-500' : 'border-slate-800 text-slate-400'}`}>
-                      <th className="py-2 pr-3">#</th>
-                      <th className="py-2 pr-3">{lang === 'es' ? 'Jugador' : 'Player'}</th>
-                      <th className="py-2 px-2 text-center">P</th>
-                      <th className="py-2 px-2 text-center">W</th>
-                      <th className="py-2 px-2 text-center">D</th>
-                      <th className="py-2 px-2 text-center">L</th>
-                      <th className="py-2 px-2 text-center">GF</th>
-                      <th className="py-2 px-2 text-center">GA</th>
-                      <th className="py-2 px-2 text-center">GD</th>
-                      <th className="py-2 px-2 text-center">Win%</th>
-                      <th className="py-2 px-2 text-center font-black">PTS</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {standings.map((row, idx) => (
-                      <tr
-                        key={row.id}
-                        onClick={() => { setInspectPlayerId(row.id); setInspectTab('ratings'); }}
-                        className={`border-b cursor-pointer transition-colors ${
-                          isLight ? 'border-slate-100 hover:bg-slate-50' : 'border-slate-800/60 hover:bg-slate-800/50'
-                        }`}
-                      >
-                        <td className="py-2.5 pr-3 font-bold text-slate-400">{idx + 1}</td>
-                        <td className="py-2.5 pr-3 font-bold flex items-center gap-2">
-                          {getFlag(row.country)}
-                          <span>{row.gamertag}</span>
-                          {row.team && <span className={`text-[10px] font-normal ${mutedText}`}>({row.team})</span>}
-                        </td>
-                        <td className="py-2.5 px-2 text-center">{row.p}</td>
-                        <td className="py-2.5 px-2 text-center text-emerald-400 font-bold">{row.w}</td>
-                        <td className="py-2.5 px-2 text-center text-amber-400">{row.d}</td>
-                        <td className="py-2.5 px-2 text-center text-rose-400">{row.l}</td>
-                        <td className="py-2.5 px-2 text-center">{row.gf}</td>
-                        <td className="py-2.5 px-2 text-center">{row.ga}</td>
-                        <td className="py-2.5 px-2 text-center">{row.gd > 0 ? `+${row.gd}` : row.gd}</td>
-                        <td className="py-2.5 px-2 text-center">{row.winPct}%</td>
-                        <td className="py-2.5 px-2 text-center font-black text-emerald-400">{row.pts}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </>
-        )}
-
-        {/* ==================== SUBMIT RESULT TAB ==================== */}
-        {activeTab === 'submit' && (
-          <form onSubmit={handleSubmitMatch} className={`max-w-2xl mx-auto p-6 rounded-2xl border space-y-5 ${surfaceBg}`}>
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-black">{lang === 'es' ? 'Enviar Resultado & Prueba' : 'Submit Match Result & Proof'}</h2>
-                <p className={`text-xs ${mutedText}`}>
-                  {lang === 'es' ? 'Los jugadores y la jornada están bloqueados al partido.' : 'Home, Away, and Matchday are locked to this fixture.'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveTab('dashboard')}
-                className={`flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-bold ${isLight ? 'border-slate-300' : 'border-slate-700'}`}
-              >
-                <ArrowLeft className="w-3.5 h-3.5" /> Back
-              </button>
-            </div>
-
-            {/* Locked Fixture Banner */}
-            <div className={`p-4 rounded-2xl border flex items-center justify-between ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950 border-slate-800'}`}>
-              <div className="text-center flex-1">
-                <p className="text-sm font-black flex items-center justify-center gap-1.5">
-                  {getFlag(getMember(subHomeId)?.country)} {getMember(subHomeId)?.gamertag}
-                </p>
-                <p className={`text-[10px] ${mutedText}`}>HOME</p>
-              </div>
-              <div className="px-4 text-center">
-                <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 text-[10px] font-bold">
-                  {lang === 'es' ? `Jornada (GW) ${subGw}` : `Matchday (GW) ${subGw}`}
-                </span>
-              </div>
-              <div className="text-center flex-1">
-                <p className="text-sm font-black flex items-center justify-center gap-1.5">
-                  {getFlag(getMember(subAwayId)?.country)} {getMember(subAwayId)?.gamertag}
-                </p>
-                <p className={`text-[10px] ${mutedText}`}>AWAY</p>
-              </div>
-            </div>
-
-            {/* Score Inputs */}
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className={`block text-xs font-bold mb-1 ${mutedText}`}>{getMember(subHomeId)?.gamertag} Score</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={30}
-                  value={subHomeScore}
-                  onChange={(e) => setSubHomeScore(e.target.value)}
-                  className={`w-full px-4 py-3 rounded-xl border text-center text-xl font-black ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                />
-              </div>
-              <div>
-                <label className={`block text-xs font-bold mb-1 ${mutedText}`}>{getMember(subAwayId)?.gamertag} Score</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={30}
-                  value={subAwayScore}
-                  onChange={(e) => setSubAwayScore(e.target.value)}
-                  className={`w-full px-4 py-3 rounded-xl border text-center text-xl font-black ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                />
-              </div>
-            </div>
-
-            {/* Proof Upload + Gemini AI Auto-Detect */}
-            <div className={`p-4 rounded-2xl border border-dashed space-y-3 ${isLight ? 'border-slate-300 bg-slate-50' : 'border-slate-700 bg-slate-950/60'}`}>
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-bold flex items-center gap-1.5">
-                  <Camera className="w-4 h-4 text-emerald-400" />
-                  {lang === 'es' ? 'Evidencia Obligatoria (Foto / Video)' : 'Required Proof (Photo / Video)'}
-                </p>
-                <span className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-400 text-[10px] font-bold">Required</span>
-              </div>
-
-              <input
-                type="file"
-                accept="image/*,video/mp4,video/webm"
-                onChange={handleProofFileChange}
-                className="block w-full text-xs file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-emerald-600 file:text-white file:font-bold"
-              />
-
-              {subProofPreview && (
-                <img src={subProofPreview} alt="Preview" className="max-h-48 rounded-xl border border-slate-700 object-contain" />
               )}
 
-              <button
-                type="button"
-                onClick={handleAutoDetectOCR}
-                disabled={ocrLoading}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-xs font-bold disabled:opacity-50"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                {ocrLoading
-                  ? (lang === 'es' ? 'Analizando...' : 'Analyzing...')
-                  : (lang === 'es' ? 'Auto-Detectar Marcador con Gemini AI' : 'Auto-Detect Score with Gemini AI')}
-              </button>
-              {ocrStatus && <p className="text-[11px] font-bold text-indigo-400">{ocrStatus}</p>}
+              {/* Upcoming Fixtures */}
+              <div className={`p-5 rounded-2xl border space-y-4 ${surfaceBg}`}>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="font-bold text-base flex items-center gap-2">
+                    <Calendar className="w-4 h-4 text-emerald-400" />
+                    {lang === 'es' ? `Próximos Partidos (${filteredFixtures.length})` : `Upcoming Fixtures (${filteredFixtures.length})`}
+                  </h2>
+                  <select
+                    value={fixturePlayerFilter}
+                    onChange={(e) => setFixturePlayerFilter(e.target.value)}
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'}`}
+                  >
+                    <option value="all">{lang === 'es' ? 'Todos los Jugadores' : 'All Players'}</option>
+                    {league.memberIds.map((id) => {
+                      const m = getMember(id);
+                      return m ? <option key={id} value={id}>{m.gamertag}</option> : null;
+                    })}
+                  </select>
+                </div>
 
-              <div className="pt-2 border-t border-slate-800/40">
-                <label className={`block text-[11px] font-bold mb-1 flex items-center gap-1 ${mutedText}`}>
-                  <LinkIcon className="w-3 h-3" />
-                  {lang === 'es' ? 'O pega un enlace de transmisión / clip (Twitch / YouTube)' : 'Or paste a stream / clip link (Twitch / YouTube)'}
-                </label>
-                <input
-                  type="url"
-                  placeholder="https://twitch.tv/..."
-                  value={subProofLink}
-                  onChange={(e) => setSubProofLink(e.target.value)}
-                  className={`w-full px-3 py-2 rounded-xl border text-xs ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm shadow-lg"
-            >
-              {lang === 'es' ? 'Enviar Resultado' : 'Submit Result'}
-            </button>
-          </form>
-        )}
-
-        {/* ==================== MEMBERS TAB ==================== */}
-        {activeTab === 'members' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {members.filter((m) => m.id !== 'm0').map((m) => {
-              const r = standings.find((s) => s.id === m.id);
-              return (
-                <div
-                  key={m.id}
-                  onClick={() => { setInspectPlayerId(m.id); setInspectTab('ratings'); }}
-                  className={`p-4 rounded-2xl border cursor-pointer transition-all hover:border-emerald-500/60 ${surfaceBg}`}
-                >
-                  <div className="flex items-center gap-3">
-                    <div
-                      className="w-11 h-11 rounded-xl flex items-center justify-center text-white font-black text-base shrink-0"
-                      style={{ backgroundColor: m.color }}
-                    >
-                      {m.gamertag[0]}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="font-black text-sm flex items-center gap-1.5 truncate">
-                        {getFlag(m.country)} {m.gamertag}
-                      </p>
-                      <p className={`text-[11px] truncate ${mutedText}`}>{m.displayName} • {m.platform}</p>
-                    </div>
+                {filteredFixtures.length === 0 ? (
+                  <p className={`text-xs ${mutedText}`}>
+                    {lang === 'es' ? 'No hay partidos pendientes para este filtro.' : 'No upcoming fixtures for this filter.'}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {filteredFixtures.map((fx) => (
+                      <div key={fx.id} className={`p-3.5 rounded-xl border flex items-center justify-between gap-2 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
+                        <div>
+                          <p className="text-sm font-bold flex items-center gap-1.5">
+                            <span>{getMember(fx.homeId)?.gamertag}</span> {getFlag(getMember(fx.homeId)?.country)}
+                            <span className={`text-xs font-normal ${mutedText}`}>vs</span>
+                            <span>{getMember(fx.awayId)?.gamertag}</span> {getFlag(getMember(fx.awayId)?.country)}
+                          </p>
+                          <p className={`text-[11px] ${mutedText}`}>
+                            {lang === 'es' ? `Jornada ${fx.gw}` : `Matchday ${fx.gw}`} • {fx.date}
+                          </p>
+                        </div>
+                        <button
+                          onClick={() => openSubmitForFixture(fx)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white text-xs font-bold transition-colors"
+                        >
+                          {lang === 'es' ? 'Enviar' : 'Submit'}
+                        </button>
+                      </div>
+                    ))}
                   </div>
-                  <div className="mt-4 pt-3 border-t border-slate-800/40 grid grid-cols-4 text-center text-xs">
-                    <div><p className="font-black">{r?.p || 0}</p><p className={`text-[10px] ${mutedText}`}>GP</p></div>
-                    <div><p className="font-black text-emerald-400">{r?.w || 0}</p><p className={`text-[10px] ${mutedText}`}>W</p></div>
-                    <div><p className="font-black">{r?.gf || 0}</p><p className={`text-[10px] ${mutedText}`}>GF</p></div>
-                    <div><p className="font-black text-amber-400">{m.rating.toFixed(1)}</p><p className={`text-[10px] ${mutedText}`}>OVR</p></div>
+                )}
+              </div>
+
+              {/* Submitted Matches / History */}
+              {completedLeagueMatches.length > 0 && (
+                <div className={`p-5 rounded-2xl border space-y-4 ${surfaceBg}`}>
+                  <h3 className="font-bold text-base flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    {lang === 'es' ? `Partidos Enviados / Historial (${completedLeagueMatches.length})` : `Submitted Matches / History (${completedLeagueMatches.length})`}
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {completedLeagueMatches.map((mt) => (
+                      <div key={mt.id} className={`p-3.5 rounded-xl border flex items-center justify-between gap-2 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'}`}>
+                        <div>
+                          <p className="text-sm font-bold">
+                            {getMember(mt.homeId)?.gamertag} <span className="text-emerald-400 mx-1">{mt.homeScore} - {mt.awayScore}</span> {getMember(mt.awayId)?.gamertag}
+                          </p>
+                          <p className={`text-[11px] ${mutedText}`}>
+                            {lang === 'es' ? `Jornada ${mt.gw}` : `Matchday ${mt.gw}`} • {mt.date}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {mt.proofUrl && (
+                            <button
+                              onClick={() => setProofViewerMatch(mt)}
+                              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[10px] font-bold ${isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-700 hover:bg-slate-800'}`}
+                            >
+                              <ExternalLink className="w-3 h-3 text-blue-400" />
+                              {lang === 'es' ? 'Prueba' : 'Proof'}
+                            </button>
+                          )}
+                          <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase ${
+                            mt.status === 'approved' ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-500/15 text-amber-400'
+                          }`}>
+                            {mt.status === 'approved' ? (lang === 'es' ? 'Aprobado' : 'Approved') : (lang === 'es' ? 'Pendiente' : 'Pending')}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
+              )}
 
-        {/* ==================== AWARDS TAB ==================== */}
-        {activeTab === 'awards' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {AWARDS_LIST.map((aw) => (
-              <div key={aw.en} className={`p-5 rounded-2xl border space-y-2 ${surfaceBg}`}>
-                <div className="text-3xl">{aw.icon}</div>
-                <p className="font-black text-sm">{lang === 'es' ? aw.es : aw.en}</p>
-                <p className={`text-xs ${mutedText}`}>{lang === 'es' ? aw.descEs : aw.descEn}</p>
+              {/* League Standings Table */}
+              <div className={`p-5 rounded-2xl border space-y-4 ${surfaceBg}`}>
+                <div className="flex items-center justify-between">
+                  <h2 className="font-bold text-base flex items-center gap-2">
+                    <BarChart3 className="w-4 h-4 text-emerald-400" />
+                    {lang === 'es' ? 'Tabla de Posiciones' : 'League Standings'}
+                  </h2>
+                  <span className={`text-[11px] ${mutedText}`}>
+                    {lang === 'es' ? 'Doble clic en un jugador para ver estadísticas' : 'Click any player to inspect stats'}
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className={`border-b ${isLight ? 'border-slate-200 text-slate-500' : 'border-slate-800 text-slate-400'}`}>
+                        <th className="py-2 pr-3">#</th>
+                        <th className="py-2 pr-3">{lang === 'es' ? 'Jugador' : 'Player'}</th>
+                        <th className="py-2 px-2 text-center">P</th>
+                        <th className="py-2 px-2 text-center">W</th>
+                        <th className="py-2 px-2 text-center">D</th>
+                        <th className="py-2 px-2 text-center">L</th>
+                        <th className="py-2 px-2 text-center">GF</th>
+                        <th className="py-2 px-2 text-center">GA</th>
+                        <th className="py-2 px-2 text-center">GD</th>
+                        <th className="py-2 px-2 text-center">Win%</th>
+                        <th className="py-2 px-2 text-center font-black">PTS</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {standings.map((row, idx) => (
+                        <tr
+                          key={row.id}
+                          onClick={() => { setInspectPlayerId(row.id); setInspectTab('ratings'); }}
+                          className={`border-b cursor-pointer transition-colors ${
+                            isLight ? 'border-slate-100 hover:bg-slate-50' : 'border-slate-800/60 hover:bg-slate-800/50'
+                          }`}
+                        >
+                          <td className="py-2.5 pr-3 font-bold text-slate-400">{idx + 1}</td>
+                          <td className="py-2.5 pr-3 font-bold flex items-center gap-2">
+                            <span>{row.gamertag}</span>
+                            {getFlag(row.country)}
+                            {row.team && <span className={`text-[10px] font-normal ${mutedText}`}>({row.team})</span>}
+                          </td>
+                          <td className="py-2.5 px-2 text-center">{row.p}</td>
+                          <td className="py-2.5 px-2 text-center text-emerald-400 font-bold">{row.w}</td>
+                          <td className="py-2.5 px-2 text-center text-amber-400">{row.d}</td>
+                          <td className="py-2.5 px-2 text-center text-rose-400">{row.l}</td>
+                          <td className="py-2.5 px-2 text-center">{row.gf}</td>
+                          <td className="py-2.5 px-2 text-center">{row.ga}</td>
+                          <td className="py-2.5 px-2 text-center">{row.gd > 0 ? `+${row.gd}` : row.gd}</td>
+                          <td className="py-2.5 px-2 text-center">{row.winPct}%</td>
+                          <td className="py-2.5 px-2 text-center font-black text-emerald-400">{row.pts}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            ))}
-          </div>
-        )}
+            </>
+          )}
 
-        {/* ==================== HOW IT WORKS TAB ==================== */}
-        {activeTab === 'rules' && (
-          <div className={`max-w-4xl mx-auto p-6 rounded-2xl border space-y-6 ${surfaceBg}`}>
-            <div>
-              <h2 className="text-xl font-black flex items-center gap-2">
-                <BookOpen className="w-5 h-5 text-emerald-400" />
-                {lang === 'es' ? 'Cómo Funciona — Reglas y Premios' : 'How It Works — Rules & Awards'}
-              </h2>
-              <p className={`text-xs mt-1 ${mutedText}`}>
-                {lang === 'es'
-                  ? 'Guía oficial del formato, reglas de partidos, verificación y explicación de todos los premios.'
-                  : 'Official guide to the league format, match rules, verification, and explanation of all awards.'}
-              </p>
-            </div>
+          {/* ==================== SUBMIT RESULT TAB ==================== */}
+          {activeTab === 'submit' && (
+            <form onSubmit={handleSubmitMatch} className={`max-w-2xl mx-auto p-6 rounded-2xl border space-y-5 ${surfaceBg}`}>
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-lg font-black">{lang === 'es' ? 'Enviar Resultado & Prueba' : 'Submit Match Result & Proof'}</h2>
+                  <p className={`text-xs ${mutedText}`}>
+                    {lang === 'es' ? 'Los jugadores y la jornada están bloqueados al partido.' : 'Home, Away, and Matchday are locked to this fixture.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('dashboard')}
+                  className={`flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-bold ${isLight ? 'border-slate-300' : 'border-slate-700'}`}
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" /> Back
+                </button>
+              </div>
 
-            {/* Official Rules Section */}
-            <div className="space-y-3">
-              <h3 className="text-sm font-black flex items-center gap-2">
-                <Shield className="w-4 h-4 text-emerald-400" />
-                {lang === 'es' ? 'Reglas Oficiales de la Liga' : 'Official League Rules'}
-              </h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {[
-                  {
-                    step: '01',
-                    title: lang === 'es' ? 'Revisa tu Partido' : 'Check Your Fixture',
-                    desc: lang === 'es'
-                      ? 'Al iniciar sesión, tus Próximos Partidos se filtran automáticamente a tu usuario. Cada jornada (GW) tiene un rival asignado.'
-                      : 'When you sign in, Upcoming Fixtures automatically filter to your player ID. Each Matchday (GW) shows your scheduled opponent.',
-                  },
-                  {
-                    step: '02',
-                    title: lang === 'es' ? 'Envía Resultado + Evidencia' : 'Submit Score + Proof',
-                    desc: lang === 'es'
-                      ? 'Haz clic en Enviar en tu partido. Los jugadores y la jornada se bloquean automáticamente. Sube una foto, video o enlace de transmisión.'
-                      : 'Click Submit on your fixture. Home, Away, and Matchday lock automatically. Upload a screenshot, video, or stream link as required proof.',
-                  },
-                  {
-                    step: '03',
-                    title: lang === 'es' ? 'Verificación de Dos Partes' : 'Two-Party Verification',
-                    desc: lang === 'es'
-                      ? 'El partido pasa al historial como Pendiente hasta que el rival o un admin confirme la evidencia. Una vez aprobado, actualiza la tabla.'
-                      : 'Submitted games move to History as Pending until the opponent or an admin confirms the proof. Once approved, standings update automatically.',
-                  },
-                  {
-                    step: '04',
-                    title: lang === 'es' ? 'Sistema de Puntos y Desempate' : 'Points System & Tiebreakers',
-                    desc: lang === 'es'
-                      ? 'Victoria: +3 pts • Empate: +1 pt • Derrota: 0 pts • Inasistencia (No-Show): -1 pt. El desempate es por GD y luego GF.'
-                      : 'Win: +3 pts • Draw: +1 pt • Loss: 0 pts • No-Show: -1 pt. Tiebreakers are Goal Difference (GD) followed by Goals For (GF).',
-                  },
-                ].map((item) => (
-                  <div key={item.step} className={`p-4 rounded-xl border space-y-1.5 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
-                    <span className="text-[10px] font-black text-emerald-400">RULE {item.step}</span>
-                    <h4 className="text-sm font-black">{item.title}</h4>
-                    <p className={`text-xs leading-relaxed ${mutedText}`}>{item.desc}</p>
+              {/* Locked Fixture Banner */}
+              <div className={`p-4 rounded-2xl border flex items-center justify-between ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950 border-slate-800'}`}>
+                <div className="text-center flex-1">
+                  <p className="text-sm font-black flex items-center justify-center gap-1.5">
+                    <span>{getMember(subHomeId)?.gamertag}</span> {getFlag(getMember(subHomeId)?.country)}
+                  </p>
+                  <p className={`text-[10px] ${mutedText}`}>HOME</p>
+                </div>
+                <div className="px-4 text-center">
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 text-[10px] font-bold">
+                    {lang === 'es' ? `Jornada (GW) ${subGw}` : `Matchday (GW) ${subGw}`}
+                  </span>
+                </div>
+                <div className="text-center flex-1">
+                  <p className="text-sm font-black flex items-center justify-center gap-1.5">
+                    <span>{getMember(subAwayId)?.gamertag}</span> {getFlag(getMember(subAwayId)?.country)}
+                  </p>
+                  <p className={`text-[10px] ${mutedText}`}>AWAY</p>
+                </div>
+              </div>
+
+              {/* Score Inputs */}
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className={`block text-xs font-bold mb-1 ${mutedText}`}>{getMember(subHomeId)?.gamertag} Score</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={30}
+                    value={subHomeScore}
+                    onChange={(e) => setSubHomeScore(e.target.value)}
+                    className={`w-full px-4 py-3 rounded-xl border text-center text-xl font-black ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
+                  />
+                </div>
+                <div>
+                  <label className={`block text-xs font-bold mb-1 ${mutedText}`}>{getMember(subAwayId)?.gamertag} Score</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={30}
+                    value={subAwayScore}
+                    onChange={(e) => setSubAwayScore(e.target.value)}
+                    className={`w-full px-4 py-3 rounded-xl border text-center text-xl font-black ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
+                  />
+                </div>
+              </div>
+
+              {/* Proof Upload + Gemini AI Auto-Detect */}
+              <div className={`p-4 rounded-2xl border border-dashed space-y-3 ${isLight ? 'border-slate-300 bg-slate-50' : 'border-slate-700 bg-slate-950/60'}`}>
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-bold flex items-center gap-1.5">
+                    <Camera className="w-4 h-4 text-emerald-400" />
+                    {lang === 'es' ? 'Evidencia Obligatoria (Foto / Video)' : 'Required Proof (Photo / Video)'}
+                  </p>
+                  <span className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-400 text-[10px] font-bold">Required</span>
+                </div>
+
+                <input
+                  type="file"
+                  accept="image/*,video/mp4,video/webm"
+                  onChange={handleProofFileChange}
+                  className="block w-full text-xs file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-emerald-600 file:text-white file:font-bold"
+                />
+
+                {subProofPreview && (
+                  <img src={subProofPreview} alt="Preview" className="max-h-48 rounded-xl border border-slate-700 object-contain" />
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleAutoDetectOCR}
+                  disabled={ocrLoading}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-xs font-bold disabled:opacity-50"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {ocrLoading
+                    ? (lang === 'es' ? 'Analizando...' : 'Analyzing...')
+                    : (lang === 'es' ? 'Auto-Detectar Marcador con Gemini AI' : 'Auto-Detect Score with Gemini AI')}
+                </button>
+                {ocrStatus && <p className="text-[11px] font-bold text-indigo-400">{ocrStatus}</p>}
+
+                <div className="pt-2 border-t border-slate-800/40">
+                  <label className={`block text-[11px] font-bold mb-1 flex items-center gap-1 ${mutedText}`}>
+                    <LinkIcon className="w-3 h-3" />
+                    {lang === 'es' ? 'O pega un enlace de transmisión / clip (Twitch / YouTube)' : 'Or paste a stream / clip link (Twitch / YouTube)'}
+                  </label>
+                  <input
+                    type="url"
+                    placeholder="https://twitch.tv/..."
+                    value={subProofLink}
+                    onChange={(e) => setSubProofLink(e.target.value)}
+                    className={`w-full px-3 py-2 rounded-xl border text-xs ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm shadow-lg"
+              >
+                {lang === 'es' ? 'Enviar Resultado' : 'Submit Result'}
+              </button>
+            </form>
+          )}
+
+          {/* ==================== MEMBERS TAB ==================== */}
+          {activeTab === 'members' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {members.filter((m) => m.id !== 'm0').map((m) => {
+                const r = standings.find((s) => s.id === m.id);
+                return (
+                  <div
+                    key={m.id}
+                    onClick={() => { setInspectPlayerId(m.id); setInspectTab('ratings'); }}
+                    className={`p-4 rounded-2xl border cursor-pointer transition-all hover:border-emerald-500/60 ${surfaceBg}`}
+                  >
+                    <div className="flex items-center gap-3">
+                      {m.avatarUrl ? (
+                        <img
+                          src={m.avatarUrl}
+                          alt={m.gamertag}
+                          className="w-11 h-11 rounded-xl object-cover shrink-0 border border-slate-700"
+                        />
+                      ) : (
+                        <div
+                          className="w-11 h-11 rounded-xl flex items-center justify-center text-white font-black text-base shrink-0"
+                          style={{ backgroundColor: m.color }}
+                        >
+                          {m.gamertag[0]}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="font-black text-sm flex items-center gap-1.5 truncate">
+                          <span>{m.gamertag}</span> {getFlag(m.country)}
+                        </p>
+                        <p className={`text-[11px] truncate ${mutedText}`}>{m.displayName} • {m.platform}</p>
+                      </div>
+                    </div>
+                    <div className="mt-4 pt-3 border-t border-slate-800/40 grid grid-cols-4 text-center text-xs">
+                      <div><p className="font-black">{r?.p || 0}</p><p className={`text-[10px] ${mutedText}`}>GP</p></div>
+                      <div><p className="font-black text-emerald-400">{r?.w || 0}</p><p className={`text-[10px] ${mutedText}`}>W</p></div>
+                      <div><p className="font-black">{r?.gf || 0}</p><p className={`text-[10px] ${mutedText}`}>GF</p></div>
+                      <div><p className="font-black text-amber-400">{m.rating.toFixed(1)}</p><p className={`text-[10px] ${mutedText}`}>OVR</p></div>
+                    </div>
                   </div>
-                ))}
-              </div>
+                );
+              })}
             </div>
+          )}
 
-            {/* Awards Explanation Section */}
-            <div className="pt-4 border-t border-slate-800/40 space-y-3">
-              <h3 className="text-sm font-black flex items-center gap-2">
-                <Award className="w-4 h-4 text-amber-400" />
-                {lang === 'es' ? 'Premios y Trofeos — Cómo se Ganan' : 'Awards & Trophies — How They Are Earned'}
-              </h3>
-              <p className={`text-xs ${mutedText}`}>
-                {lang === 'es'
-                  ? 'Al finalizar la temporada, estos trofeos se calculan automáticamente a partir de los resultados aprobados:'
-                  : 'At the end of the season, these trophies are automatically calculated from approved match results:'}
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                {AWARDS_LIST.map((aw) => (
-                  <div key={aw.en} className={`p-4 rounded-xl border space-y-1.5 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
-                    <div className="text-2xl">{aw.icon}</div>
-                    <h4 className="text-xs font-black">{lang === 'es' ? aw.es : aw.en}</h4>
-                    <p className={`text-[11px] leading-relaxed ${mutedText}`}>{lang === 'es' ? aw.descEs : aw.descEn}</p>
-                  </div>
-                ))}
+          {/* ==================== AWARDS TAB ==================== */}
+          {activeTab === 'awards' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {AWARDS_LIST.map((aw) => (
+                <div key={aw.en} className={`p-5 rounded-2xl border space-y-2 ${surfaceBg}`}>
+                  <div className="text-3xl">{aw.icon}</div>
+                  <p className="font-black text-sm">{lang === 'es' ? aw.es : aw.en}</p>
+                  <p className={`text-xs ${mutedText}`}>{lang === 'es' ? aw.descEs : aw.descEn}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* ==================== HOW IT WORKS TAB ==================== */}
+          {activeTab === 'rules' && (
+            <div className={`max-w-4xl mx-auto p-6 rounded-2xl border space-y-6 ${surfaceBg}`}>
+              <div>
+                <h2 className="text-xl font-black flex items-center gap-2">
+                  <BookOpen className="w-5 h-5 text-emerald-400" />
+                  {lang === 'es' ? 'Cómo Funciona — Reglas y Premios' : 'How It Works — Rules & Awards'}
+                </h2>
+                <p className={`text-xs mt-1 ${mutedText}`}>
+                  {lang === 'es'
+                    ? 'Guía oficial del formato, reglas de partidos, verificación y explicación de todos los premios.'
+                    : 'Official guide to the league format, match rules, verification, and explanation of all awards.'}
+                </p>
+              </div>
+
+              {/* Official Rules Section */}
+              <div className="space-y-3">
+                <h3 className="text-sm font-black flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-emerald-400" />
+                  {lang === 'es' ? 'Reglas Oficiales de la Liga' : 'Official League Rules'}
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {[
+                    {
+                      step: '01',
+                      title: lang === 'es' ? 'Revisa tu Partido' : 'Check Your Fixture',
+                      desc: lang === 'es'
+                        ? 'Al iniciar sesión, tus Próximos Partidos se filtran automáticamente a tu usuario. Cada jornada (GW) tiene un rival asignado.'
+                        : 'When you sign in, Upcoming Fixtures automatically filter to your player ID. Each Matchday (GW) shows your scheduled opponent.',
+                    },
+                    {
+                      step: '02',
+                      title: lang === 'es' ? 'Envía Resultado + Evidencia' : 'Submit Score + Proof',
+                      desc: lang === 'es'
+                        ? 'Haz clic en Enviar en tu partido. Los jugadores y la jornada se bloquean automáticamente. Sube una foto, video o enlace de transmisión.'
+                        : 'Click Submit on your fixture. Home, Away, and Matchday lock automatically. Upload a screenshot, video, or stream link as required proof.',
+                    },
+                    {
+                      step: '03',
+                      title: lang === 'es' ? 'Verificación de Dos Partes' : 'Two-Party Verification',
+                      desc: lang === 'es'
+                        ? 'El partido pasa al historial como Pendiente hasta que el rival o un admin confirme la evidencia. Una vez aprobado, actualiza la tabla.'
+                        : 'Submitted games move to History as Pending until the opponent or an admin confirms the proof. Once approved, standings update automatically.',
+                    },
+                    {
+                      step: '04',
+                      title: lang === 'es' ? 'Sistema de Puntos y Desempate' : 'Points System & Tiebreakers',
+                      desc: lang === 'es'
+                        ? 'Victoria: +3 pts • Empate: +1 pt • Derrota: 0 pts • Inasistencia (No-Show): -1 pt. El desempate es por GD y luego GF.'
+                        : 'Win: +3 pts • Draw: +1 pt • Loss: 0 pts • No-Show: -1 pt. Tiebreakers are Goal Difference (GD) followed by Goals For (GF).',
+                    },
+                    {
+                      step: '05',
+                      title: lang === 'es' ? 'Sin Envíos Duplicados' : 'No Duplicate Submissions',
+                      desc: lang === 'es'
+                        ? 'Cada partido solo puede enviarse una vez por jornada. Una vez enviado, desaparece de Próximos Partidos y pasa al Historial.'
+                        : 'Each fixture can only be submitted once per matchday. Once submitted, it leaves Upcoming Fixtures and moves to Match History.',
+                    },
+                    {
+                      step: '06',
+                      title: lang === 'es' ? 'Plazos y Penalización por No-Show' : 'Deadlines & No-Show Penalty',
+                      desc: lang === 'es'
+                        ? 'Los partidos deben jugarse dentro del plazo de la jornada. Las inasistencias confirmadas reciben una penalización de -1 punto.'
+                        : 'Matches must be played within the Matchday window. Confirmed no-shows receive a -1 point penalty in the standings.',
+                    },
+                    {
+                      step: '07',
+                      title: lang === 'es' ? 'Disputas y Revisión de Evidencia' : 'Disputes & Evidence Review',
+                      desc: lang === 'es'
+                        ? 'Cualquier jugador puede revisar la foto, video o enlace de un partido. En caso de disputa, un admin revisará la evidencia y decidirá.'
+                        : 'Any player can view the uploaded screenshot, video, or stream link. If disputed, an admin reviews the proof and makes the final call.',
+                    },
+                    {
+                      step: '08',
+                      title: lang === 'es' ? 'Juego Limpio y Conducta' : 'Fair Play & Conduct',
+                      desc: lang === 'es'
+                        ? 'Respeta a todos los jugadores. Desconexiones intencionales, manipulación de resultados o falta de respeto resultan en sanción.'
+                        : 'Respect all league members. Intentional disconnects, score tampering, or unsportsmanlike conduct will result in penalties or removal.',
+                    },
+                  ].map((item) => (
+                    <div key={item.step} className={`p-4 rounded-xl border space-y-1.5 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
+                      <span className="text-[10px] font-black text-emerald-400">RULE {item.step}</span>
+                      <h4 className="text-sm font-black">{item.title}</h4>
+                      <p className={`text-xs leading-relaxed ${mutedText}`}>{item.desc}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Awards Explanation Section */}
+              <div className="pt-4 border-t border-slate-800/40 space-y-3">
+                <h3 className="text-sm font-black flex items-center gap-2">
+                  <Award className="w-4 h-4 text-amber-400" />
+                  {lang === 'es' ? 'Premios y Trofeos — Cómo se Ganan' : 'Awards & Trophies — How They Are Earned'}
+                </h3>
+                <p className={`text-xs ${mutedText}`}>
+                  {lang === 'es'
+                    ? 'Al finalizar la temporada, estos trofeos se calculan automáticamente a partir de los resultados aprobados:'
+                    : 'At the end of the season, these trophies are automatically calculated from approved match results:'}
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {AWARDS_LIST.map((aw) => (
+                    <div key={aw.en} className={`p-4 rounded-xl border space-y-1.5 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
+                      <div className="text-2xl">{aw.icon}</div>
+                      <h4 className="text-xs font-black">{lang === 'es' ? aw.es : aw.en}</h4>
+                      <p className={`text-[11px] leading-relaxed ${mutedText}`}>{lang === 'es' ? aw.descEs : aw.descEn}</p>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
-        )}
-      </main>
+          )}
+        </main>
       </div>
-{/* ==================== INSPECT PLAYER STATS MODAL ==================== */}
+
+      {/* ==================== INSPECT PLAYER STATS MODAL ==================== */}
       {inspectedMember && (
         <div
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
@@ -1006,14 +1069,37 @@ export default function App() {
               </button>
               <div className="flex flex-col items-center text-center gap-2">
                 <h2 className="text-2xl font-black flex items-center gap-2">
-                  {getFlag(inspectedMember.country)} {inspectedMember.gamertag}
+                  <span>{inspectedMember.gamertag}</span> {getFlag(inspectedMember.country)}
                 </h2>
-                <div
-                  className="w-16 h-16 rounded-2xl flex items-center justify-center text-2xl font-black shadow-xl border border-white/20"
-                  style={{ backgroundColor: inspectedMember.color }}
-                >
-                  {inspectedMember.gamertag[0]}
-                </div>
+                <label className="relative group cursor-pointer" title={lang === 'es' ? 'Subir foto de perfil' : 'Upload profile picture'}>
+                  {inspectedMember.avatarUrl ? (
+                    <img
+                      src={inspectedMember.avatarUrl}
+                      alt={inspectedMember.gamertag}
+                      className="w-16 h-16 rounded-2xl object-cover shadow-xl border border-white/20"
+                    />
+                  ) : (
+                    <div
+                      className="w-16 h-16 rounded-2xl flex items-center justify-center text-2xl font-black shadow-xl border border-white/20"
+                      style={{ backgroundColor: inspectedMember.color }}
+                    >
+                      {inspectedMember.gamertag[0]}
+                    </div>
+                  )}
+                  {(isAdmin || currentUser?.id === inspectedMember.id) && (
+                    <>
+                      <span className="absolute -bottom-1 -right-1 p-1.5 rounded-full bg-emerald-500 text-white shadow-lg border-2 border-emerald-950">
+                        <Camera className="w-3 h-3" />
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleAvatarUpload(inspectedMember.id, e)}
+                        className="hidden"
+                      />
+                    </>
+                  )}
+                </label>
                 <div className="mt-2 flex flex-wrap items-center justify-center gap-4 text-xs text-emerald-100">
                   <span className="flex items-center gap-1"><Activity className="w-3.5 h-3.5" /> {inspectedRow?.p || 0} Games Played</span>
                   <span className="flex items-center gap-1"><Shield className="w-3.5 h-3.5" /> Integrity: 100%</span>
