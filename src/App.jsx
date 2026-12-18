@@ -561,6 +561,7 @@ export default function App() {
   const [inviteLeagueId, setInviteLeagueId] = useState(null);
   const [showRegisterModal, setShowRegisterModal] = useState(false);
   const [inspectPlayerId, setInspectPlayerId] = useState(null);
+  const [inspectTab, setInspectTab] = useState('ratings');
   const [regGamertag, setRegGamertag] = useState('');
   const [regDisplayName, setRegDisplayName] = useState('');
   const [regCountry, setRegCountry] = useState('SV');
@@ -595,6 +596,7 @@ export default function App() {
   const [subGw, setSubGw] = useState(1);
   const [subProofFile, setSubProofFile] = useState(null);
   const [subProofLink, setSubProofLink] = useState('');
+  const [subLockedFromFixture, setSubLockedFromFixture] = useState(false);
   const showToast = (msg) => {
     setToast(msg);
     setTimeout(() => setToast(''), 3200);
@@ -892,16 +894,41 @@ export default function App() {
     [activeLeague, fixtures]
   );
 
+  // Exclude any fixture that already has a pending or approved match result
+  const unplayedFixtures = useMemo(
+    () =>
+      leagueFixtures.filter(
+        (fx) =>
+          !matches.some(
+            (m) =>
+              m.leagueId === activeLeague?.id &&
+              Number(m.gw) === Number(fx.gw) &&
+              ((m.homeId === fx.homeId && m.awayId === fx.awayId) ||
+                (m.homeId === fx.awayId && m.awayId === fx.homeId))
+          )
+      ),
+    [leagueFixtures, matches, activeLeague?.id]
+  );
+
   const filteredFixtures = useMemo(() => {
-    if (fixturePlayerFilter === 'all') return leagueFixtures;
-    return leagueFixtures.filter(
+    if (fixturePlayerFilter === 'all') return unplayedFixtures;
+    return unplayedFixtures.filter(
       (f) => f.homeId === fixturePlayerFilter || f.awayId === fixturePlayerFilter
     );
-  }, [leagueFixtures, fixturePlayerFilter]);
+  }, [unplayedFixtures, fixturePlayerFilter]);
+
+  const completedLeagueMatches = useMemo(() => {
+    if (!activeLeague) return [];
+    const list = matches.filter((m) => m.leagueId === activeLeague.id);
+    if (fixturePlayerFilter === 'all') return list;
+    return list.filter(
+      (m) => m.homeId === fixturePlayerFilter || m.awayId === fixturePlayerFilter
+    );
+  }, [activeLeague, matches, fixturePlayerFilter]);
 
   const myNextFixture = useMemo(
-    () => (currentUser ? leagueFixtures.find((f) => f.homeId === currentUser.id || f.awayId === currentUser.id) || null : null),
-    [leagueFixtures, currentUser]
+    () => (currentUser ? unplayedFixtures.find((f) => f.homeId === currentUser.id || f.awayId === currentUser.id) || null : null),
+    [unplayedFixtures, currentUser]
   );
 
   const standings = useMemo(() => {
@@ -1278,6 +1305,7 @@ export default function App() {
     setMatches((prev) => [newMatch, ...prev]);
     setSubProofFile(null);
     setSubProofLink('');
+    setSubLockedFromFixture(false);
     setActiveTab('dashboard');
 
     if (supabase) {
@@ -1822,77 +1850,91 @@ export default function App() {
                 </select>
               </div>
               {filteredFixtures.length === 0 ? (
-                <p className={`text-xs ${mutedText}`}>{lang === 'es' ? 'No hay partidos programados.' : 'No scheduled fixtures for this filter.'}</p>
+                <p className={`text-xs ${mutedText}`}>{lang === 'es' ? 'No hay partidos pendientes.' : 'No upcoming unplayed fixtures for this filter.'}</p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {filteredFixtures.map((fx) => {
-                    const submittedMatch = matches.find(
-                      (m) =>
-                        m.leagueId === activeLeague?.id &&
-                        Number(m.gw) === Number(fx.gw) &&
-                        ((m.homeId === fx.homeId && m.awayId === fx.awayId) ||
-                          (m.homeId === fx.awayId && m.awayId === fx.homeId))
-                    );
-                    return (
-                      <div key={fx.id} className={`p-3.5 rounded-xl border flex items-center justify-between gap-2 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'}`}>
-                        <div>
-                          <p className="text-sm font-bold">{getMember(fx.homeId)?.gamertag} <span className={mutedText}>vs</span> {getMember(fx.awayId)?.gamertag}</p>
-                          <p className={`text-[11px] ${mutedText}`}>{lang === 'es' ? `Jornada ${fx.gw}` : `Matchday ${fx.gw}`} • {fx.date}</p>
-                        </div>
-                        {submittedMatch ? (
-                          <span className={`px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase ${
-                            submittedMatch.status === 'approved'
-                              ? 'bg-emerald-500/15 text-emerald-400'
-                              : 'bg-amber-500/15 text-amber-400'
-                          }`}>
-                            {submittedMatch.status === 'approved'
-                              ? `${submittedMatch.homeScore}-${submittedMatch.awayScore}`
-                              : (lang === 'es' ? 'Pendiente' : 'Pending')}
-                          </span>
-                        ) : (
-                          <button
-                            onClick={() => {
-                              if (!requireAuth('submit a score')) return;
-                              setSubHomeId(fx.homeId);
-                              setSubAwayId(fx.awayId);
-                              setSubGw(fx.gw);
-                              setActiveTab('submit');
-                            }}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white text-xs font-bold"
-                          >
-                            {lang === 'es' ? 'Enviar' : 'Submit'}
-                          </button>
-                        )}
+                  {filteredFixtures.map((fx) => (
+                    <div key={fx.id} className={`p-3.5 rounded-xl border flex items-center justify-between gap-2 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'}`}>
+                      <div>
+                        <p className="text-sm font-bold">{getMember(fx.homeId)?.gamertag} <span className={mutedText}>vs</span> {getMember(fx.awayId)?.gamertag}</p>
+                        <p className={`text-[11px] ${mutedText}`}>{lang === 'es' ? `Jornada ${fx.gw}` : `Matchday ${fx.gw}`} • {fx.date}</p>
                       </div>
-                    );
-                  })}
+                      <button
+                        onClick={() => {
+                          if (!requireAuth('submit a score')) return;
+                          setSubHomeId(fx.homeId);
+                          setSubAwayId(fx.awayId);
+                          setSubGw(fx.gw);
+                          setSubHomeScore(0);
+                          setSubAwayScore(0);
+                          setSubProofFile(null);
+                          setSubProofLink('');
+                          setSubLockedFromFixture(true);
+                          setActiveTab('submit');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white text-xs font-bold"
+                      >
+                        {lang === 'es' ? 'Enviar' : 'Submit'}
+                      </button>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
 
-            <div className={`rounded-2xl border overflow-hidden ${surfaceBg}`}>
-              <div className="p-5 border-b border-slate-800/40">
+            {completedLeagueMatches.length > 0 && (
+              <div className={`p-5 rounded-2xl border space-y-4 ${surfaceBg}`}>
+                <h3 className="font-bold text-base flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  {lang === 'es' ? `Partidos Enviados / Historial (${completedLeagueMatches.length})` : `Submitted Matches / History (${completedLeagueMatches.length})`}
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {completedLeagueMatches.map((mt) => (
+                    <div key={mt.id} className={`p-3.5 rounded-xl border flex items-center justify-between gap-2 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'}`}>
+                      <div>
+                        <p className="text-sm font-bold">
+                          {getMember(mt.homeId)?.gamertag} <span className="text-emerald-400 mx-1">{mt.homeScore} - {mt.awayScore}</span> {getMember(mt.awayId)?.gamertag}
+                        </p>
+                        <p className={`text-[11px] ${mutedText}`}>{lang === 'es' ? `Jornada ${mt.gw}` : `Matchday ${mt.gw}`} • {mt.date}</p>
+                      </div>
+                      <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase ${
+                        mt.status === 'approved' ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-500/15 text-amber-400'
+                      }`}>
+                        {mt.status === 'approved' ? (lang === 'es' ? 'Aprobado' : 'Approved') : (lang === 'es' ? 'Pendiente' : 'Pending')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* STANDINGS TABLE */}
+            <div className={`p-5 rounded-2xl border space-y-4 ${surfaceBg}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-bold text-base flex items-center gap-2">
                   <Trophy className="w-4 h-4 text-emerald-400" />
-                  {lang === 'es' ? 'Tabla de Posiciones' : 'Standings Leaderboard'}
+                  {lang === 'es' ? 'Tabla de Posiciones' : 'League Standings'}
                 </h3>
+                <span className={`text-[11px] ${mutedText}`}>
+                  {lang === 'es' ? 'Doble clic en un jugador para ver sus estadísticas' : 'Double-click a player to inspect stats'}
+                </span>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className={`text-[11px] uppercase tracking-wider ${isLight ? 'bg-slate-100 text-slate-600' : 'bg-slate-950/60 text-slate-400'}`}>
+                <table className="w-full text-left text-xs">
+                  <thead className={`uppercase tracking-wider border-b ${isLight ? 'border-slate-200 text-slate-500' : 'border-slate-800 text-slate-400'}`}>
                     <tr>
-                      <th className="py-3 px-4 text-left">POS</th>
-                      <th className="py-3 px-4 text-left">{lang === 'es' ? 'Jugador / Equipo' : 'Player / Club'}</th>
-                      <th className="py-3 px-3 text-center">P</th>
-                      <th className="py-3 px-3 text-center">W</th>
-                      <th className="py-3 px-3 text-center">D</th>
-                      <th className="py-3 px-3 text-center">L</th>
-                      <th className="py-3 px-3 text-center">GF</th>
-                      <th className="py-3 px-3 text-center">GA</th>
-                      <th className="py-3 px-3 text-center">GD</th>
-                      <th className="py-3 px-3 text-center">WIN %</th>
-                      <th className="py-3 px-3 text-center">FORM</th>
-                      <th className="py-3 px-4 text-center">PTS</th>
+                      <th className="py-2.5 pr-3">#</th>
+                      <th className="py-2.5 pr-3">{lang === 'es' ? 'Jugador' : 'Player'}</th>
+                      <th className="py-2.5 px-2 text-center">P</th>
+                      <th className="py-2.5 px-2 text-center">W</th>
+                      <th className="py-2.5 px-2 text-center">D</th>
+                      <th className="py-2.5 px-2 text-center">L</th>
+                      <th className="py-2.5 px-2 text-center">GF</th>
+                      <th className="py-2.5 px-2 text-center">GA</th>
+                      <th className="py-2.5 px-2 text-center">GD</th>
+                      <th className="py-2.5 px-2 text-center">Win%</th>
+                      <th className="py-2.5 px-2 text-center">{lang === 'es' ? 'Forma' : 'Form'}</th>
+                      <th className="py-2.5 pl-2 text-right">PTS</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/40">
@@ -1900,43 +1942,43 @@ export default function App() {
                       <tr
                         key={row.id}
                         onDoubleClick={() => setInspectPlayerId(row.id)}
-                        className={`cursor-pointer select-none ${isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'}`}
+                        className={`cursor-pointer transition-colors ${isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'}`}
                       >
-                        <td className="py-3 px-4 font-black text-amber-400">{idx + 1}</td>
-                        <td className="py-3 px-4">
-                          <div className="flex items-center gap-3">
-                            <div className="w-8 h-8 rounded-full flex items-center justify-center text-white text-[11px] font-bold shrink-0" style={{ backgroundColor: row.color }}>
-                              {row.gamertag.slice(0, 2).toUpperCase()}
-                            </div>
-                            <div className="min-w-0">
-                              <p className="font-bold flex items-center gap-1.5 flex-wrap">
-                                {row.gamertag} <span>{getFlag(row.country)}</span>
-                                {row.twitch && (
-                                  <a href={`https://twitch.tv/${row.twitch}`} target="_blank" rel="noopener noreferrer" className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-400 text-[9px] font-bold">
-                                    Twitch
-                                  </a>
-                                )}
-                              </p>
-                              <p className={`text-[11px] truncate ${mutedText}`}>{row.teamName || row.displayName}</p>
-                            </div>
+                        <td className="py-2.5 pr-3 font-bold text-slate-400">{idx + 1}</td>
+                        <td className="py-2.5 pr-3">
+                          <div className="flex items-center gap-2">
+                            <span>{getFlag(row.country)}</span>
+                            <span className="font-bold">{row.gamertag}</span>
+                            {row.teamName && <span className={`text-[10px] ${mutedText}`}>({row.teamName})</span>}
                           </div>
                         </td>
-                        <td className="py-3 px-3 text-center">{row.p}</td>
-                        <td className="py-3 px-3 text-center text-emerald-400 font-semibold">{row.w}</td>
-                        <td className="py-3 px-3 text-center">{row.d}</td>
-                        <td className="py-3 px-3 text-center">{row.l}</td>
-                        <td className="py-3 px-3 text-center">{row.gf}</td>
-                        <td className="py-3 px-3 text-center">{row.ga}</td>
-                        <td className="py-3 px-3 text-center font-semibold">{row.gd > 0 ? `+${row.gd}` : row.gd}</td>
-                        <td className="py-3 px-3 text-center text-xs">{row.winPct === '-' ? '-' : `${row.winPct}%`}</td>
-                        <td className="py-3 px-3">
+                        <td className="py-2.5 px-2 text-center font-semibold">{row.p}</td>
+                        <td className="py-2.5 px-2 text-center text-emerald-400 font-semibold">{row.w}</td>
+                        <td className="py-2.5 px-2 text-center text-amber-400 font-semibold">{row.d}</td>
+                        <td className="py-2.5 px-2 text-center text-rose-400 font-semibold">{row.l}</td>
+                        <td className="py-2.5 px-2 text-center">{row.gf}</td>
+                        <td className="py-2.5 px-2 text-center">{row.ga}</td>
+                        <td className="py-2.5 px-2 text-center font-semibold">{row.gd > 0 ? `+${row.gd}` : row.gd}</td>
+                        <td className="py-2.5 px-2 text-center">{row.winPct === '-' ? '-' : `${row.winPct}%`}</td>
+                        <td className="py-2.5 px-2">
                           <div className="flex items-center justify-center gap-1">
-                            {row.form.length === 0 ? <span className={mutedText}>-</span> : row.form.map((f, i) => (
-                              <span key={i} className={`w-4 h-4 rounded text-[9px] font-black flex items-center justify-center text-white ${f === 'W' ? 'bg-emerald-500' : f === 'D' ? 'bg-amber-500' : 'bg-rose-500'}`}>{f}</span>
-                            ))}
+                            {row.form.length === 0 ? (
+                              <span className={mutedText}>-</span>
+                            ) : (
+                              row.form.map((res, i) => (
+                                <span
+                                  key={i}
+                                  className={`w-4 h-4 rounded text-[9px] font-black flex items-center justify-center text-white ${
+                                    res === 'W' ? 'bg-emerald-500' : res === 'D' ? 'bg-amber-500' : 'bg-rose-500'
+                                  }`}
+                                >
+                                  {res}
+                                </span>
+                              ))
+                            )}
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-center font-black text-emerald-400">{row.pts}</td>
+                        <td className="py-2.5 pl-2 text-right font-black text-emerald-400">{row.pts}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1946,28 +1988,145 @@ export default function App() {
           </div>
         )}
 
+        {/* COMPETITIVE HISTORY & LIVE AWARDS */}
+        {activeTab === 'history' && (
+          <div className="space-y-6">
+            <div className={`p-5 rounded-2xl border space-y-4 ${surfaceBg}`}>
+              <h3 className="font-bold text-base flex items-center gap-2">
+                <Award className="w-4 h-4 text-amber-400" />
+                {lang === 'es' ? 'Premios en Vivo de la Temporada' : 'Live Season Awards'}
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                {liveAwards.map((aw, idx) => (
+                  <div key={idx} className={`p-4 rounded-xl border ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'}`}>
+                    <div className="text-2xl mb-1">{aw.icon}</div>
+                    <p className="text-xs font-bold">{lang === 'es' ? aw.es : aw.en}</p>
+                    <p className="text-sm font-black text-emerald-400 mt-1 truncate">{aw.winner}</p>
+                    <p className={`text-[11px] ${mutedText}`}>{aw.stat}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className={`p-5 rounded-2xl border space-y-4 ${surfaceBg}`}>
+              <h3 className="font-bold text-base">{lang === 'es' ? 'Catálogo de Trofeos' : 'Awards Catalog'}</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {AWARDS_LIST.map((aw, idx) => (
+                  <div key={idx} className={`p-3.5 rounded-xl border flex items-start gap-3 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'}`}>
+                    <span className="text-xl">{aw.icon}</span>
+                    <div>
+                      <p className="text-sm font-bold">{lang === 'es' ? aw.es : aw.en}</p>
+                      <p className={`text-xs ${mutedText}`}>{lang === 'es' ? aw.descEs : aw.descEn}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* MEMBERS & PROFILES (WITH CAREER STATS) */}
+        {activeTab === 'members' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {members.map((m) => {
+              const stats = careerStatsMap[m.id] || { p: 0, w: 0, gf: 0 };
+              return (
+                <div
+                  key={m.id}
+                  onDoubleClick={() => setInspectPlayerId(m.id)}
+                  className={`p-5 rounded-2xl border space-y-3 cursor-pointer transition-colors ${isLight ? 'hover:border-emerald-400' : 'hover:border-emerald-500/50'} ${surfaceBg}`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className="w-10 h-10 rounded-full flex items-center justify-center text-white font-bold text-xs shrink-0"
+                        style={{ backgroundColor: m.color || '#10b981' }}
+                      >
+                        {(m.gamertag || 'P').slice(0, 2).toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-bold text-sm truncate">
+                          {getFlag(m.country)} {m.gamertag}
+                        </p>
+                        <p className={`text-[11px] truncate ${mutedText}`}>{m.displayName} • {m.platform}</p>
+                      </div>
+                    </div>
+                    {(isAdmin || currentUser?.id === m.id) && (
+                      <button
+                        onClick={() => openEditProfile(m)}
+                        className={`p-1.5 rounded-lg ${isLight ? 'hover:bg-slate-100' : 'hover:bg-slate-800'}`}
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-4 gap-2 pt-2 border-t border-slate-800/40 text-center">
+                    <div>
+                      <p className="text-sm font-black">{stats.p}</p>
+                      <p className={`text-[10px] ${mutedText}`}>GP</p>
+                    </div>
+                    <div>
+                      <p className="text-sm font-black text-emerald-400">{stats.w}</p>
+                      <p className={`text-[10px] ${mutedText}`}>{lang === 'es' ? 'Vic' : 'Wins'}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm font-black text-blue-400">{stats.gf}</p>
+                      <p className={`text-[10px] ${mutedText}`}>GF</p>
+                    </div>
+                    <div>
+                      <p className="text-sm font-black text-amber-400">{m.rating}</p>
+                      <p className={`text-[10px] ${mutedText}`}>OVR</p>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {/* SUBMIT */}
         {activeTab === 'submit' && (
           <div className={`max-w-2xl p-6 rounded-2xl border space-y-5 ${surfaceBg}`}>
-            <div>
-              <h3 className="text-lg font-black">{lang === 'es' ? 'Subir Resultado del Partido' : 'Submit Match Result & Proof'}</h3>
-              <p className={`text-xs ${mutedText}`}>
-                {lang === 'es'
-                  ? 'Ingresa el marcador final y adjunta una foto, video o enlace de transmisión como evidencia.'
-                  : 'Enter the final score and provide a photo, video, or stream link as proof.'}
-              </p>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-black">{lang === 'es' ? 'Subir Resultado del Partido' : 'Submit Match Result & Proof'}</h3>
+                <p className={`text-xs ${mutedText}`}>
+                  {lang === 'es'
+                    ? 'Ingresa el marcador final y adjunta una foto, video o enlace de transmisión como evidencia.'
+                    : 'Enter the final score and provide a photo, video, or stream link as proof.'}
+                </p>
+              </div>
+              {subLockedFromFixture && (
+                <button
+                  type="button"
+                  onClick={() => { setSubLockedFromFixture(false); setActiveTab('dashboard'); }}
+                  className={`px-3 py-1.5 rounded-lg border text-xs font-bold shrink-0 ${isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-700 hover:bg-slate-800'}`}
+                >
+                  {lang === 'es' ? 'Cambiar Partido' : 'Back to Fixtures'}
+                </button>
+              )}
             </div>
             <form onSubmit={handleSubmitMatch} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Jugador Local' : 'Home Player'}</label>
-                  <select value={subHomeId} onChange={(e) => setSubHomeId(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
+                  <select
+                    disabled={subLockedFromFixture}
+                    value={subHomeId}
+                    onChange={(e) => setSubHomeId(e.target.value)}
+                    className={`w-full px-3 py-2 rounded-xl border text-sm disabled:opacity-60 disabled:cursor-not-allowed ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
+                  >
                     {activeLeagueMembers.map((m) => <option key={m.id} value={m.id}>{m.gamertag}</option>)}
                   </select>
                 </div>
                 <div>
                   <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Jugador Visitante' : 'Away Player'}</label>
-                  <select value={subAwayId} onChange={(e) => setSubAwayId(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
+                  <select
+                    disabled={subLockedFromFixture}
+                    value={subAwayId}
+                    onChange={(e) => setSubAwayId(e.target.value)}
+                    className={`w-full px-3 py-2 rounded-xl border text-sm disabled:opacity-60 disabled:cursor-not-allowed ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
+                  >
                     {activeLeagueMembers.map((m) => <option key={m.id} value={m.id}>{m.gamertag}</option>)}
                   </select>
                 </div>
@@ -1983,675 +2142,284 @@ export default function App() {
                 </div>
                 <div>
                   <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Jornada (GW)' : 'Matchday (GW)'}</label>
-                  <input type="number" min="1" value={subGw} onChange={(e) => setSubGw(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm font-bold text-center ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+                  <input
+                    disabled={subLockedFromFixture}
+                    type="number"
+                    min="1"
+                    value={subGw}
+                    onChange={(e) => setSubGw(e.target.value)}
+                    className={`w-full px-3 py-2 rounded-xl border text-sm font-bold text-center disabled:opacity-60 disabled:cursor-not-allowed ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
+                  />
                 </div>
               </div>
-              <div className={`p-4 rounded-xl border border-dashed space-y-3 ${isLight ? 'border-slate-300 bg-slate-50' : 'border-rose-500/40 bg-rose-500/5'}`}>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold flex items-center gap-1.5">
-                    <Upload className="w-3.5 h-3.5 text-rose-400" />
-                    {lang === 'es' ? 'Evidencia del Partido (Foto / Video)' : 'Proof Upload (Photo / Video)'}
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-400 text-[10px] font-bold uppercase">
-                    {lang === 'es' ? 'Requerido' : 'Required'}
-                  </span>
-                </div>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,video/mp4"
-                  onChange={(e) => setSubProofFile(e.target.files?.[0] || null)}
-                  className="w-full text-xs"
-                />
-                <p className={`text-[11px] ${mutedText}`}>
-                  {lang === 'es'
-                    ? 'Soporta JPG, PNG, WebP o MP4.'
-                    : 'Supports JPG, PNG, WebP, or MP4.'}
-                  {subProofFile ? ` • ${subProofFile.name}` : ''}
-                </p>
-                <div className="pt-2 border-t border-slate-800/40">
+
+              {/* PROOF UPLOAD & STREAM LINK */}
+              <div className={`p-4 rounded-xl border border-dashed space-y-3 ${isLight ? 'border-slate-300 bg-slate-50' : 'border-slate-700 bg-slate-950/60'}`}>
+                <div>
                   <label className="block text-xs font-bold mb-1">
-                    {lang === 'es' ? 'O pega un enlace de video / stream (Twitch, YouTube, Clip)' : 'Or paste a stream / video link (Twitch, YouTube, Clip)'}
+                    {lang === 'es' ? 'Foto o Video de Evidencia (JPG, PNG, WebP, MP4)' : 'Proof Photo or Video (JPG, PNG, WebP, MP4)'}
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,video/mp4"
+                    onChange={(e) => setSubProofFile(e.target.files?.[0] || null)}
+                    className="block w-full text-xs text-slate-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-600/20 file:text-emerald-400 hover:file:bg-emerald-600 hover:file:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold mb-1">
+                    {lang === 'es' ? 'O Enlace de Stream / Video (Twitch, YouTube, Clip)' : 'Or Stream / Video Link (Twitch, YouTube, Clip)'}
                   </label>
                   <input
                     type="url"
                     value={subProofLink}
                     onChange={(e) => setSubProofLink(e.target.value)}
-                    placeholder="https://www.twitch.tv/videos/... or https://youtu.be/..."
-                    className={`w-full px-3 py-2 rounded-xl border text-xs ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
+                    placeholder="https://twitch.tv/... or https://youtube.com/..."
+                    className={`w-full px-3 py-2 rounded-xl border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
                   />
                 </div>
               </div>
-              <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm">
+
+              <button
+                type="submit"
+                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-black"
+              >
                 {lang === 'es' ? 'Enviar Resultado' : 'Submit Result'}
               </button>
             </form>
           </div>
         )}
-
-        {/* HISTORY */}
-        {activeTab === 'history' && (
-          <div className="space-y-6">
-            <div className={`p-5 rounded-2xl border ${surfaceBg}`}>
-              <h3 className="font-black text-lg flex items-center gap-2 mb-4">
-                <Award className="w-5 h-5 text-emerald-400" />
-                {lang === 'es' ? 'Líderes de Premios en Vivo' : 'Live Awards Showcase'}
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                {liveAwards.map((aw) => (
-                  <div key={aw.en} className={`p-4 rounded-xl border text-center ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'}`}>
-                    <p className="text-2xl mb-1">{aw.icon}</p>
-                    <p className="font-bold text-xs uppercase tracking-wider text-amber-400">{lang === 'es' ? aw.es : aw.en}</p>
-                    <p className="font-black text-sm mt-1.5 truncate">{aw.winner}</p>
-                    <p className={`text-[11px] font-semibold mt-0.5 ${mutedText}`}>{aw.stat}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* MEMBERS */}
-        {activeTab === 'members' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {members.map((m) => {
-              const cs = careerStatsMap[m.id] || { p: 0, w: 0, gf: 0 };
-              const canEdit = isAdmin || (authUser && currentUser?.id === m.id);
-              return (
-                <div key={m.id} className={`p-4 rounded-2xl border space-y-3 ${surfaceBg}`}>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded-full flex items-center justify-center text-white font-bold text-xs shrink-0" style={{ backgroundColor: m.color }}>
-                        {m.gamertag.slice(0, 2).toUpperCase()}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="font-bold text-sm truncate flex items-center gap-1.5">{m.gamertag} {getFlag(m.country)}</p>
-                        <p className={`text-[11px] truncate ${mutedText}`}>{m.displayName}</p>
-                      </div>
-                    </div>
-                    {canEdit && (
-                      <button onClick={() => openEditProfile(m)} className={`p-1.5 rounded-lg ${isLight ? 'hover:bg-slate-100' : 'hover:bg-slate-800'}`}>
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 text-center text-[11px] pt-2 border-t border-slate-800/40">
-                    <div><p className="font-black">{cs.p}</p><p className={mutedText}>GP</p></div>
-                    <div><p className="font-black text-emerald-400">{cs.w}</p><p className={mutedText}>Wins</p></div>
-                    <div><p className="font-black text-blue-400">{m.rating}</p><p className={mutedText}>Rating</p></div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {/* HOW IT WORKS */}
-        {activeTab === 'how' && (
-          <div className="space-y-6">
-            <div className={`p-6 rounded-2xl border space-y-4 ${surfaceBg}`}>
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-lg font-black">{lang === 'es' ? 'Reglamento Oficial' : 'Official Rules'}</h3>
-                {isAdmin && !isEditingRules && (
-                  <button onClick={() => { setRulesDraft(rules[lang]); setIsEditingRules(true); }} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">
-                    <Edit3 className="w-3.5 h-3.5" /> Edit Rules
-                  </button>
-                )}
-                {isEditingRules && (
-                  <div className="flex gap-2">
-                    <button onClick={() => { setRules((p) => ({ ...p, [lang]: rulesDraft })); setIsEditingRules(false); }} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Publish</button>
-                    <button onClick={() => setIsEditingRules(false)} className="px-3 py-1.5 rounded-lg bg-slate-700 text-white text-xs font-bold">Cancel</button>
-                  </div>
-                )}
-              </div>
-              {isEditingRules ? (
-                <textarea value={rulesDraft} onChange={(e) => setRulesDraft(e.target.value)} rows={10} className={`w-full p-3 rounded-xl border text-sm font-mono ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              ) : (
-                <pre className={`whitespace-pre-wrap font-sans text-sm leading-relaxed ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>{rules[lang]}</pre>
-              )}
-            </div>
-            <div className={`p-6 rounded-2xl border ${surfaceBg}`}>
-              <h3 className="text-lg font-black mb-4">Official FC 27 Awards</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                {AWARDS_LIST.map((aw) => (
-                  <div key={aw.en} className={`p-4 rounded-xl border ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'}`}>
-                    <p className="text-2xl mb-1">{aw.icon}</p>
-                    <p className="font-bold text-sm">{lang === 'es' ? aw.es : aw.en}</p>
-                    <p className={`text-xs mt-1 ${mutedText}`}>{lang === 'es' ? aw.descEs : aw.descEn}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* MY LEAGUES */}
-        {activeTab === 'leagues' && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-lg font-black">{lang === 'es' ? 'Mis Ligas' : 'My Leagues'}</h3>
-              {isAdmin && (
-                <div className="flex flex-wrap items-center gap-2">
-                  {confirmResetStats ? (
-                    <div className="flex items-center gap-1.5">
-                      <button onClick={handleResetAllCounters} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">Confirm Reset</button>
-                      <button onClick={() => setConfirmResetStats(false)} className="px-3 py-1.5 rounded-lg bg-slate-700 text-white text-xs font-bold">No</button>
-                    </div>
-                  ) : (
-                    <button onClick={() => setConfirmResetStats(true)} className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-500/40 text-rose-400 text-xs font-bold">
-                      <Trash2 className="w-3.5 h-3.5" /> Reset Tournament (0)
-                    </button>
-                  )}
-                  <button onClick={() => setShowCreateLeague(true)} className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">
-                    <Plus className="w-4 h-4" /> Create New League
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {leagues.map((lg) => (
-                <div key={lg.id} className={`p-5 rounded-2xl border space-y-4 ${lg.id === activeLeagueId ? 'border-emerald-500/60' : ''} ${surfaceBg}`}>
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h4 className="font-black text-lg">{lg.name}</h4>
-                      <p className={`text-xs ${mutedText}`}>{lg.memberIds.length} / {lg.maxClubs} Clubs • {lg.status.toUpperCase()}</p>
-                    </div>
-                    {lg.id !== activeLeagueId && (
-                      <button onClick={() => { setActiveLeagueId(lg.id); setActiveTab('dashboard'); }} className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 text-xs font-bold">
-                        Switch
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-800/40">
-                    {isAdmin && lg.status === 'draft' && (
-                      <button onClick={() => handleStartLeague(lg.id)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold">
-                        <Play className="w-3.5 h-3.5" /> Start League
-                      </button>
-                    )}
-                    {isAdmin && (
-                      <button onClick={() => setManageLeagueId(lg.id)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-700 text-xs font-bold">
-                        <Users className="w-3.5 h-3.5" /> Manage Roster
-                      </button>
-                    )}
-                    {isAdmin && (
-                      <button onClick={() => handleGenerateFixtures(lg.id)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 text-xs font-bold">
-                        <Calendar className="w-3.5 h-3.5" /> Generate Fixtures
-                      </button>
-                    )}
-                    <button onClick={() => setInviteLeagueId(lg.id)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600/20 text-blue-400 text-xs font-bold">
-                      <QrCode className="w-3.5 h-3.5" /> Invite / QR
-                    </button>
-                    {isAdmin && (
-                      confirmDeleteLeagueId === lg.id ? (
-                        <button onClick={() => handleDeleteLeague(lg.id)} className="ml-auto px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">Confirm Delete</button>
-                      ) : (
-                        <button onClick={() => setConfirmDeleteLeagueId(lg.id)} className="ml-auto px-2.5 py-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 text-xs font-bold">
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
       </main>
 
-      {/* REAL SUPABASE AUTH MODAL */}
-      {showAuthModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setShowAuthModal(false)}>
-          <form onClick={(e) => e.stopPropagation()} onSubmit={handleAuthSubmit} className={`w-full max-w-md p-6 rounded-2xl border space-y-4 ${surfaceBg}`}>
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-black">
-                {authMode === 'login' ? (lang === 'es' ? 'Iniciar Sesión' : 'Sign In') : (lang === 'es' ? 'Crear Cuenta / Reclamar' : 'Create Account / Claim')}
-              </h3>
-              <button type="button" onClick={() => setShowAuthModal(false)} className="p-1.5 rounded-lg hover:bg-slate-800"><X className="w-5 h-5" /></button>
-            </div>
-            <p className={`text-[11px] font-bold px-2.5 py-1.5 rounded-lg ${supabase ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'}`}>
-              {supabase
-                ? 'Supabase: Connected'
-                : 'Supabase: NOT Connected (Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY)'}
-            </p>
-            {authError && <p className="text-xs font-semibold text-rose-400 bg-rose-500/10 p-2.5 rounded-lg">{authError}</p>}
-            {authMode === 'signup' && (
-              <>
-                <div>
-                  <label className="block text-xs font-semibold mb-1">
-                    {lang === 'es' ? 'Reclamar Jugador Existente (Opcional)' : 'Claim Pre-Created Player (Optional)'}
-                  </label>
-                  <select
-                    value={claimMemberId}
-                    onChange={(e) => {
-                      const id = e.target.value;
-                      setClaimMemberId(id);
-                      const target = members.find((m) => m.id === id);
-                      if (target) {
-                        setAuthGamertag(target.gamertag || '');
-                        if (target.email) setAuthEmail(target.email);
-                      }
-                    }}
-                    className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                  >
-                    <option value="">{lang === 'es' ? '-- Nuevo jugador --' : '-- New player --'}</option>
-                    {members
-                      .filter((m) => m.id !== 'm0' && !m.authUid)
-                      .map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.gamertag} ({m.displayName})
-                        </option>
-                      ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold mb-1">Gamertag (matches roster if claiming)</label>
-                  <input required type="text" value={authGamertag} onChange={(e) => setAuthGamertag(e.target.value)} placeholder="e.g. Brioso" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-                </div>
-              </>
-            )}
-            <div>
-              <label className="block text-xs font-semibold mb-1">Email</label>
-              <input required type="email" value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder="player@email.com" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Password</label>
-              <input required type="password" minLength={6} value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <button disabled={authLoading} type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm disabled:opacity-50">
-              {authLoading ? '...' : authMode === 'login' ? 'Sign In' : 'Sign Up / Claim'}
-            </button>
-            <button type="button" onClick={() => { setAuthMode(authMode === 'login' ? 'signup' : 'login'); setAuthError(''); }} className={`w-full text-xs font-semibold ${mutedText} hover:underline`}>
-              {authMode === 'login' ? 'Need an account? Sign up / Claim' : 'Already have an account? Sign in'}
-            </button>
-          </form>
-        </div>
-      )}
+      {/* INSPECT PLAYER STATISTICS MODAL */}
+      {inspectedPlayer && (() => {
+        const playerCareer = careerStatsMap[inspectedPlayer.id] || { p: 0, w: 0, gf: 0 };
+        const playerLeagues = leagues.filter((l) => l.memberIds.includes(inspectedPlayer.id));
+        const pPlayed = inspectedRow?.p ?? 0;
+        const pWins = inspectedRow?.w ?? 0;
+        const pDraws = inspectedRow?.d ?? 0;
+        const pLosses = inspectedRow?.l ?? 0;
+        const pWinRate = pPlayed > 0 ? ((pWins / pPlayed) * 100).toFixed(1) : '0.0';
+        const tierLabel = pPlayed >= 15 ? 'Veteran' : pPlayed >= 5 ? 'Contender' : 'Rookie';
+        const baseRating = Number(inspectedPlayer.rating || 6.0);
+        const trendPoints = [
+          Number((baseRating - 0.3).toFixed(1)),
+          Number((baseRating - 0.1).toFixed(1)),
+          Number((baseRating + (pWins >= pLosses ? 0.1 : -0.2)).toFixed(1)),
+          Number(baseRating.toFixed(1)),
+        ];
+        const minR = Math.min(...trendPoints) - 0.4;
+        const maxR = Math.max(...trendPoints) + 0.4;
+        const svgPoints = trendPoints
+          .map((val, i) => {
+            const x = (i / (trendPoints.length - 1)) * 400;
+            const y = 70 - ((val - minR) / (maxR - minR || 1)) * 55;
+            return `${x},${y}`;
+          })
+          .join(' ');
+        const playerBadges = [];
+        if (playerCareer.p >= 1) playerBadges.push({ icon: '🚩', label: lang === 'es' ? 'Primeros Pasos' : 'First Steps' });
+        if (pWins >= 1) playerBadges.push({ icon: '🏆', label: lang === 'es' ? 'Ganador' : 'Match Winner' });
+        if (pPlayed >= 1 && pLosses === 0) playerBadges.push({ icon: '🛡️', label: lang === 'es' ? 'Invicto' : 'Unbeaten' });
 
-      {/* INSPECT PLAYER MODAL */}
-      {inspectedPlayer && inspectedRow && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setInspectPlayerId(null)}>
-          <div onClick={(e) => e.stopPropagation()} className={`w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 rounded-2xl border space-y-4 ${surfaceBg}`}>
-            <div className="flex items-center justify-between">
-              <h3 className="text-xl font-black flex items-center gap-2">{inspectedPlayer.gamertag} {getFlag(inspectedPlayer.country)}</h3>
-              <button onClick={() => setInspectPlayerId(null)} className="p-1.5 rounded-lg hover:bg-slate-800"><X className="w-5 h-5" /></button>
-            </div>
-            <div className="grid grid-cols-4 gap-2 text-center text-xs">
-              <div className="p-2 rounded-xl border border-slate-800"><p className="font-black">{inspectedRow.p}</p><p className={mutedText}>P</p></div>
-              <div className="p-2 rounded-xl border border-slate-800"><p className="font-black text-emerald-400">{inspectedRow.w}</p><p className={mutedText}>W</p></div>
-              <div className="p-2 rounded-xl border border-slate-800"><p className="font-black">{inspectedRow.gd}</p><p className={mutedText}>GD</p></div>
-              <div className="p-2 rounded-xl border border-slate-800"><p className="font-black text-emerald-400">{inspectedRow.pts}</p><p className={mutedText}>PTS</p></div>
-            </div>
-            <div className="space-y-2">
-              <h4 className="font-bold text-sm">Remaining Fixtures ({inspectedFixtures.length})</h4>
-              {inspectedFixtures.map((fx) => (
-                <div key={fx.id} className="p-3 rounded-xl border border-slate-800 text-xs flex justify-between">
-                  <span>{getMember(fx.homeId)?.gamertag} vs {getMember(fx.awayId)?.gamertag}</span>
-                  <span className={mutedText}>GW {fx.gw}</span>
-                </div>
-              ))}
-            </div>
-            <div className="space-y-2">
-              <h4 className="font-bold text-sm">Match History ({inspectedMatches.length})</h4>
-              {inspectedMatches.map((mt) => (
-                <div key={mt.id} className="p-3 rounded-xl border border-slate-800 text-xs flex justify-between">
-                  <span>{getMember(mt.homeId)?.gamertag} {mt.homeScore} - {mt.awayScore} {getMember(mt.awayId)?.gamertag}</span>
-                  <span className="uppercase text-emerald-400 font-bold">{mt.status}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setInspectPlayerId(null)}
+          >
+            <div
+              className={`w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl border shadow-2xl ${surfaceBg}`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Gradient Hero Banner */}
+              <div className="relative p-6 md:p-8 text-center bg-gradient-to-br from-emerald-900/90 via-slate-900 to-teal-950/90 border-b border-emerald-500/20">
+                <button
+                  onClick={() => setInspectPlayerId(null)}
+                  className="absolute top-4 right-4 p-2 rounded-xl bg-black/30 hover:bg-black/50 text-white border border-white/10"
+                >
+                  <X className="w-4 h-4" />
+                </button>
 
-      {/* CREATE LEAGUE MODAL */}
-      {showCreateLeague && isAdmin && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <form onSubmit={handleCreateLeague} className={`w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 rounded-2xl border space-y-4 ${surfaceBg}`}>
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-black">{lang === 'es' ? 'Crear Nueva Liga' : 'Create New League'}</h3>
-              <button type="button" onClick={() => setShowCreateLeague(false)} className="p-1.5 rounded-lg hover:bg-slate-800"><X className="w-5 h-5" /></button>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Nombre de la Liga' : 'League Name'}</label>
-              <input required type="text" value={newLeagueName} onChange={(e) => setNewLeagueName(e.target.value)} placeholder={lang === 'es' ? 'Nombre de la Liga' : 'League Name'} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Temporada' : 'Season'}</label>
-                <input type="text" value={newLeagueSeason} onChange={(e) => setNewLeagueSeason(e.target.value)} placeholder={lang === 'es' ? 'Temporada' : 'Season'} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Máximo de Clubes' : 'Max Clubs'}</label>
-                <input type="number" min="2" max="32" value={newLeagueMaxClubs} onChange={(e) => setNewLeagueMaxClubs(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
-            </div>
-            <div className="p-3 rounded-xl border border-slate-800/70 space-y-2 text-xs font-semibold">
-              <p className={`text-[11px] uppercase tracking-wider font-bold ${mutedText}`}>
-                {lang === 'es' ? 'Reglas y Opciones de Liga' : 'League Rules & Options'}
-              </p>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={newLeagueNoShow} onChange={(e) => setNewLeagueNoShow(e.target.checked)} />
-                {lang === 'es' ? 'Penalización -1 pt por No-Show' : 'Deduct -1 pt for No-Show'}
-              </label>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={newLeagueVerify} onChange={(e) => setNewLeagueVerify(e.target.checked)} />
-                {lang === 'es' ? 'Requiere verificación del rival' : 'Require Two-Party Verification'}
-              </label>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Discord Webhook URL ({lang === 'es' ? 'Opcional' : 'Optional'})</label>
-              <input type="url" value={newLeagueWebhook} onChange={(e) => setNewLeagueWebhook(e.target.value)} placeholder="https://discord.com/api/webhooks/..." className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-bold">
-                  {lang === 'es'
-                    ? `Seleccionar Jugadores (${newLeagueSelectedIds.length}/${newLeagueMaxClubs})`
-                    : `Select Players (${newLeagueSelectedIds.length}/${newLeagueMaxClubs})`}
-                </p>
-                <div className="flex items-center gap-1.5">
-                  <select
-                    value={newLeagueLocationFilter}
-                    onChange={(e) => setNewLeagueLocationFilter(e.target.value)}
-                    aria-label={lang === 'es' ? 'Filtrar por ubicación' : 'Filter by location'}
-                    className={`px-2 py-1 rounded-lg border text-[11px] font-semibold ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                  >
-                    <option value="all">{lang === 'es' ? 'Todos (SV / US)' : 'All Locations'}</option>
-                    <option value="SV">🇸🇻 El Salvador (SV)</option>
-                    <option value="US">🇺🇸 USA (US)</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const filteredIds = members
-                        .filter((m) => m.id !== 'm0' && (newLeagueLocationFilter === 'all' || m.country === newLeagueLocationFilter))
-                        .map((m) => m.id);
-                      const cap = Number(newLeagueMaxClubs) || 10;
-                      setNewLeagueSelectedIds((prev) => {
-                        const merged = Array.from(new Set([...prev, ...filteredIds]));
-                        return merged.slice(0, cap);
-                      });
-                    }}
-                    className="px-2 py-1 rounded-lg bg-emerald-600/20 text-emerald-400 text-[11px] font-bold hover:bg-emerald-600 hover:text-white"
-                  >
-                    {lang === 'es' ? 'Seleccionar' : 'Select'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setNewLeagueSelectedIds(currentUser?.id ? [currentUser.id] : [])}
-                    className="px-2 py-1 rounded-lg bg-slate-700 text-white text-[11px] font-bold"
-                  >
-                    {lang === 'es' ? 'Limpiar' : 'Clear'}
-                  </button>
+                <h3 className="text-2xl font-black text-white tracking-tight flex items-center justify-center gap-2">
+                  <span>{getFlag(inspectedPlayer.country)}</span>
+                  {inspectedPlayer.gamertag}
+                </h3>
+
+                <div
+                  className="w-16 h-16 mx-auto mt-3 rounded-2xl flex items-center justify-center text-white font-black text-2xl shadow-xl border border-white/20"
+                  style={{ backgroundColor: inspectedPlayer.color || '#10b981' }}
+                >
+                  {(inspectedPlayer.gamertag || 'P').slice(0, 1).toUpperCase()}
                 </div>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto p-2 rounded-xl border border-slate-800">
-                {members
-                  .filter((m) => m.id !== 'm0' && (newLeagueLocationFilter === 'all' || m.country === newLeagueLocationFilter))
-                  .map((m) => {
-                    const checked = newLeagueSelectedIds.includes(m.id);
-                    return (
-                      <label key={m.id} className="flex items-center gap-2 text-xs cursor-pointer py-0.5">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => {
-                            if (checked) {
-                              setNewLeagueSelectedIds((prev) => prev.filter((id) => id !== m.id));
-                            } else if (newLeagueSelectedIds.length < Number(newLeagueMaxClubs)) {
-                              setNewLeagueSelectedIds((prev) => [...prev, m.id]);
-                            }
-                          }}
-                        />
-                        <span className="truncate flex items-center gap-1">
-                          {getFlag(m.country)} {m.gamertag}
+
+                <div className="flex flex-wrap items-center justify-center gap-4 mt-4 text-xs text-emerald-100/90 font-semibold">
+                  <span>⚡ {playerCareer.p} {lang === 'es' ? 'Partidos' : 'Games Played'}</span>
+                  <span>🛡️ {inspectedPlayer.platform}</span>
+                  <span>🏆 {playerLeagues.length} {lang === 'es' ? 'Ligas' : 'Leagues'}</span>
+                </div>
+
+                {playerBadges.length > 0 && (
+                  <div className="mt-4">
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-200/70 mb-1.5">
+                      {lang === 'es' ? 'Logros Destacados' : 'Top Achievements'}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {playerBadges.map((b, i) => (
+                        <span key={i} className="px-3 py-1 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-400/30">
+                          {b.icon} {b.label}
                         </span>
-                      </label>
-                    );
-                  })}
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setShowCreateLeague(false)} className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold">{lang === 'es' ? 'Cancelar' : 'Cancel'}</button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold">{lang === 'es' ? 'Crear' : 'Create'}</button>
-            </div>
-          </form>
-        </div>
-      )}
 
-      {/* MANAGE LEAGUE MODAL */}
-      {managedLeague && isAdmin && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className={`w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 rounded-2xl border space-y-4 ${surfaceBg}`}>
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-black">{managedLeague.name} — Roster</h3>
-              <button onClick={() => setManageLeagueId(null)} className="p-1.5 rounded-lg hover:bg-slate-800"><X className="w-5 h-5" /></button>
-            </div>
-            <div className="space-y-2">
-              {members.filter((m) => m.id !== 'm0').map((m) => {
-                const active = managedLeague.memberIds.includes(m.id);
-                return (
-                  <div key={m.id} className="p-2.5 rounded-xl border border-slate-800 flex items-center justify-between gap-2">
-                    <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
-                      <input type="checkbox" checked={active} onChange={() => handleTogglePlayerInLeague(managedLeague.id, m.id)} />
-                      {m.gamertag}
-                    </label>
-                    {active && (
-                      <input type="text" placeholder="Club name" value={managedLeague.teamNames?.[m.id] || ''} onChange={(e) => handleUpdateTeamName(managedLeague.id, m.id, e.target.value)} className={`px-2.5 py-1 rounded-lg border text-xs w-44 ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+              {/* Sub-Navigation Tabs */}
+              <div className={`flex items-center gap-1 px-6 border-b overflow-x-auto ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
+                {[
+                  { id: 'ratings', label: lang === 'es' ? 'Valoraciones' : 'Game Ratings' },
+                  { id: 'matches', label: lang === 'es' ? 'Historial' : 'Match History' },
+                  { id: 'leagues', label: lang === 'es' ? 'Ligas' : 'Leagues' },
+                  { id: 'achievements', label: lang === 'es' ? 'Logros' : 'Achievements' },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setInspectTab(t.id)}
+                    className={`px-4 py-3 text-xs font-bold whitespace-nowrap border-b-2 transition-colors ${
+                      inspectTab === t.id
+                        ? 'border-emerald-400 text-emerald-400'
+                        : `border-transparent ${mutedText} hover:text-emerald-300`
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Tab Content */}
+              <div className="p-6 space-y-5">
+                {inspectTab === 'ratings' && (
+                  <div className="space-y-4">
+                    <div>
+                      <h4 className="text-sm font-black">{lang === 'es' ? 'Valoraciones por Juego' : 'Game Ratings'}</h4>
+                      <p className={`text-xs ${mutedText}`}>{lang === 'es' ? 'Rendimiento individual en la liga activa.' : 'Individual ratings and progression for EA SPORTS FC 27.'}</p>
+                    </div>
+
+                    <div className={`p-5 rounded-2xl border border-emerald-500/40 space-y-4 ${isLight ? 'bg-slate-50' : 'bg-slate-950/70'}`}>
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-black tracking-wide">EA SPORTS FC 27</span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400">{tierLabel}</span>
+                      </div>
+                      <div className="space-y-2 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className={mutedText}>{lang === 'es' ? 'Valoración' : 'Rating'}</span>
+                          <span className="text-2xl font-black text-emerald-400">{baseRating.toFixed(1)}</span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className={mutedText}>{lang === 'es' ? 'Partidos Jugados' : 'Games Played'}</span>
+                          <span className="font-bold">{pPlayed}</span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className={mutedText}>{lang === 'es' ? 'Récord' : 'Record'}</span>
+                          <span className="font-bold">
+                            <span className="text-emerald-400">{pWins}W</span> - <span className="text-rose-400">{pLosses}L</span> - <span className="text-amber-400">{pDraws}D</span>
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className={mutedText}>{lang === 'es' ? 'Efectividad' : 'Win Rate'}</span>
+                          <span className="font-black">{pWinRate}%</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Rating Trend Chart */}
+                    <div className={`p-5 rounded-2xl border space-y-3 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-slate-800'}`}>
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold flex items-center gap-2">
+                          <TrendingUp className="w-4 h-4 text-emerald-400" />
+                          {lang === 'es' ? 'Tendencia de Valoración' : 'Rating Trend'}
+                        </span>
+                        <span className={`text-[11px] ${mutedText}`}>EA SPORTS FC 27</span>
+                      </div>
+                      <svg viewBox="0 0 400 80" className="w-full h-20 overflow-visible">
+                        <line x1="0" y1="40" x2="400" y2="40" stroke="currentColor" strokeOpacity="0.1" strokeDasharray="4 4" />
+                        <polyline
+                          fill="none"
+                          stroke="#10b981"
+                          strokeWidth="3"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          points={svgPoints}
+                        />
+                        {trendPoints.map((val, i) => {
+                          const x = (i / (trendPoints.length - 1)) * 400;
+                          const y = 70 - ((val - minR) / (maxR - minR || 1)) * 55;
+                          return <circle key={i} cx={x} cy={y} r="4" fill="#10b981" />;
+                        })}
+                      </svg>
+                    </div>
+                  </div>
+                )}
+
+                {inspectTab === 'matches' && (
+                  <div className="space-y-2">
+                    {inspectedMatches.length === 0 ? (
+                      <p className={`text-xs ${mutedText}`}>
+                        {lang === 'es' ? 'Aún no ha registrado resultados en esta liga.' : 'No recorded matches in this league yet.'}
+                      </p>
+                    ) : (
+                      inspectedMatches.map((mt) => (
+                        <div
+                          key={mt.id}
+                          className={`px-4 py-3 rounded-xl border flex items-center justify-between text-xs ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}
+                        >
+                          <span className="font-bold">
+                            {getMember(mt.homeId)?.gamertag}{' '}
+                            <span className="text-emerald-400 mx-1">{mt.homeScore} - {mt.awayScore}</span>{' '}
+                            {getMember(mt.awayId)?.gamertag}
+                          </span>
+                          <span className={`text-[10px] font-bold uppercase ${mt.status === 'approved' ? 'text-emerald-400' : 'text-amber-400'}`}>
+                            GW {mt.gw} • {mt.status}
+                          </span>
+                        </div>
+                      ))
                     )}
                   </div>
-                );
-              })}
+                )}
+
+                {inspectTab === 'leagues' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {playerLeagues.length === 0 ? (
+                      <p className={`text-xs ${mutedText}`}>{lang === 'es' ? 'No pertenece a ninguna liga.' : 'Not enrolled in any leagues yet.'}</p>
+                    ) : (
+                      playerLeagues.map((lg) => (
+                        <div key={lg.id} className={`p-4 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
+                          <p className="text-sm font-black">{lg.name}</p>
+                          <p className={`text-[11px] ${mutedText}`}>{lg.season} • {lg.game}</p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {inspectTab === 'achievements' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {AWARDS_LIST.map((aw, i) => (
+                      <div key={i} className={`p-3.5 rounded-xl border flex items-start gap-3 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
+                        <span className="text-xl">{aw.icon}</span>
+                        <div>
+                          <p className="text-xs font-bold">{lang === 'es' ? aw.es : aw.en}</p>
+                          <p className={`text-[11px] ${mutedText}`}>{lang === 'es' ? aw.descEs : aw.descEn}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* INVITE MODAL */}
-      {inviteLeague && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className={`w-full max-w-sm p-6 rounded-2xl border space-y-4 text-center ${surfaceBg}`}>
-            <h3 className="text-lg font-black">Invite Players</h3>
-            <img src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(`${window.location.origin}/?join=${inviteLeague.id}`)}`} alt="QR" className="mx-auto rounded-xl bg-white p-2" />
-            <button onClick={() => copyInviteLink(inviteLeague.id)} className="flex items-center justify-center gap-1.5 w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">
-              <Copy className="w-4 h-4" /> Copy Invite Link
-            </button>
-            <div className="text-left space-y-1.5 pt-2 border-t border-slate-800/40">
-              <p className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
-                {lang === 'es' ? 'Copiar enlace de reclamo directo' : 'Copy Direct Claim Link'}
-              </p>
-              <div className="max-h-36 overflow-y-auto space-y-1">
-                {members
-                  .filter((m) => m.id !== 'm0' && !m.authUid)
-                  .map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => {
-                        const url = `${window.location.origin}/?join=${inviteLeague.id}&claim=${m.id}`;
-                        navigator.clipboard?.writeText(url).catch(() => {});
-                        showToast(lang === 'es' ? `Enlace copiado para ${m.gamertag}` : `Claim link copied for ${m.gamertag}`);
-                      }}
-                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border border-slate-800 hover:bg-slate-800/60 text-xs"
-                    >
-                      <span className="truncate font-semibold">{m.gamertag}</span>
-                      <Copy className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    </button>
-                  ))}
-              </div>
-            </div>
-            <button onClick={() => setInviteLeagueId(null)} className="w-full py-2 rounded-xl bg-slate-700 text-white text-xs font-bold">Close</button>
-          </div>
-        </div>
-      )}
-
-      {/* REGISTER MODAL */}
-      {showRegisterModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <form onSubmit={handleRegisterPlayer} className={`w-full max-w-md max-h-[90vh] overflow-y-auto p-6 rounded-2xl border space-y-3 ${surfaceBg}`}>
-            <h3 className="text-lg font-black">{lang === 'es' ? 'Registro de Jugador' : 'Player Registration'}</h3>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Gamertag *</label>
-                <input required type="text" value={regGamertag} onChange={(e) => setRegGamertag(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Nombre' : 'Display Name'}</label>
-                <input type="text" value={regDisplayName} onChange={(e) => setRegDisplayName(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Email</label>
-              <input type="email" value={regEmail} onChange={(e) => setRegEmail(e.target.value)} placeholder="player@email.com" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Número de Teléfono (E.164 / WhatsApp)' : 'Phone Number (E.164 / WhatsApp)'}</label>
-              <input type="tel" value={regPhone} onChange={(e) => setRegPhone(e.target.value)} onBlur={() => setRegPhone(formatE164(regPhone, regCountry))} placeholder="+50370000000 / +13015550199" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Plataforma' : 'Platform'}</label>
-                <select value={regPlatform} onChange={(e) => setRegPlatform(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
-                  <option value="PlayStation">PlayStation</option>
-                  <option value="Xbox">Xbox</option>
-                  <option value="PC">PC</option>
-                  <option value="Nintendo Switch">Nintendo Switch</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Platform User ID</label>
-                <input type="text" value={regPlatformId} onChange={(e) => setRegPlatformId(e.target.value)} placeholder="PSN / Xbox / EA ID" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'País' : 'Country'}</label>
-                <select value={regCountry} onChange={(e) => setRegCountry(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
-                  <option value="SV">🇸🇻 El Salvador</option>
-                  <option value="US">🇺🇸 USA</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Equipo / Club' : 'Club / Team'}</label>
-                <input type="text" value={regTeamName} onChange={(e) => setRegTeamName(e.target.value)} placeholder="e.g. Real Madrid" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Discord Username</label>
-              <input type="text" value={regDiscord} onChange={(e) => setRegDiscord(e.target.value)} placeholder="discord_username" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div className="grid grid-cols-2 gap-3 items-end">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Twitch Username</label>
-                <input type="text" value={regTwitch} onChange={(e) => setRegTwitch(e.target.value)} placeholder="twitch_username" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
-              <label className="flex items-center gap-2 text-xs font-semibold pb-2 cursor-pointer">
-                <input type="checkbox" checked={regIsLive} onChange={(e) => setRegIsLive(e.target.checked)} />
-                {lang === 'es' ? 'En vivo ahora' : 'LIVE now'}
-              </label>
-            </div>
-            {isAdmin && (
-              <div>
-                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Rol de Usuario' : 'User Role'}</label>
-                <select
-                  value={regRole}
-                  onChange={(e) => setRegRole(e.target.value)}
-                  className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                >
-                  <option value="player">{lang === 'es' ? 'Jugador (Player)' : 'Player'}</option>
-                  <option value="admin">{lang === 'es' ? 'Administrador (Admin)' : 'Admin'}</option>
-                </select>
-              </div>
-            )}
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => { setShowRegisterModal(false); setInviteLeagueId(null); }}
-                className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold"
-              >
-                {lang === 'es' ? 'Cancelar' : 'Cancel'}
-              </button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold">
-                {lang === 'es' ? 'Registrarse' : 'Register'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* EDIT PROFILE MODAL */}
-      {editProfileId && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <form onSubmit={handleSaveProfile} className={`w-full max-w-md max-h-[90vh] overflow-y-auto p-6 rounded-2xl border space-y-3 ${surfaceBg}`}>
-            <h3 className="text-lg font-black">{lang === 'es' ? 'Editar Perfil' : 'Edit Profile'}</h3>
-            <div>
-              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Nombre' : 'Display Name'}</label>
-              <input type="text" value={editDisplayName} onChange={(e) => setEditDisplayName(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Email</label>
-              <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="player@email.com" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Número de Teléfono (E.164 / WhatsApp)' : 'Phone Number (E.164 / WhatsApp)'}</label>
-              <input type="tel" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} onBlur={() => setEditPhone(formatE164(editPhone, editCountry))} placeholder="+50370000000 / +13015550199" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Plataforma' : 'Platform'}</label>
-                <select value={editPlatform} onChange={(e) => setEditPlatform(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
-                  <option value="PlayStation">PlayStation</option>
-                  <option value="Xbox">Xbox</option>
-                  <option value="PC">PC</option>
-                  <option value="Nintendo Switch">Nintendo Switch</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Platform User ID</label>
-                <input type="text" value={editPlatformId} onChange={(e) => setEditPlatformId(e.target.value)} placeholder="PSN / Xbox / EA ID" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'País' : 'Country'}</label>
-              <select value={editCountry} onChange={(e) => setEditCountry(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
-                <option value="SV">🇸🇻 El Salvador</option>
-                <option value="US">🇺🇸 USA</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Discord Username</label>
-              <input type="text" value={editDiscord} onChange={(e) => setEditDiscord(e.target.value)} placeholder="discord_username" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div className="grid grid-cols-2 gap-3 items-end">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Twitch Username</label>
-                <input type="text" value={editTwitch} onChange={(e) => setEditTwitch(e.target.value)} placeholder="twitch_username" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
-              <label className="flex items-center gap-2 text-xs font-semibold pb-2 cursor-pointer">
-                <input type="checkbox" checked={editIsLive} onChange={(e) => setEditIsLive(e.target.checked)} />
-                {lang === 'es' ? 'En vivo ahora' : 'LIVE now'}
-              </label>
-            </div>
-            {isAdmin && editProfileId !== 'm0' && (
-              <div>
-                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Rol de Usuario' : 'User Role'}</label>
-                <select
-                  value={editRole}
-                  onChange={(e) => setEditRole(e.target.value)}
-                  className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                >
-                  <option value="player">{lang === 'es' ? 'Jugador (Player)' : 'Player'}</option>
-                  <option value="admin">{lang === 'es' ? 'Administrador (Admin)' : 'Admin'}</option>
-                </select>
-              </div>
-            )}
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setEditProfileId(null)} className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold">{lang === 'es' ? 'Cancelar' : 'Cancel'}</button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold">{lang === 'es' ? 'Guardar' : 'Save'}</button>
-            </div>
-          </form>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
