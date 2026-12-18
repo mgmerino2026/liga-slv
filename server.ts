@@ -63,6 +63,13 @@ async function startServer() {
   });
 
   if (!isProd) {
+    app.get(['/privacy', '/privacy/'], (_req, res) => {
+      res.sendFile(path.join(__dirname, 'public', 'privacy', 'index.html'));
+    });
+    app.get(['/terms', '/terms/'], (_req, res) => {
+      res.sendFile(path.join(__dirname, 'public', 'terms', 'index.html'));
+    });
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false },
@@ -71,6 +78,12 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
+    app.get(['/privacy', '/privacy/'], (_req, res) => {
+      res.sendFile(path.join(distDir, 'privacy', 'index.html'));
+    });
+    app.get(['/terms', '/terms/'], (_req, res) => {
+      res.sendFile(path.join(distDir, 'terms', 'index.html'));
+    });
     app.use(express.static(distDir));
     app.use((_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));

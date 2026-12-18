@@ -2808,6 +2808,29 @@ export default function App() {
               mutedText={mutedText}
             />
           )}
+
+          {/* Legal Footer (required for Google OAuth verification) */}
+          <footer
+            className={`mt-10 pt-5 border-t flex flex-col sm:flex-row items-center justify-between gap-2 text-xs ${
+              isLight ? 'border-slate-200 text-slate-500' : 'border-slate-800/80 text-slate-500'
+            }`}
+          >
+            <span>© {new Date().getFullYear()} Liga Salvadoreña</span>
+            <div className="flex items-center gap-4">
+              <a
+                href="/privacy"
+                className="hover:text-emerald-400 transition-colors underline-offset-4 hover:underline"
+              >
+                {lang === 'es' ? 'Política de Privacidad' : 'Privacy Policy'}
+              </a>
+              <a
+                href="/terms"
+                className="hover:text-emerald-400 transition-colors underline-offset-4 hover:underline"
+              >
+                {lang === 'es' ? 'Términos de Servicio' : 'Terms of Service'}
+              </a>
+            </div>
+          </footer>
         </main>
       </div>
 
