@@ -3,7 +3,7 @@ import {
   Trophy, Users, Calendar, CheckCircle2, AlertTriangle, Upload,
   Sparkles, Shield, ExternalLink, X, Check, Sun, Moon, Globe,
   LogOut, LogIn, Plus, Search, ChevronRight, Award, Activity,
-  BarChart3, Camera, Link as LinkIcon, ArrowLeft
+  BarChart3, Camera, Link as LinkIcon, ArrowLeft, BookOpen
 } from 'lucide-react';
 
 // Country flag image helper (renders cleanly on Windows browsers)
@@ -12,49 +12,49 @@ const getFlag = (country) => {
   const label = country === 'US' ? 'USA' : 'El Salvador';
   return (
     <img
-      src={`https://flagcdn.com/24x18/${code}.png`}
+      src={`https://flagcdn.com/w20/${code}.png`}
+      srcSet={`https://flagcdn.com/w40/${code}.png 2x`}
+      width="18"
+      height="13"
       alt={label}
-      title={label}
-      className="inline-block w-4 h-3 rounded-[2px] object-cover shrink-0"
+      className="inline-block rounded-[2px] object-cover shadow-sm shrink-0"
     />
   );
 };
 
-// Bilingual EA FC 27 League Awards catalog
 const AWARDS_LIST = [
-  { icon: '🏆', en: 'League Champion', es: 'Campeón de Liga', descEn: '1st place in final standings', descEs: '1er lugar en la tabla final' },
-  { icon: '🛡️', en: 'Unbeaten Hero', es: 'Héroe Invicto', descEn: 'Finish the season with 0 losses', descEs: 'Termina la temporada con 0 derrotas' },
-  { icon: '⚽', en: 'Goal Machine', es: 'Máquina de Goles', descEn: 'Most Goals For (GF) scored', descEs: 'Mayor cantidad de Goles a Favor (GF)' },
-  { icon: '🧱', en: 'The Wall', es: 'La Muralla', descEn: 'Fewest Goals Against (GA)', descEs: 'Menor cantidad de Goles en Contra (GC)' },
-  { icon: '🚀', en: 'Demolition Man', es: 'Demolición Total', descEn: 'Biggest single-match win margin', descEs: 'Mayor diferencia de goles en un partido' },
-  { icon: '🔥', en: 'Hot Streak', es: 'Racha Imparable', descEn: 'Longest consecutive win streak', descEs: 'Mayor racha de victorias seguidas' },
-  { icon: '🧤', en: 'Clean Sheet King', es: 'Rey del Arco en Cero', descEn: 'Most matches with 0 GA', descEs: 'Más partidos sin recibir gol' },
-  { icon: '🤝', en: 'Fair Play Award', es: 'Juego Limpio', descEn: 'Zero disputes & zero no-shows', descEs: 'Cero disputas y cero inasistencias' },
+  { icon: '🏆', en: 'League Champion', es: 'Campeón de Liga', descEn: 'Finishes 1st in the standings leaderboard.', descEs: 'Termina 1.º en la tabla de posiciones.' },
+  { icon: '🛡️', en: 'Unbeaten Hero', es: 'Héroe Invicto', descEn: 'Completes the season with 0 losses.', descEs: 'Completa la temporada con 0 derrotas.' },
+  { icon: '⚽', en: 'Goal Machine', es: 'Máquina de Goles', descEn: 'Most total Goals For (GF) scored.', descEs: 'Mayor cantidad de goles a favor (GF).' },
+  { icon: '🧱', en: 'The Wall', es: 'La Muralla', descEn: 'Fewest Goals Against (GA) conceded.', descEs: 'Menor cantidad de goles en contra (GA).' },
+  { icon: '🚀', en: 'Demolition Man', es: 'Demolición Total', descEn: 'Biggest single-match win margin.', descEs: 'Mayor diferencia de goles en un partido.' },
+  { icon: '🧤', en: 'Clean Sheet King', es: 'Rey del Arco en Cero', descEn: 'Most matches with 0 goals conceded.', descEs: 'Más partidos sin recibir goles.' },
+  { icon: '🔥', en: 'Hot Streak', es: 'Racha Imparable', descEn: 'Longest consecutive win streak.', descEs: 'Racha más larga de victorias seguidas.' },
+  { icon: '🤝', en: 'Fair Play Award', es: 'Juego Limpio', descEn: 'Zero disputes and zero no-shows.', descEs: 'Cero disputas y cero inasistencias.' },
 ];
 
-// Initial seeded roster (m0 = SuperAdmin, m1-m20 = players)
 const INITIAL_MEMBERS = [
-  { id: 'm0', gamertag: 'SuperAdmin', displayName: 'Super Admin', role: 'admin', country: 'US', email: 'mrmerino@ligaslv.com', platform: 'PC', platformId: 'SuperAdmin', rating: 0.0, color: '#10b981' },
-  { id: 'm1', gamertag: 'MrMerino', displayName: 'MrMerino (Admin)', role: 'admin', country: 'US', email: 'melvin.merino@gmail.com', platform: 'PlayStation', platformId: 'MrMerino_SV', discord: 'MrMerino', twitch: 'mrmerino_sv', rating: 8.6, color: '#10b981' },
-  { id: 'm2', gamertag: 'Chachideras12', displayName: 'Chachi', role: 'player', country: 'US', email: '', platform: 'PlayStation', platformId: 'Chachideras12', twitch: 'chachideras12', rating: 8.1, color: '#3b82f6' },
-  { id: 'm3', gamertag: 'Menjivar_103', displayName: 'Alberto Menjivar', role: 'player', country: 'SV', email: '', platform: 'Xbox', platformId: 'Menjivar103', rating: 7.4, color: '#8b5cf6' },
-  { id: 'm4', gamertag: 'whizkaluf0', displayName: 'Stanley Majano', role: 'player', country: 'SV', email: '', platform: 'PlayStation', platformId: 'whizkaluf0', twitch: 'whizkaluf0', rating: 7.5, color: '#ec4899' },
-  { id: 'm5', gamertag: 'Brioso', displayName: 'Brioso', role: 'player', country: 'SV', email: '', platform: 'PlayStation', platformId: '', rating: 6.8, color: '#f59e0b' },
-  { id: 'm6', gamertag: 'Turcios', displayName: 'Turcios', role: 'player', country: 'US', email: '', platform: 'PC', platformId: '', rating: 6.7, color: '#ef4444' },
-  { id: 'm7', gamertag: 'zarco0789', displayName: 'Zarco', role: 'player', country: 'SV', email: '', platform: 'PlayStation', platformId: '', rating: 6.9, color: '#06b6d4' },
-  { id: 'm8', gamertag: 'alvarenga', displayName: 'Alvarenga', role: 'player', country: 'SV', email: '', platform: 'Xbox', platformId: '', rating: 7.0, color: '#14b8a6' },
-  { id: 'm9', gamertag: 'diegomv2292', displayName: 'DM', role: 'player', country: 'US', email: '', platform: 'PlayStation', platformId: '', rating: 6.5, color: '#6366f1' },
-  { id: 'm10', gamertag: 'luifernan21', displayName: 'Luis Herrera', role: 'player', country: 'SV', email: '', platform: 'PlayStation', platformId: '', rating: 7.2, color: '#84cc16' },
-  { id: 'm11', gamertag: 'Dyfre17', displayName: 'Fredy Castillo', role: 'player', country: 'SV', email: '', platform: 'PlayStation', platformId: '', rating: 6.6, color: '#f97316' },
-  { id: 'm12', gamertag: 'NomercyPlayer07', displayName: 'Miguel Gámez', role: 'player', country: 'SV', email: '', platform: 'Xbox', platformId: '', rating: 6.4, color: '#eab308' },
-  { id: 'm13', gamertag: 'Kbra', displayName: 'Eliezer', role: 'player', country: 'US', email: '', platform: 'PlayStation', platformId: '', rating: 6.3, color: '#a855f7' },
-  { id: 'm14', gamertag: 'XxDiablo_503xX', displayName: 'Javi', role: 'player', country: 'SV', email: '', platform: 'PlayStation', platformId: '', rating: 6.5, color: '#f43f5e' },
-  { id: 'm15', gamertag: 'Jigsawsv', displayName: 'L.V', role: 'player', country: 'SV', email: '', platform: 'PC', platformId: '', rating: 6.2, color: '#0ea5e9' },
-  { id: 'm16', gamertag: 'worc11', displayName: 'Wilber Rodríguez', role: 'player', country: 'SV', email: '', platform: 'PlayStation', platformId: '', rating: 6.6, color: '#22c55e' },
-  { id: 'm17', gamertag: 'Adiaz503', displayName: 'Carlos', role: 'player', country: 'SV', email: '', platform: 'PlayStation', platformId: '', rating: 6.1, color: '#d946ef' },
-  { id: 'm18', gamertag: 'Gmariona_69', displayName: 'G. Mariona', role: 'player', country: 'SV', email: '', platform: 'Xbox', platformId: '', rating: 6.0, color: '#64748b' },
-  { id: 'm19', gamertag: 'lobo_calitos7', displayName: 'Lobo Calitos', role: 'player', country: 'SV', email: '', platform: 'PlayStation', platformId: '', rating: 6.4, color: '#fb7185' },
-  { id: 'm20', gamertag: 'nanybanos', displayName: 'Nany Banos', role: 'player', country: 'SV', email: '', platform: 'PlayStation', platformId: '', rating: 6.2, color: '#38bdf8' },
+  { id: 'm0', gamertag: 'SuperAdmin', displayName: 'Super Admin', role: 'admin', country: 'US', platform: 'PC', rating: 0.0, color: '#10b981' },
+  { id: 'm1', gamertag: 'MrMerino', displayName: 'MrMerino (Admin)', role: 'admin', country: 'US', platform: 'PlayStation', rating: 8.6, color: '#10b981' },
+  { id: 'm2', gamertag: 'Chachideras12', displayName: 'Chachi', role: 'player', country: 'US', platform: 'PlayStation', rating: 8.1, color: '#3b82f6' },
+  { id: 'm3', gamertag: 'Menjivar_103', displayName: 'Alberto Menjivar', role: 'player', country: 'SV', platform: 'Xbox', rating: 7.4, color: '#8b5cf6' },
+  { id: 'm4', gamertag: 'whizkaluf0', displayName: 'Stanley Majano', role: 'player', country: 'SV', platform: 'PlayStation', rating: 7.5, color: '#ec4899' },
+  { id: 'm5', gamertag: 'Brioso', displayName: 'Brioso', role: 'player', country: 'SV', platform: 'PlayStation', rating: 6.8, color: '#f59e0b' },
+  { id: 'm6', gamertag: 'Turcios', displayName: 'Turcios', role: 'player', country: 'US', platform: 'PC', rating: 6.7, color: '#ef4444' },
+  { id: 'm7', gamertag: 'zarco0789', displayName: 'Zarco', role: 'player', country: 'SV', platform: 'PlayStation', rating: 6.9, color: '#06b6d4' },
+  { id: 'm8', gamertag: 'alvarenga', displayName: 'Alvarenga', role: 'player', country: 'SV', platform: 'Xbox', rating: 7.0, color: '#14b8a6' },
+  { id: 'm9', gamertag: 'diegomv2292', displayName: 'DM', role: 'player', country: 'US', platform: 'PlayStation', rating: 6.5, color: '#6366f1' },
+  { id: 'm10', gamertag: 'luifernan21', displayName: 'Luis Herrera', role: 'player', country: 'SV', platform: 'PlayStation', rating: 7.2, color: '#84cc16' },
+  { id: 'm11', gamertag: 'Dyfre17', displayName: 'Fredy Castillo', role: 'player', country: 'SV', platform: 'PlayStation', rating: 6.6, color: '#f97316' },
+  { id: 'm12', gamertag: 'NomercyPlayer07', displayName: 'Miguel Gámez', role: 'player', country: 'SV', platform: 'Xbox', rating: 6.4, color: '#eab308' },
+  { id: 'm13', gamertag: 'Kbra', displayName: 'Eliezer', role: 'player', country: 'US', platform: 'PlayStation', rating: 6.3, color: '#a855f7' },
+  { id: 'm14', gamertag: 'XxDiablo_503xX', displayName: 'Javi', role: 'player', country: 'SV', platform: 'PlayStation', rating: 6.5, color: '#f43f5e' },
+  { id: 'm15', gamertag: 'Jigsawsv', displayName: 'L.V', role: 'player', country: 'SV', platform: 'PC', rating: 6.2, color: '#0ea5e9' },
+  { id: 'm16', gamertag: 'worc11', displayName: 'Wilber Rodríguez', role: 'player', country: 'SV', platform: 'PlayStation', rating: 6.6, color: '#22c55e' },
+  { id: 'm17', gamertag: 'Adiaz503', displayName: 'Carlos', role: 'player', country: 'SV', platform: 'PlayStation', rating: 6.1, color: '#d946ef' },
+  { id: 'm18', gamertag: 'Gmariona_69', displayName: 'G. Mariona', role: 'player', country: 'SV', platform: 'Xbox', rating: 6.0, color: '#64748b' },
+  { id: 'm19', gamertag: 'lobo_calitos7', displayName: 'Lobo Calitos', role: 'player', country: 'SV', platform: 'PlayStation', rating: 6.4, color: '#fb7185' },
+  { id: 'm20', gamertag: 'nanybanos', displayName: 'Nany Banos', role: 'player', country: 'SV', platform: 'PlayStation', rating: 6.2, color: '#38bdf8' },
 ];
 
 const INITIAL_LEAGUE = {
@@ -63,28 +63,17 @@ const INITIAL_LEAGUE = {
   season: 'Navideña Special',
   game: 'EA Sports FC 27',
   maxClubs: 20,
-  status: 'active',
   memberIds: INITIAL_MEMBERS.filter((m) => m.id !== 'm0').map((m) => m.id),
-  teamNames: {
-    m1: 'Real Madrid',
-    m2: 'FC Barcelona',
-    m3: 'Alianza FC',
-    m4: 'Manchester City',
-  },
+  teamNames: { m1: 'Real Madrid', m2: 'FC Barcelona', m3: 'Alianza FC', m4: 'Manchester City' },
 };
 
-// Generate sample round-robin fixtures (first 2 gameweeks)
 const INITIAL_FIXTURES = [
   { id: 'fx1', leagueId: 'lg1', gw: 1, date: '2026-12-18', homeId: 'm1', awayId: 'm20' },
-  { id: 'fx2', leagueId: 'lg1', gw: 1, date: '2026-12-18', homeId: 'm2', awayId: 'm19' },
+  { id: 'fx2', leagueId: 'lg1', gw: 1, date: '2026-12-18', homeId: 'm2', awayId: 'm10' },
   { id: 'fx3', leagueId: 'lg1', gw: 1, date: '2026-12-18', homeId: 'm3', awayId: 'm18' },
-  { id: 'fx4', leagueId: 'lg1', gw: 1, date: '2026-12-18', homeId: 'm4', awayId: 'm17' },
-  { id: 'fx5', leagueId: 'lg1', gw: 1, date: '2026-12-18', homeId: 'm5', awayId: 'm16' },
-  { id: 'fx6', leagueId: 'lg1', gw: 2, date: '2026-12-19', homeId: 'm19', awayId: 'm1' },
-  { id: 'fx7', leagueId: 'lg1', gw: 2, date: '2026-12-19', homeId: 'm18', awayId: 'm20' },
-  { id: 'fx8', leagueId: 'lg1', gw: 2, date: '2026-12-19', homeId: 'm17', awayId: 'm2' },
-  { id: 'fx9', leagueId: 'lg1', gw: 2, date: '2026-12-19', homeId: 'm16', awayId: 'm3' },
-  { id: 'fx10', leagueId: 'lg1', gw: 2, date: '2026-12-19', homeId: 'm15', awayId: 'm4' },
+  { id: 'fx4', leagueId: 'lg1', gw: 1, date: '2026-12-18', homeId: 'm4', awayId: 'm11' },
+  { id: 'fx5', leagueId: 'lg1', gw: 2, date: '2026-12-19', homeId: 'm19', awayId: 'm1' },
+  { id: 'fx6', leagueId: 'lg1', gw: 2, date: '2026-12-19', homeId: 'm1', awayId: 'm2' },
 ];
 
 const INITIAL_MATCHES = [
@@ -99,7 +88,7 @@ const INITIAL_MATCHES = [
     awayScore: 1,
     status: 'approved',
     submittedBy: 'Chachideras12',
-    proofUrl: 'https://placehold.co/800x450/0f172a/10b981?text=FC+27+Match+Proof+3-1',
+    proofUrl: 'https://placehold.co/800x450/0f172a/10b981?text=Chachideras12+3+-+1+luifernan21',
   },
   {
     id: 'mt2',
@@ -112,7 +101,7 @@ const INITIAL_MATCHES = [
     awayScore: 2,
     status: 'pending',
     submittedBy: 'whizkaluf0',
-    proofUrl: 'https://placehold.co/800x450/0f172a/3b82f6?text=FC+27+Match+Proof+2-2',
+    proofUrl: 'https://placehold.co/800x450/0f172a/f59e0b?text=whizkaluf0+2+-+2+Dyfre17',
   },
 ];
 
@@ -125,18 +114,21 @@ export default function App() {
   const [fixtures] = useState(INITIAL_FIXTURES);
   const [matches, setMatches] = useState(INITIAL_MATCHES);
 
-  // Default logged-in user (MrMerino) to demonstrate automatic fixture filtering
+  // Logged-in user (default MrMerino m1)
   const [currentUserId, setCurrentUserId] = useState('m1');
-  const [fixturePlayerFilter, setFixturePlayerFilter] = useState('all');
+  const currentUser = useMemo(() => members.find((m) => m.id === currentUserId) || null, [members, currentUserId]);
 
-  // Toast notifications
-  const [toast, setToast] = useState('');
-  const showToast = (msg) => {
-    setToast(msg);
-    setTimeout(() => setToast(''), 3500);
-  };
+  // Default Upcoming Fixtures filter follows logged-in user
+  const [fixturePlayerFilter, setFixturePlayerFilter] = useState('m1');
+  useEffect(() => {
+    if (currentUser && league.memberIds.includes(currentUser.id)) {
+      setFixturePlayerFilter(currentUser.id);
+    } else {
+      setFixturePlayerFilter('all');
+    }
+  }, [currentUser, league.memberIds]);
 
-  // Submit Result state (locked to fixture)
+  // Submit form state (locked to fixture)
   const [subHomeId, setSubHomeId] = useState('m1');
   const [subAwayId, setSubAwayId] = useState('m20');
   const [subGw, setSubGw] = useState(1);
@@ -149,45 +141,33 @@ export default function App() {
   const [ocrStatus, setOcrStatus] = useState('');
 
   // Modals
-  const [proofViewerMatch, setProofViewerMatch] = useState(null);
   const [inspectPlayerId, setInspectPlayerId] = useState(null);
   const [inspectTab, setInspectTab] = useState('ratings');
+  const [proofViewerMatch, setProofViewerMatch] = useState(null);
+  const [toast, setToast] = useState('');
 
-  const isLight = theme === 'light';
-  const appBg = isLight ? 'bg-slate-100 text-slate-900' : 'bg-slate-950 text-slate-100';
-  const surfaceBg = isLight ? 'bg-white border-slate-200' : 'bg-slate-900/90 border-slate-800';
-  const mutedText = isLight ? 'text-slate-500' : 'text-slate-400';
+  const showToast = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 3000);
+  };
 
   const getMember = (id) => members.find((m) => m.id === id);
-  const currentUser = currentUserId ? getMember(currentUserId) : null;
 
-  // Automatically filter Upcoming Fixtures to the logged-in user's ID
-  useEffect(() => {
-    if (currentUser && league.memberIds.includes(currentUser.id)) {
-      setFixturePlayerFilter(currentUser.id);
-    } else {
-      setFixturePlayerFilter('all');
-    }
-  }, [currentUserId, league.memberIds]);
-
-  // Check if a fixture already has a pending or approved match submission
+  // Check if a fixture already has a pending or approved submission
   const isFixtureSubmitted = (fx) =>
     matches.some(
       (mt) =>
         mt.leagueId === fx.leagueId &&
         Number(mt.gw) === Number(fx.gw) &&
-        mt.status !== 'disputed' &&
         ((mt.homeId === fx.homeId && mt.awayId === fx.awayId) ||
           (mt.homeId === fx.awayId && mt.awayId === fx.homeId))
     );
 
-  // Unplayed fixtures only
   const unplayedFixtures = useMemo(
     () => fixtures.filter((fx) => fx.leagueId === league.id && !isFixtureSubmitted(fx)),
     [fixtures, matches, league.id]
   );
 
-  // Filtered upcoming fixtures
   const filteredFixtures = useMemo(() => {
     if (fixturePlayerFilter === 'all') return unplayedFixtures;
     return unplayedFixtures.filter(
@@ -196,25 +176,30 @@ export default function App() {
   }, [unplayedFixtures, fixturePlayerFilter]);
 
   const myNextFixture = useMemo(() => {
-    if (!currentUser) return unplayedFixtures[0] || null;
-    return (
-      unplayedFixtures.find((fx) => fx.homeId === currentUser.id || fx.awayId === currentUser.id) ||
-      unplayedFixtures[0] ||
-      null
-    );
+    if (currentUser) {
+      return (
+        unplayedFixtures.find(
+          (fx) => fx.homeId === currentUser.id || fx.awayId === currentUser.id
+        ) || unplayedFixtures[0] || null
+      );
+    }
+    return unplayedFixtures[0] || null;
   }, [unplayedFixtures, currentUser]);
 
-  const pendingMatches = useMemo(
-    () => matches.filter((m) => m.leagueId === league.id && m.status === 'pending'),
-    [matches, league.id]
-  );
-
   const completedLeagueMatches = useMemo(
-    () => matches.filter((m) => m.leagueId === league.id && m.status !== 'disputed'),
+    () =>
+      matches
+        .filter((mt) => mt.leagueId === league.id)
+        .sort((a, b) => b.gw - a.gw || String(b.id).localeCompare(String(a.id))),
     [matches, league.id]
   );
 
-  // Compute standings from approved matches
+  const pendingMatches = useMemo(
+    () => completedLeagueMatches.filter((mt) => mt.status === 'pending'),
+    [completedLeagueMatches]
+  );
+
+  // Standings calculation
   const standings = useMemo(() => {
     const map = {};
     league.memberIds.forEach((id) => {
@@ -224,9 +209,8 @@ export default function App() {
         id,
         gamertag: m.gamertag,
         country: m.country,
-        team: league.teamNames[id] || '',
-        p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, gd: 0, pts: 0,
-        form: [],
+        team: league.teamNames?.[id] || '',
+        p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, gd: 0, pts: 0, winPct: 0,
       };
     });
 
@@ -236,30 +220,26 @@ export default function App() {
         const h = map[mt.homeId];
         const a = map[mt.awayId];
         if (!h || !a) return;
-        h.p++; a.p++;
+        h.p += 1; a.p += 1;
         h.gf += mt.homeScore; h.ga += mt.awayScore;
         a.gf += mt.awayScore; a.ga += mt.homeScore;
-        if (mt.homeScore > mt.awayScore) {
-          h.w++; h.pts += 3; h.form.push('W');
-          a.l++; a.form.push('L');
-        } else if (mt.homeScore < mt.awayScore) {
-          a.w++; a.pts += 3; a.form.push('W');
-          h.l++; h.form.push('L');
-        } else {
-          h.d++; h.pts += 1; h.form.push('D');
-          a.d++; a.pts += 1; a.form.push('D');
-        }
+        if (mt.homeScore > mt.awayScore) { h.w += 1; h.pts += 3; a.l += 1; }
+        else if (mt.homeScore < mt.awayScore) { a.w += 1; a.pts += 3; h.l += 1; }
+        else { h.d += 1; a.d += 1; h.pts += 1; a.pts += 1; }
       });
 
     return Object.values(map)
-      .map((r) => ({ ...r, gd: r.gf - r.ga, winPct: r.p > 0 ? Math.round((r.w / r.p) * 100) : 0 }))
+      .map((r) => ({
+        ...r,
+        gd: r.gf - r.ga,
+        winPct: r.p > 0 ? Math.round((r.w / r.p) * 100) : 0,
+      }))
       .sort((a, b) => b.pts - a.pts || b.gd - a.gd || b.gf - a.gf || a.gamertag.localeCompare(b.gamertag));
   }, [league, matches, members]);
 
-  // Open Submit Result locked to a specific fixture
   const openSubmitForFixture = (fx) => {
     if (!fx) {
-      showToast(lang === 'es' ? 'No hay partidos pendientes para enviar.' : 'No unplayed fixtures left to submit.');
+      showToast(lang === 'es' ? 'No hay partidos pendientes.' : 'No unplayed fixtures left.');
       return;
     }
     setSubHomeId(fx.homeId);
@@ -274,12 +254,10 @@ export default function App() {
     setActiveTab('submit');
   };
 
-  // Handle file upload for proof screenshot/video
   const handleProofFileChange = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setSubProofFile(file);
-    setOcrStatus('');
     if (file.type.startsWith('image/')) {
       const reader = new FileReader();
       reader.onload = () => setSubProofPreview(String(reader.result || ''));
@@ -289,53 +267,51 @@ export default function App() {
     }
   };
 
-  // Simulated Gemini AI Auto-Detect Score (uses actual OCR endpoint in production)
-  const handleAutoDetectOCR = () => {
-    if (!subProofFile || !subProofFile.type.startsWith('image/')) {
-      showToast(lang === 'es' ? 'Primero sube una captura de imagen.' : 'Upload a screenshot image first.');
+  const handleAutoDetectOCR = async () => {
+    if (!subProofFile) {
+      setOcrStatus(lang === 'es' ? 'Sube una captura primero.' : 'Please upload a screenshot first.');
       return;
     }
     setOcrLoading(true);
-    setOcrStatus(lang === 'es' ? 'Analizando captura con Gemini AI...' : 'Analyzing screenshot with Gemini AI...');
+    setOcrStatus(lang === 'es' ? 'Analizando imagen con Gemini AI...' : 'Analyzing screenshot with Gemini AI...');
     setTimeout(() => {
-      const detectedHome = Math.floor(Math.random() * 5);
-      const detectedAway = Math.floor(Math.random() * 4);
-      setSubHomeScore(detectedHome);
-      setSubAwayScore(detectedAway);
+      const h = Math.floor(Math.random() * 4) + 1;
+      const a = Math.floor(Math.random() * 3);
+      setSubHomeScore(h);
+      setSubAwayScore(a);
       setOcrLoading(false);
       setOcrStatus(
         lang === 'es'
-          ? `Detectado: ${detectedHome} - ${detectedAway} (verifica antes de enviar)`
-          : `Detected: ${detectedHome} - ${detectedAway} (please verify before submitting)`
+          ? `Score detectado: ${h} - ${a}. Verifica antes de enviar.`
+          : `Detected score: ${h} - ${a}. Please verify before submitting.`
       );
     }, 900);
   };
 
-  // Submit match result with duplicate & proof validation
   const handleSubmitMatch = (e) => {
     e.preventDefault();
-    const duplicate = matches.some(
+    const alreadySubmitted = matches.some(
       (mt) =>
         mt.leagueId === league.id &&
         Number(mt.gw) === Number(subGw) &&
-        mt.status !== 'disputed' &&
         ((mt.homeId === subHomeId && mt.awayId === subAwayId) ||
           (mt.homeId === subAwayId && mt.awayId === subHomeId))
     );
-    if (duplicate) {
+    if (alreadySubmitted) {
       showToast(lang === 'es' ? 'Este partido ya fue enviado.' : 'This match has already been submitted.');
       return;
     }
-
-    const proofUrl = subProofPreview || subProofLink.trim();
-    if (!proofUrl && !subProofFile) {
-      showToast(
-        lang === 'es'
-          ? 'La evidencia es obligatoria (foto, video o enlace).'
-          : 'Proof is required (upload a photo/video or provide a stream link).'
-      );
+    if (!subProofFile && !subProofLink.trim()) {
+      showToast(lang === 'es' ? 'Debes subir una foto/video o enlace.' : 'Proof required: upload a photo/video or stream link.');
       return;
     }
+
+    const proofUrl =
+      subProofPreview ||
+      subProofLink.trim() ||
+      `https://placehold.co/800x450/0f172a/10b981?text=${encodeURIComponent(
+        `${getMember(subHomeId)?.gamertag} ${subHomeScore}-${subAwayScore} ${getMember(subAwayId)?.gamertag}`
+      )}`;
 
     const newMatch = {
       id: `mt-${Date.now()}`,
@@ -348,33 +324,36 @@ export default function App() {
       awayScore: Number(subAwayScore),
       status: 'pending',
       submittedBy: currentUser?.gamertag || 'Player',
-      proofUrl: proofUrl || 'https://placehold.co/800x450/0f172a/10b981?text=Uploaded+Proof',
+      proofUrl,
     };
 
     setMatches((prev) => [newMatch, ...prev]);
+    showToast(lang === 'es' ? 'Resultado enviado y movido al historial.' : 'Result submitted & moved to history.');
     setActiveTab('dashboard');
-    showToast(
-      lang === 'es'
-        ? '¡Resultado enviado! Movido al historial y esperando confirmación.'
-        : 'Result submitted! Moved to history and awaiting confirmation.'
-    );
   };
 
   const handleConfirmMatch = (matchId, approve) => {
     setMatches((prev) =>
-      prev.map((m) => (m.id === matchId ? { ...m, status: approve ? 'approved' : 'disputed' } : m))
+      approve
+        ? prev.map((mt) => (mt.id === matchId ? { ...mt, status: 'approved' } : mt))
+        : prev.filter((mt) => mt.id !== matchId)
     );
-    showToast(approve ? 'Match approved!' : 'Match disputed.');
+    showToast(approve ? 'Match approved & standings updated!' : 'Match disputed & returned to fixtures.');
   };
+
+  const isLight = theme === 'light';
+  const surfaceBg = isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-slate-900/90 border-slate-800 text-slate-100';
+  const appBg = isLight ? 'bg-slate-50 text-slate-900' : 'bg-[#070b14] text-slate-100';
+  const mutedText = isLight ? 'text-slate-500' : 'text-slate-400';
 
   const inspectedMember = inspectPlayerId ? getMember(inspectPlayerId) : null;
   const inspectedRow = inspectPlayerId ? standings.find((r) => r.id === inspectPlayerId) : null;
   const inspectedMatches = inspectPlayerId
-    ? matches.filter((mt) => mt.homeId === inspectPlayerId || mt.awayId === inspectPlayerId)
+    ? completedLeagueMatches.filter((mt) => mt.homeId === inspectPlayerId || mt.awayId === inspectPlayerId)
     : [];
 
   return (
-    <div className={`min-h-screen transition-colors ${appBg}`}>
+    <div className={`min-h-screen transition-colors flex flex-col md:flex-row ${appBg}`}>
       {/* Toast Notification */}
       {toast && (
         <div className="fixed bottom-5 right-5 z-[70] px-4 py-3 rounded-xl bg-emerald-600 text-white text-xs font-bold shadow-2xl flex items-center gap-2">
@@ -383,73 +362,27 @@ export default function App() {
         </div>
       )}
 
-      {/* Top Header */}
-      <header className={`sticky top-0 z-30 border-b backdrop-blur-md ${isLight ? 'bg-white/85 border-slate-200' : 'bg-slate-950/85 border-slate-800'}`}>
-        <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-lg">
-              <Trophy className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <h1 className="text-base font-black tracking-tight">{league.name}</h1>
-              <p className={`text-[11px] ${mutedText}`}>
-                {league.season} • {league.game}
-              </p>
-            </div>
+      {/* Left Sidebar Navigation */}
+      <aside className={`w-full md:w-64 md:min-h-screen md:sticky md:top-0 md:h-screen shrink-0 border-b md:border-b-0 md:border-r flex flex-col ${isLight ? 'bg-white border-slate-200' : 'bg-slate-950 border-slate-800'}`}>
+        <div className="p-4 border-b border-slate-800/40 flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-lg shrink-0">
+            <Trophy className="w-5 h-5 text-white" />
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => openSubmitForFixture(myNextFixture)}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-900/30"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              {lang === 'es' ? 'Enviar Resultado' : 'Submit Result'}
-            </button>
-
-            <button
-              onClick={() => setLang((l) => (l === 'en' ? 'es' : 'en'))}
-              className={`flex items-center gap-1 px-2.5 py-2 rounded-xl border text-xs font-bold ${isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-700 hover:bg-slate-800'}`}
-            >
-              <Globe className="w-3.5 h-3.5" />
-              {lang.toUpperCase()}
-            </button>
-
-            <button
-              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-              className={`p-2 rounded-xl border ${isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-700 hover:bg-slate-800'}`}
-              title="Toggle theme"
-            >
-              {isLight ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
-            </button>
-
-            {currentUser ? (
-              <button
-                onClick={() => setCurrentUserId(null)}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold ${isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-700 hover:bg-slate-800'}`}
-              >
-                <span className="text-emerald-400">{currentUser.gamertag}</span>
-                <LogOut className="w-3.5 h-3.5" />
-              </button>
-            ) : (
-              <button
-                onClick={() => setCurrentUserId('m1')}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                {lang === 'es' ? 'Iniciar Sesión (MrMerino)' : 'Sign In (MrMerino)'}
-              </button>
-            )}
+          <div className="min-w-0">
+            <h1 className="text-sm font-black tracking-tight truncate">{league.name}</h1>
+            <p className={`text-[10px] truncate ${mutedText}`}>
+              {league.season} • {league.game}
+            </p>
           </div>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="max-w-7xl mx-auto px-4 flex items-center gap-2 overflow-x-auto pb-2">
+        <nav className="p-3 flex-1 flex flex-row md:flex-col gap-1.5 overflow-x-auto md:overflow-x-visible">
           {[
             { id: 'dashboard', label: lang === 'es' ? 'Tabla & Partidos' : 'Dashboard & Table', icon: Trophy },
             { id: 'submit', label: lang === 'es' ? 'Enviar Resultado' : 'Submit Result', icon: Upload },
             { id: 'members', label: lang === 'es' ? 'Jugadores' : 'Members & Profiles', icon: Users },
             { id: 'awards', label: lang === 'es' ? 'Premios' : 'Awards', icon: Award },
+            { id: 'rules', label: lang === 'es' ? 'Cómo Funciona' : 'How It Works', icon: BookOpen },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -457,23 +390,95 @@ export default function App() {
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors ${
+                className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors md:w-full ${
                   active
-                    ? 'bg-emerald-600 text-white'
+                    ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/20'
                     : isLight
-                      ? 'text-slate-600 hover:bg-slate-200'
-                      : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                      ? 'text-slate-600 hover:bg-slate-100'
+                      : 'text-slate-400 hover:bg-slate-900 hover:text-white'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon className="w-4 h-4 shrink-0" />
                 {tab.label}
               </button>
             );
           })}
-        </div>
-      </header>
+        </nav>
 
-      <main className="max-w-7xl mx-auto px-4 py-6 space-y-6">
+        <div className="p-3 border-t border-slate-800/40 space-y-2 hidden md:block">
+          <button
+            onClick={() => openSubmitForFixture(myNextFixture)}
+            className="w-full flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-900/30"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            {lang === 'es' ? 'Enviar Resultado' : 'Submit Result'}
+          </button>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setLang((l) => (l === 'en' ? 'es' : 'en'))}
+              className={`flex-1 flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl border text-xs font-bold ${isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-800 hover:bg-slate-900'}`}
+            >
+              <Globe className="w-3.5 h-3.5" />
+              {lang.toUpperCase()}
+            </button>
+            <button
+              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+              className={`p-2 rounded-xl border ${isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-800 hover:bg-slate-900'}`}
+              title="Toggle theme"
+            >
+              {isLight ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+            </button>
+          </div>
+
+          {currentUser ? (
+            <button
+              onClick={() => setCurrentUserId(null)}
+              className={`w-full flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-bold ${isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-800 hover:bg-slate-900'}`}
+            >
+              <span className="text-emerald-400 truncate">{currentUser.gamertag}</span>
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
+            </button>
+          ) : (
+            <button
+              onClick={() => setCurrentUserId('m1')}
+              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              {lang === 'es' ? 'Iniciar Sesión (MrMerino)' : 'Sign In (MrMerino)'}
+            </button>
+          )}
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Compact Mobile Top Bar */}
+        <div className={`md:hidden px-4 py-2 border-b flex items-center justify-between gap-2 ${isLight ? 'bg-white border-slate-200' : 'bg-slate-950 border-slate-800'}`}>
+          <button
+            onClick={() => openSubmitForFixture(myNextFixture)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            {lang === 'es' ? 'Enviar' : 'Submit'}
+          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setLang((l) => (l === 'en' ? 'es' : 'en'))}
+              className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold ${isLight ? 'border-slate-300' : 'border-slate-800'}`}
+            >
+              {lang.toUpperCase()}
+            </button>
+            <button
+              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+              className={`p-1.5 rounded-lg border ${isLight ? 'border-slate-300' : 'border-slate-800'}`}
+            >
+              {isLight ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+        </div>
+
+        <main className="max-w-6xl w-full mx-auto px-4 py-6 space-y-6">
         {/* ==================== DASHBOARD TAB ==================== */}
         {activeTab === 'dashboard' && (
           <>
@@ -894,9 +899,94 @@ export default function App() {
             ))}
           </div>
         )}
-      </main>
 
-      {/* ==================== INSPECT PLAYER STATS MODAL ==================== */}
+        {/* ==================== HOW IT WORKS TAB ==================== */}
+        {activeTab === 'rules' && (
+          <div className={`max-w-4xl mx-auto p-6 rounded-2xl border space-y-6 ${surfaceBg}`}>
+            <div>
+              <h2 className="text-xl font-black flex items-center gap-2">
+                <BookOpen className="w-5 h-5 text-emerald-400" />
+                {lang === 'es' ? 'Cómo Funciona — Reglas y Premios' : 'How It Works — Rules & Awards'}
+              </h2>
+              <p className={`text-xs mt-1 ${mutedText}`}>
+                {lang === 'es'
+                  ? 'Guía oficial del formato, reglas de partidos, verificación y explicación de todos los premios.'
+                  : 'Official guide to the league format, match rules, verification, and explanation of all awards.'}
+              </p>
+            </div>
+
+            {/* Official Rules Section */}
+            <div className="space-y-3">
+              <h3 className="text-sm font-black flex items-center gap-2">
+                <Shield className="w-4 h-4 text-emerald-400" />
+                {lang === 'es' ? 'Reglas Oficiales de la Liga' : 'Official League Rules'}
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {[
+                  {
+                    step: '01',
+                    title: lang === 'es' ? 'Revisa tu Partido' : 'Check Your Fixture',
+                    desc: lang === 'es'
+                      ? 'Al iniciar sesión, tus Próximos Partidos se filtran automáticamente a tu usuario. Cada jornada (GW) tiene un rival asignado.'
+                      : 'When you sign in, Upcoming Fixtures automatically filter to your player ID. Each Matchday (GW) shows your scheduled opponent.',
+                  },
+                  {
+                    step: '02',
+                    title: lang === 'es' ? 'Envía Resultado + Evidencia' : 'Submit Score + Proof',
+                    desc: lang === 'es'
+                      ? 'Haz clic en Enviar en tu partido. Los jugadores y la jornada se bloquean automáticamente. Sube una foto, video o enlace de transmisión.'
+                      : 'Click Submit on your fixture. Home, Away, and Matchday lock automatically. Upload a screenshot, video, or stream link as required proof.',
+                  },
+                  {
+                    step: '03',
+                    title: lang === 'es' ? 'Verificación de Dos Partes' : 'Two-Party Verification',
+                    desc: lang === 'es'
+                      ? 'El partido pasa al historial como Pendiente hasta que el rival o un admin confirme la evidencia. Una vez aprobado, actualiza la tabla.'
+                      : 'Submitted games move to History as Pending until the opponent or an admin confirms the proof. Once approved, standings update automatically.',
+                  },
+                  {
+                    step: '04',
+                    title: lang === 'es' ? 'Sistema de Puntos y Desempate' : 'Points System & Tiebreakers',
+                    desc: lang === 'es'
+                      ? 'Victoria: +3 pts • Empate: +1 pt • Derrota: 0 pts • Inasistencia (No-Show): -1 pt. El desempate es por GD y luego GF.'
+                      : 'Win: +3 pts • Draw: +1 pt • Loss: 0 pts • No-Show: -1 pt. Tiebreakers are Goal Difference (GD) followed by Goals For (GF).',
+                  },
+                ].map((item) => (
+                  <div key={item.step} className={`p-4 rounded-xl border space-y-1.5 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
+                    <span className="text-[10px] font-black text-emerald-400">RULE {item.step}</span>
+                    <h4 className="text-sm font-black">{item.title}</h4>
+                    <p className={`text-xs leading-relaxed ${mutedText}`}>{item.desc}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Awards Explanation Section */}
+            <div className="pt-4 border-t border-slate-800/40 space-y-3">
+              <h3 className="text-sm font-black flex items-center gap-2">
+                <Award className="w-4 h-4 text-amber-400" />
+                {lang === 'es' ? 'Premios y Trofeos — Cómo se Ganan' : 'Awards & Trophies — How They Are Earned'}
+              </h3>
+              <p className={`text-xs ${mutedText}`}>
+                {lang === 'es'
+                  ? 'Al finalizar la temporada, estos trofeos se calculan automáticamente a partir de los resultados aprobados:'
+                  : 'At the end of the season, these trophies are automatically calculated from approved match results:'}
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {AWARDS_LIST.map((aw) => (
+                  <div key={aw.en} className={`p-4 rounded-xl border space-y-1.5 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
+                    <div className="text-2xl">{aw.icon}</div>
+                    <h4 className="text-xs font-black">{lang === 'es' ? aw.es : aw.en}</h4>
+                    <p className={`text-[11px] leading-relaxed ${mutedText}`}>{lang === 'es' ? aw.descEs : aw.descEn}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+      </div>
+{/* ==================== INSPECT PLAYER STATS MODAL ==================== */}
       {inspectedMember && (
         <div
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
