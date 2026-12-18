@@ -29,7 +29,10 @@ import {
 
 // Lightweight Supabase REST/Auth client helper (avoids hard bundler failure if @supabase/supabase-js is absent)
 const createLightweightSupabaseClient = (supabaseUrl, supabaseAnonKey) => {
-  const baseUrl = String(supabaseUrl).replace(/\/+$/, '');
+  // Strip accidental Markdown link formatting or whitespace from env var
+  const rawUrl = String(supabaseUrl || '').trim();
+  const mdMatch = rawUrl.match(/https?:\/\/[^\s)\]]+/);
+  const baseUrl = (mdMatch ? mdMatch[0] : rawUrl).replace(/\/+$/, '');
   const storageKey = `sb-${baseUrl.replace(/^https?:\/\//, '').split('.')[0]}-auth-token`;
 
   const readSession = () => {
@@ -233,7 +236,14 @@ const createLightweightSupabaseClient = (supabaseUrl, supabaseAnonKey) => {
         if (!res.ok) {
           return {
             data: { user: null, session: null },
-            error: { message: data?.error_description || data?.msg || 'Sign in failed' },
+            error: {
+              message:
+                data?.error_description ||
+                data?.msg ||
+                data?.message ||
+                data?.error ||
+                `Sign in failed (HTTP ${res.status})`,
+            },
           };
         }
         writeSession(data);
@@ -253,7 +263,14 @@ const createLightweightSupabaseClient = (supabaseUrl, supabaseAnonKey) => {
         if (!res.ok) {
           return {
             data: { user: null, session: null },
-            error: { message: data?.error_description || data?.msg || 'Sign up failed' },
+            error: {
+              message:
+                data?.error_description ||
+                data?.msg ||
+                data?.message ||
+                data?.error ||
+                `Sign up failed (HTTP ${res.status})`,
+            },
           };
         }
         const session = data?.access_token ? data : null;
