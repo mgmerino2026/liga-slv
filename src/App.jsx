@@ -98,6 +98,7 @@ export default function App() {
     isSupabaseConfigured ? null : 'm1'
   );
   const [fixturePlayerFilter, setFixturePlayerFilter] = useState('all');
+  const [fixtureOpponentFilter, setFixtureOpponentFilter] = useState('all');
 
   // Submit form state (locked to selected fixture)
   const [subFixtureLocked, setSubFixtureLocked] = useState(false);
@@ -114,6 +115,17 @@ export default function App() {
   const [ocrLoading, setOcrLoading] = useState(false);
   const [ocrStatus, setOcrStatus] = useState('');
   const [ocrMeta, setOcrMeta] = useState(null);
+
+  // Optional paired Game 2 (return leg) upload state
+  const [includeSecondGame, setIncludeSecondGame] = useState(false);
+  const [sub2HomeScore, setSub2HomeScore] = useState(0);
+  const [sub2AwayScore, setSub2AwayScore] = useState(0);
+  const [sub2ProofFile, setSub2ProofFile] = useState(null);
+  const [sub2ProofPreview, setSub2ProofPreview] = useState('');
+  const [sub2ProofLink, setSub2ProofLink] = useState('');
+  const [ocr2Loading, setOcr2Loading] = useState(false);
+  const [ocr2Status, setOcr2Status] = useState('');
+  const [ocr2Meta, setOcr2Meta] = useState(null);
 
   // Modals & Auth
   const [proofViewerMatch, setProofViewerMatch] = useState(null);
@@ -208,6 +220,7 @@ export default function App() {
     } else {
       setFixturePlayerFilter('all');
     }
+    setFixtureOpponentFilter('all');
   }, [currentUser, league.memberIds]);
 
   const isRegisteredUser = Boolean(
@@ -615,11 +628,41 @@ export default function App() {
   }, [fixtures, league.id, matches]);
 
   const filteredFixtures = useMemo(() => {
-    if (fixturePlayerFilter === 'all') return unplayedFixtures;
-    return unplayedFixtures.filter(
-      (fx) => fx.homeId === fixturePlayerFilter || fx.awayId === fixturePlayerFilter
-    );
-  }, [unplayedFixtures, fixturePlayerFilter]);
+    return unplayedFixtures.filter((fx) => {
+      const hasPlayer =
+        fixturePlayerFilter === 'all' ||
+        fx.homeId === fixturePlayerFilter ||
+        fx.awayId === fixturePlayerFilter;
+      if (!hasPlayer) return false;
+
+      if (fixtureOpponentFilter === 'all') return true;
+      if (fixturePlayerFilter !== 'all') {
+        return (
+          (fx.homeId === fixturePlayerFilter && fx.awayId === fixtureOpponentFilter) ||
+          (fx.homeId === fixtureOpponentFilter && fx.awayId === fixturePlayerFilter)
+        );
+      }
+      return fx.homeId === fixtureOpponentFilter || fx.awayId === fixtureOpponentFilter;
+    });
+  }, [unplayedFixtures, fixturePlayerFilter, fixtureOpponentFilter]);
+
+  const pairedSecondFixture = useMemo(() => {
+    if (!subHomeId || !subAwayId) return null;
+    const candidates = unplayedFixtures
+      .filter((fx) => {
+        const samePair =
+          (fx.homeId === subHomeId && fx.awayId === subAwayId) ||
+          (fx.homeId === subAwayId && fx.awayId === subHomeId);
+        if (!samePair) return false;
+        const isCurrent =
+          Number(fx.gw) === Number(subGw) &&
+          fx.homeId === subHomeId &&
+          fx.awayId === subAwayId;
+        return !isCurrent;
+      })
+      .sort((a, b) => Number(a.gw) - Number(b.gw));
+    return candidates[0] || null;
+  }, [unplayedFixtures, subHomeId, subAwayId, subGw]);
 
   const myNextFixture = useMemo(() => {
     if (!isRegisteredUser || !currentUser) return null;
@@ -871,6 +914,18 @@ export default function App() {
     );
   };
 
+  const resetSecondGameState = () => {
+    setIncludeSecondGame(false);
+    setSub2HomeScore(0);
+    setSub2AwayScore(0);
+    setSub2ProofFile(null);
+    setSub2ProofPreview('');
+    setSub2ProofLink('');
+    setOcr2Loading(false);
+    setOcr2Status('');
+    setOcr2Meta(null);
+  };
+
   const applyFixtureSelection = (fx) => {
     setSubHomeId(fx.homeId);
     setSubAwayId(fx.awayId);
@@ -879,6 +934,7 @@ export default function App() {
     setSubAwayScore(0);
     setOcrStatus('');
     setOcrMeta(null);
+    resetSecondGameState();
   };
 
   const openSubmitForFixture = (fx) => {
@@ -962,11 +1018,19 @@ export default function App() {
       img.src = dataUrl;
     });
 
-  const handleAutoDetectOCR = async (imageDataUrlOverride = null) => {
-    const targetDataUrl = imageDataUrlOverride || subProofPreview;
+  const runScoreOcrForFixture = async ({
+    targetDataUrl,
+    homeId,
+    awayId,
+    setLoading,
+    setMeta,
+    setStatus,
+    setHomeScore,
+    setAwayScore,
+  }) => {
     if (!targetDataUrl || !targetDataUrl.startsWith('data:image/')) {
-      setOcrMeta({ error: true });
-      setOcrStatus(
+      setMeta({ error: true });
+      setStatus(
         lang === 'es'
           ? 'Sube una imagen (PNG, JPG o WEBP) del marcador primero.'
           : 'Please upload a screenshot image (PNG, JPG, or WEBP) first.'
@@ -974,9 +1038,9 @@ export default function App() {
       return;
     }
 
-    setOcrLoading(true);
-    setOcrMeta(null);
-    setOcrStatus(
+    setLoading(true);
+    setMeta(null);
+    setStatus(
       lang === 'es'
         ? 'Analizando captura del partido con IA...'
         : 'Analyzing match scoreboard screenshot with AI...'
@@ -989,10 +1053,10 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           imageDataUrl: optimizedImageDataUrl,
-          homePlayer: getMember(subHomeId)?.gamertag || 'Home',
-          awayPlayer: getMember(subAwayId)?.gamertag || 'Away',
-          homeClub: league.teamNames?.[subHomeId] || '',
-          awayClub: league.teamNames?.[subAwayId] || '',
+          homePlayer: getMember(homeId)?.gamertag || 'Home',
+          awayPlayer: getMember(awayId)?.gamertag || 'Away',
+          homeClub: league.teamNames?.[homeId] || '',
+          awayClub: league.teamNames?.[awayId] || '',
           game: league.game || 'EA Sports FC 27',
         }),
       });
@@ -1000,8 +1064,8 @@ export default function App() {
       const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        setOcrMeta({ error: true });
-        setOcrStatus(
+        setMeta({ error: true });
+        setStatus(
           data?.error ||
             (lang === 'es'
               ? 'No se pudo leer el marcador automáticamente. Ingresa los goles manualmente.'
@@ -1012,9 +1076,9 @@ export default function App() {
 
       const h = Math.min(99, Math.max(0, Number(data.homeScore) || 0));
       const a = Math.min(99, Math.max(0, Number(data.awayScore) || 0));
-      setSubHomeScore(h);
-      setSubAwayScore(a);
-      setOcrMeta({
+      setHomeScore(h);
+      setAwayScore(a);
+      setMeta({
         confidence: data.confidence,
         detectedHomeTeam: data.detectedHomeTeam,
         detectedAwayTeam: data.detectedAwayTeam,
@@ -1022,7 +1086,7 @@ export default function App() {
         notes: data.notes,
         error: false,
       });
-      setOcrStatus(
+      setStatus(
         data.matchesExpectedFixture === false
           ? lang === 'es'
             ? `Marcador leído (${h} - ${a}), pero la captura puede no coincidir con este partido. Verifica antes de enviar.`
@@ -1032,15 +1096,42 @@ export default function App() {
             : `AI detected score: ${h} - ${a}. Please verify before submitting.`
       );
     } catch {
-      setOcrMeta({ error: true });
-      setOcrStatus(
+      setMeta({ error: true });
+      setStatus(
         lang === 'es'
           ? 'Error de conexión al analizar la imagen. Ingresa el marcador manualmente.'
           : 'Network error while analyzing screenshot. You can still enter the score manually.'
       );
     } finally {
-      setOcrLoading(false);
+      setLoading(false);
     }
+  };
+
+  const handleAutoDetectOCR = async (imageDataUrlOverride = null) => {
+    await runScoreOcrForFixture({
+      targetDataUrl: imageDataUrlOverride || subProofPreview,
+      homeId: subHomeId,
+      awayId: subAwayId,
+      setLoading: setOcrLoading,
+      setMeta: setOcrMeta,
+      setStatus: setOcrStatus,
+      setHomeScore: setSubHomeScore,
+      setAwayScore: setSubAwayScore,
+    });
+  };
+
+  const handleAutoDetectOCR2 = async (imageDataUrlOverride = null) => {
+    if (!pairedSecondFixture) return;
+    await runScoreOcrForFixture({
+      targetDataUrl: imageDataUrlOverride || sub2ProofPreview,
+      homeId: pairedSecondFixture.homeId,
+      awayId: pairedSecondFixture.awayId,
+      setLoading: setOcr2Loading,
+      setMeta: setOcr2Meta,
+      setStatus: setOcr2Status,
+      setHomeScore: setSub2HomeScore,
+      setAwayScore: setSub2AwayScore,
+    });
   };
 
   const openProofViewer = (match, list = []) => {
@@ -1067,12 +1158,14 @@ export default function App() {
     setProofViewerMatch(match);
   };
 
-  const handleProofFileChange = (e) => {
-    const file = e.target.files?.[0];
+  const processProofUpload = (
+    file,
+    { setFile, setStatus, setMeta, setPreview, onImageReady }
+  ) => {
     if (!file) return;
-    setSubProofFile(file);
-    setOcrStatus('');
-    setOcrMeta(null);
+    setFile(file);
+    setStatus('');
+    setMeta(null);
 
     // Capture upload IP & server timestamp when the proof file is uploaded
     fetchClientUploadMeta().then(({ ip, timestamp }) => {
@@ -1084,16 +1177,16 @@ export default function App() {
       const reader = new FileReader();
       reader.onload = () => {
         const dataUrl = String(reader.result || '');
-        setSubProofPreview(dataUrl);
+        setPreview(dataUrl);
         if (dataUrl) {
-          handleAutoDetectOCR(dataUrl);
+          onImageReady(dataUrl);
         }
       };
       reader.readAsDataURL(file);
     } else if (file.type.startsWith('video/')) {
       const maxVideoBytes = 8 * 1024 * 1024;
       if (file.size > maxVideoBytes) {
-        setSubProofPreview('');
+        setPreview('');
         showToast(
           lang === 'es'
             ? 'El video supera 8 MB. Pega un enlace de YouTube, Twitch o clip para compartirlo.'
@@ -1103,12 +1196,32 @@ export default function App() {
       }
       const reader = new FileReader();
       reader.onload = () => {
-        setSubProofPreview(String(reader.result || ''));
+        setPreview(String(reader.result || ''));
       };
       reader.readAsDataURL(file);
     } else {
-      setSubProofPreview('');
+      setPreview('');
     }
+  };
+
+  const handleProofFileChange = (e) => {
+    processProofUpload(e.target.files?.[0], {
+      setFile: setSubProofFile,
+      setStatus: setOcrStatus,
+      setMeta: setOcrMeta,
+      setPreview: setSubProofPreview,
+      onImageReady: (dataUrl) => handleAutoDetectOCR(dataUrl),
+    });
+  };
+
+  const handleSecondProofFileChange = (e) => {
+    processProofUpload(e.target.files?.[0], {
+      setFile: setSub2ProofFile,
+      setStatus: setOcr2Status,
+      setMeta: setOcr2Meta,
+      setPreview: setSub2ProofPreview,
+      onImageReady: (dataUrl) => handleAutoDetectOCR2(dataUrl),
+    });
   };
 
   const handleSubmitMatch = async (e) => {
@@ -1140,8 +1253,8 @@ export default function App() {
     if (!subProofFile && !subProofLink.trim()) {
       showToast(
         lang === 'es'
-          ? 'Debes subir una foto/video o enlace.'
-          : 'Proof required: upload a photo/video or stream link.'
+          ? 'Debes subir una foto/video o enlace para el Partido 1.'
+          : 'Proof required: upload a photo/video or stream link for Game 1.'
       );
       return;
     }
@@ -1163,13 +1276,59 @@ export default function App() {
       return;
     }
 
+    const submittingSecond = Boolean(includeSecondGame && pairedSecondFixture);
+    let proof2Url = '';
+    if (submittingSecond) {
+      const secondAlreadySubmitted = matches.some(
+        (mt) =>
+          mt.leagueId === league.id &&
+          Number(mt.gw) === Number(pairedSecondFixture.gw) &&
+          ((mt.homeId === pairedSecondFixture.homeId &&
+            mt.awayId === pairedSecondFixture.awayId) ||
+            (mt.homeId === pairedSecondFixture.awayId &&
+              mt.awayId === pairedSecondFixture.homeId))
+      );
+      if (secondAlreadySubmitted) {
+        showToast(
+          lang === 'es'
+            ? 'El Partido 2 ya fue enviado anteriormente.'
+            : 'Game 2 has already been submitted.'
+        );
+        return;
+      }
+      if (!sub2ProofFile && !sub2ProofLink.trim()) {
+        showToast(
+          lang === 'es'
+            ? 'Sube también la foto/video o enlace del Partido 2 (o desactiva la opción de Partido 2).'
+            : 'Please upload proof for Game 2 as well (or toggle Game 2 off).'
+        );
+        return;
+      }
+      const rawProof2Url =
+        sub2ProofPreview ||
+        sub2ProofLink.trim() ||
+        `https://placehold.co/800x450/0f172a/10b981?text=${encodeURIComponent(
+          `${getMember(pairedSecondFixture.homeId)?.gamertag} ${sub2HomeScore}-${sub2AwayScore} ${getMember(pairedSecondFixture.awayId)?.gamertag}`
+        )}`;
+      proof2Url = sanitizeProofUrl(rawProof2Url);
+      if (!proof2Url) {
+        showToast(
+          lang === 'es'
+            ? 'Enlace de evidencia inválido para el Partido 2.'
+            : 'Invalid proof link for Game 2 (use https:// or upload an image).'
+        );
+        return;
+      }
+    }
+
     const uploadMeta = await fetchClientUploadMeta();
     const submittedAt =
       uploadMeta.timestamp || subUploadTimestamp || new Date().toISOString();
     const uploadIp = subUploadIp || uploadMeta.ip || '';
+    const nowTs = Date.now();
 
     const newMatch = {
-      id: `mt-${Date.now()}`,
+      id: `mt-${nowTs}`,
       leagueId: league.id,
       gw: Number(subGw),
       date: submittedAt.slice(0, 10),
@@ -1184,8 +1343,26 @@ export default function App() {
       proofUrl,
     };
 
+    const newMatch2 = submittingSecond
+      ? {
+          id: `mt-${nowTs + 1}`,
+          leagueId: league.id,
+          gw: Number(pairedSecondFixture.gw),
+          date: submittedAt.slice(0, 10),
+          submittedAt,
+          uploadIp,
+          homeId: pairedSecondFixture.homeId,
+          awayId: pairedSecondFixture.awayId,
+          homeScore: Number(sub2HomeScore),
+          awayScore: Number(sub2AwayScore),
+          status: league.twoPartyVerify ? 'pending' : 'approved',
+          submittedBy: currentUser?.gamertag || 'Player',
+          proofUrl: proof2Url,
+        }
+      : null;
+
     const previousMatches = matches;
-    setMatches((prev) => [newMatch, ...prev]);
+    setMatches((prev) => (newMatch2 ? [newMatch2, newMatch, ...prev] : [newMatch, ...prev]));
 
     const { data, error } = await submitMatchResult(newMatch);
     if (error) {
@@ -1199,14 +1376,40 @@ export default function App() {
       );
     }
 
+    if (newMatch2) {
+      const { data: data2, error: error2 } = await submitMatchResult(newMatch2);
+      if (error2) {
+        setMatches((prev) => prev.filter((mt) => mt.id !== newMatch2.id));
+        showToast(
+          `${lang === 'es' ? 'Partido 1 enviado, pero falló el Partido 2: ' : 'Game 1 saved, but Game 2 failed: '}${formatSupabaseError(error2, lang)}`
+        );
+        return;
+      }
+      if (data2 && data2.id !== newMatch2.id) {
+        setMatches((prev) =>
+          prev.map((mt) => (mt.id === newMatch2.id ? { ...mt, ...data2 } : mt))
+        );
+      }
+    }
+
+    resetSecondGameState();
+    setSubFixtureLocked(false);
     showToast(
-      league.twoPartyVerify
-        ? lang === 'es'
-          ? 'Resultado enviado. Pendiente de confirmación del rival.'
-          : 'Result submitted — awaiting opponent confirmation.'
-        : lang === 'es'
-          ? 'Resultado aprobado y tabla actualizada.'
-          : 'Result approved & standings updated.'
+      newMatch2
+        ? league.twoPartyVerify
+          ? lang === 'es'
+            ? 'Ambos partidos enviados. Pendientes de confirmación del rival.'
+            : 'Both matches submitted — awaiting opponent confirmation.'
+          : lang === 'es'
+            ? 'Ambos partidos aprobados y tabla actualizada.'
+            : 'Both matches approved & standings updated!'
+        : league.twoPartyVerify
+          ? lang === 'es'
+            ? 'Resultado enviado. Pendiente de confirmación del rival.'
+            : 'Result submitted — awaiting opponent confirmation.'
+          : lang === 'es'
+            ? 'Resultado aprobado y tabla actualizada.'
+            : 'Result approved & standings updated.'
     );
     setActiveTab('dashboard');
   };
@@ -1663,25 +1866,76 @@ export default function App() {
                       ? `Próximos Partidos (${filteredFixtures.length})`
                       : `Upcoming Fixtures (${filteredFixtures.length})`}
                   </h2>
-                  <select
-                    value={fixturePlayerFilter}
-                    onChange={(e) => setFixturePlayerFilter(e.target.value)}
-                    className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
-                      isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
-                    }`}
-                  >
-                    <option value="all">
-                      {lang === 'es' ? 'Todos los Jugadores' : 'All Players'}
-                    </option>
-                    {league.memberIds.map((id) => {
-                      const m = getMember(id);
-                      return m ? (
-                        <option key={id} value={id}>
-                          {m.gamertag}
-                        </option>
-                      ) : null;
-                    })}
-                  </select>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={fixturePlayerFilter}
+                      aria-label={lang === 'es' ? 'Filtrar jugador' : 'Filter player'}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setFixturePlayerFilter(nextVal);
+                        if (nextVal !== 'all' && nextVal === fixtureOpponentFilter) {
+                          setFixtureOpponentFilter('all');
+                        }
+                      }}
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
+                        isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
+                      }`}
+                    >
+                      <option value="all">
+                        {lang === 'es' ? 'Todos los Jugadores' : 'All Players'}
+                      </option>
+                      {league.memberIds.map((id) => {
+                        const m = getMember(id);
+                        return m ? (
+                          <option key={id} value={id}>
+                            {m.gamertag}
+                          </option>
+                        ) : null;
+                      })}
+                    </select>
+
+                    <span className={`text-[11px] font-black uppercase ${mutedText}`}>vs</span>
+
+                    <select
+                      value={fixtureOpponentFilter}
+                      aria-label={lang === 'es' ? 'Seleccionar rival' : 'Select opponent'}
+                      onChange={(e) => setFixtureOpponentFilter(e.target.value)}
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
+                        isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
+                      }`}
+                    >
+                      <option value="all">
+                        {lang === 'es' ? 'Cualquier Rival' : 'Any Opponent'}
+                      </option>
+                      {league.memberIds
+                        .filter((id) => id !== fixturePlayerFilter)
+                        .map((id) => {
+                          const m = getMember(id);
+                          return m ? (
+                            <option key={id} value={id}>
+                              {m.gamertag}
+                            </option>
+                          ) : null;
+                        })}
+                    </select>
+
+                    {(fixturePlayerFilter !== 'all' || fixtureOpponentFilter !== 'all') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFixturePlayerFilter('all');
+                          setFixtureOpponentFilter('all');
+                        }}
+                        className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors ${
+                          isLight
+                            ? 'border-slate-300 text-slate-600 hover:bg-slate-100'
+                            : 'border-slate-700 text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        {lang === 'es' ? 'Todos' : 'Clear'}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {filteredFixtures.length === 0 ? (
@@ -1919,11 +2173,28 @@ export default function App() {
                 ocrLoading={ocrLoading}
                 ocrStatus={ocrStatus}
                 ocrMeta={ocrMeta}
+                pairedSecondFixture={pairedSecondFixture}
+                includeSecondGame={includeSecondGame}
+                setIncludeSecondGame={setIncludeSecondGame}
+                sub2HomeScore={sub2HomeScore}
+                setSub2HomeScore={setSub2HomeScore}
+                sub2AwayScore={sub2AwayScore}
+                setSub2AwayScore={setSub2AwayScore}
+                sub2ProofFile={sub2ProofFile}
+                sub2ProofPreview={sub2ProofPreview}
+                sub2ProofLink={sub2ProofLink}
+                setSub2ProofLink={setSub2ProofLink}
+                ocr2Loading={ocr2Loading}
+                ocr2Status={ocr2Status}
+                ocr2Meta={ocr2Meta}
                 onSelectFixture={applyFixtureSelection}
                 onProofFileChange={handleProofFileChange}
                 onAutoDetectOCR={handleAutoDetectOCR}
+                onSecondProofFileChange={handleSecondProofFileChange}
+                onAutoDetectOCR2={handleAutoDetectOCR2}
                 onSubmitMatch={handleSubmitMatch}
                 onBack={() => {
+                  resetSecondGameState();
                   setSubFixtureLocked(false);
                   setActiveTab('dashboard');
                 }}
