@@ -1,1 +1,131 @@
 @import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  table,
+  td,
+  th {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* ============================================================================
+   1. DARK MODE — Midnight Pitch (Default)
+   Obsidian Slate (#0B0F17), Deep Charcoal (#151C28), Steel Navy (#1E293B),
+   Electric Pitch Green (#10B981), Stadium Floodlight Cyan (#06B6D4),
+   Crisp White (#F8FAFC), Muted Silver (#94A3B8).
+   ============================================================================ */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-slate-950: #0b0f17;
+  --color-slate-900: #151c28;
+  --color-slate-800: #1e293b;
+  --color-slate-700: #2c3b52;
+  --color-slate-600: #475569;
+  --color-slate-500: #64748b;
+  --color-slate-400: #94a3b8;
+  --color-slate-300: #cbd5e1;
+  --color-slate-200: #e2e8f0;
+  --color-slate-100: #f8fafc;
+
+  /* Primary Accent: Electric Pitch Green */
+  --color-emerald-900: #064e3b;
+  --color-emerald-700: #059669;
+  --color-emerald-600: #10b981;
+  --color-emerald-500: #18cc90;
+  --color-emerald-400: #10b981;
+  --color-emerald-300: #34d399;
+  --color-teal-600: #06b6d4;
+
+  /* Secondary Accent: Stadium Floodlight Cyan */
+  --color-blue-600: #0891b2;
+  --color-blue-500: #06b6d4;
+  --color-blue-400: #06b6d4;
+  --color-sky-600: #0891b2;
+  --color-sky-500: #06b6d4;
+  --color-sky-400: #06b6d4;
+}
+
+/* ============================================================================
+   2. SELECTA — High-Contrast Graphite, Crisp White & El Salvador Azul
+   True neutral dark charcoal canvas (no blue-on-blue wash), bright white ink,
+   and vibrant Salvadoran blue + sky accents strictly for focus & actions.
+   ============================================================================ */
+:root[data-theme="selecta"] {
+  color-scheme: dark;
+  --color-slate-950: #090a0e;
+  --color-slate-900: #14161d;
+  --color-slate-800: #272b36;
+  --color-slate-700: #3a4050;
+  --color-slate-600: #5c6478;
+  --color-slate-500: #858fa3;
+  --color-slate-400: #adb6c7;
+  --color-slate-300: #d5dce8;
+  --color-slate-200: #ebeef5;
+  --color-slate-100: #ffffff;
+
+  /* Crisp high-contrast Salvadoran Azul + bright Sky highlight on neutral charcoal */
+  --color-emerald-900: #102a5c;
+  --color-emerald-700: #1d4ed8;
+  --color-emerald-600: #2563eb;
+  --color-emerald-500: #3b82f6;
+  --color-emerald-400: #38bdf8;
+  --color-emerald-300: #7dd3fc;
+  --color-teal-600: #0284c7;
+
+  /* Secondary buttons stay crisp neutral/cobalt without muddying contrast */
+  --color-blue-600: #1d4ed8;
+  --color-blue-500: #2563eb;
+  --color-blue-400: #60a5fa;
+  --color-sky-400: #7dd3fc;
+  --color-amber-400: #fbbf24;
+}
+
+/* ============================================================================
+   3. STUDIO — Refined Editorial Light (Alabaster & Pitch Emerald)
+   Warm alabaster canvas, crisp porcelain cards, deep carbon ink,
+   and accessible forest-pitch emerald accents (WCAG AA on white surfaces).
+   ============================================================================ */
+:root[data-theme="studio"] {
+  color-scheme: light;
+  --color-slate-950: #111317;
+  --color-slate-900: #1a1d23;
+  --color-slate-800: #2c303a;
+  --color-slate-700: #454954;
+  --color-slate-600: #575c68;
+  --color-slate-500: #676c78;
+  --color-slate-400: #7c818d;
+  --color-slate-300: #d5d5ce;
+  --color-slate-200: #e5e5df;
+  --color-slate-100: #eeede7;
+  --color-slate-50: #f6f6f2;
+
+  /* Primary accent: Editorial Pitch Emerald (deepened -400 for crisp contrast on white) */
+  --color-emerald-900: #064e3b;
+  --color-emerald-700: #0b5d42;
+  --color-emerald-600: #0f7655;
+  --color-emerald-500: #148c65;
+  --color-emerald-400: #0d7a56;
+  --color-emerald-300: #0f7655;
+  --color-teal-600: #0a5c46;
+
+  /* High-contrast editorial semantic tones on light surfaces */
+  --color-amber-400: #b45309;
+  --color-amber-300: #92400e;
+  --color-blue-600: #1d4ed8;
+  --color-blue-500: #2563eb;
+  --color-blue-400: #1d4ed8;
+  --color-sky-400: #0369a1;
+  --color-indigo-400: #4338ca;
+  --color-rose-400: #be123c;
+}

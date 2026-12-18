@@ -1,0 +1,279 @@
+import React from 'react';
+import {
+  Trophy,
+  Users,
+  Upload,
+  Shield,
+  Globe,
+  LogOut,
+  LogIn,
+  Award,
+  BookOpen,
+  Film,
+  Palette,
+} from 'lucide-react';
+import { APP_THEMES, getThemeConfig } from '../lib/themes';
+
+export function Sidebar({
+  league,
+  lang,
+  setLang,
+  theme = 'dark',
+  setTheme,
+  isLight,
+  mutedText,
+  activeTab,
+  setActiveTab,
+  isAdmin,
+  isRegisteredUser = false,
+  currentUser,
+  setCurrentUserId,
+  myNextFixture,
+  openSubmitForFixture,
+  isSupabaseConfigured = false,
+  supabaseUser = null,
+  onOpenAuthModal,
+  onSignOut,
+}) {
+  const activeThemeConfig = getThemeConfig(theme);
+
+  const cycleTheme = () => {
+    const idx = APP_THEMES.findIndex((t) => t.id === activeThemeConfig.id);
+    const next = APP_THEMES[(idx + 1) % APP_THEMES.length];
+    setTheme(next.id);
+  };
+
+  return (
+    <aside
+      className={`w-full md:w-64 md:min-h-screen md:sticky md:top-0 md:h-screen shrink-0 border-b md:border-b-0 md:border-r flex flex-col transition-colors duration-200 ${activeThemeConfig.sidebarClass}`}
+    >
+      {/* Brand Header (+ compact mobile theme/lang controls) */}
+      <div
+        className={`p-4 border-b flex items-center justify-between gap-3 ${
+          isLight ? 'border-slate-200' : 'border-slate-800/70'
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-lg shrink-0">
+            <Trophy className="w-5 h-5 text-white" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-sm font-extrabold tracking-tight truncate">{league.name}</h1>
+            <p className={`text-[10px] truncate ${mutedText}`}>
+              {league.season} · {league.game}
+            </p>
+            {(league.startDate || league.endDate) && (
+              <p className={`text-[10px] truncate ${mutedText}`}>
+                {league.startDate || 'TBD'} → {league.endDate || 'TBD'}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Compact mobile quick controls (Theme & Language) */}
+        <div className="flex md:hidden items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={cycleTheme}
+            title={
+              lang === 'es'
+                ? `Tema: ${activeThemeConfig.labelEs} (toca para cambiar)`
+                : `Theme: ${activeThemeConfig.labelEn} (tap to switch)`
+            }
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors ${
+              isLight
+                ? 'border-slate-300 bg-white hover:bg-slate-100 text-slate-800'
+                : 'border-slate-800 bg-slate-900 hover:bg-slate-800 text-slate-200'
+            }`}
+          >
+            <span
+              className={`w-3.5 h-3.5 rounded-full border border-slate-500/40 flex items-center justify-center shrink-0 ${activeThemeConfig.swatchBg}`}
+            >
+              <span className={`w-1.5 h-1.5 rounded-full ${activeThemeConfig.swatchAccent}`} />
+            </span>
+            <span>{lang === 'es' ? activeThemeConfig.labelEs : activeThemeConfig.labelEn}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setLang((l) => (l === 'en' ? 'es' : 'en'))}
+            aria-label="Toggle language"
+            className={`px-2 py-1.5 rounded-xl border text-[11px] font-bold ${
+              isLight
+                ? 'border-slate-300 bg-white text-slate-700'
+                : 'border-slate-800 bg-slate-900 text-slate-200'
+            }`}
+          >
+            {lang.toUpperCase()}
+          </button>
+        </div>
+      </div>
+
+      {/* Navigation */}
+      <nav className="p-3 flex-1 flex flex-row md:flex-col gap-1.5 overflow-x-auto md:overflow-x-visible">
+        {[
+          { id: 'dashboard', label: lang === 'es' ? 'Tabla & Partidos' : 'Dashboard & Table', icon: Trophy },
+          { id: 'matches', label: lang === 'es' ? 'Pruebas y Media' : 'Matches & Proof', icon: Film },
+          ...(isRegisteredUser
+            ? [{ id: 'submit', label: lang === 'es' ? 'Enviar Resultado' : 'Submit Result', icon: Upload }]
+            : []),
+          { id: 'members', label: lang === 'es' ? 'Jugadores' : 'Members & Profiles', icon: Users },
+          { id: 'awards', label: lang === 'es' ? 'Vitrina y Premios' : 'Trophy Case', icon: Award },
+          { id: 'rules', label: lang === 'es' ? 'Cómo Funciona' : 'How It Works', icon: BookOpen },
+          ...(isAdmin
+            ? [{ id: 'leagues', label: lang === 'es' ? 'Gestionar Ligas' : 'Manage Leagues', icon: Shield }]
+            : []),
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors md:w-full ${
+                active
+                  ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/25'
+                  : isLight
+                    ? 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    : 'text-slate-400 hover:bg-slate-900 hover:text-slate-100'
+              }`}
+            >
+              <Icon className="w-4 h-4 shrink-0" />
+              {tab.label}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Desktop Footer Controls */}
+      <div
+        className={`p-3 border-t space-y-2.5 hidden md:block ${
+          isLight ? 'border-slate-200' : 'border-slate-800/70'
+        }`}
+      >
+        {isRegisteredUser && (
+          <button
+            onClick={() => openSubmitForFixture(myNextFixture)}
+            className="w-full flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-900/30 transition-colors"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            {lang === 'es' ? 'Enviar Resultado' : 'Submit Result'}
+          </button>
+        )}
+
+        {/* 3-Theme Curated Palette Selector */}
+        <div
+          className={`p-2 rounded-xl border space-y-1.5 ${
+            isLight
+              ? 'bg-slate-50 border-slate-200'
+              : 'bg-slate-900/70 border-slate-800'
+          }`}
+        >
+          <div className="flex items-center justify-between px-1">
+            <span className={`text-[10px] font-bold flex items-center gap-1 ${mutedText}`}>
+              <Palette className="w-3 h-3 text-emerald-400" />
+              {lang === 'es' ? 'Tema Visual' : 'Theme'}
+            </span>
+            <span className={`text-[10px] font-semibold ${mutedText}`}>
+              {lang === 'es' ? activeThemeConfig.subtitleEs : activeThemeConfig.subtitleEn}
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-1">
+            {APP_THEMES.map((item) => {
+              const selected = activeThemeConfig.id === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTheme(item.id)}
+                  title={lang === 'es' ? item.subtitleEs : item.subtitleEn}
+                  className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-lg border text-[10px] font-bold transition-all ${
+                    selected
+                      ? 'bg-emerald-600/15 border-emerald-500/70 text-emerald-400 shadow-xs'
+                      : isLight
+                        ? 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                        : 'bg-slate-950/70 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`w-4 h-4 rounded-full border border-slate-500/40 flex items-center justify-center ${item.swatchBg}`}
+                  >
+                    <span className={`w-2 h-2 rounded-full ${item.swatchAccent}`} />
+                  </span>
+                  <span className="truncate max-w-full">
+                    {lang === 'es' ? item.labelEs : item.labelEn}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Language Toggle */}
+        <button
+          onClick={() => setLang((l) => (l === 'en' ? 'es' : 'en'))}
+          className={`w-full flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-bold transition-colors ${
+            isLight
+              ? 'border-slate-300 hover:bg-slate-100 text-slate-700'
+              : 'border-slate-800 hover:bg-slate-900 text-slate-200'
+          }`}
+        >
+          <Globe className="w-3.5 h-3.5" />
+          {lang === 'es' ? 'Idioma: Español' : 'Language: English'}
+        </button>
+
+        {/* Auth / Account */}
+        {currentUser ? (
+          <div className="space-y-1.5">
+            <button
+              onClick={() => (onSignOut ? onSignOut() : setCurrentUserId(null))}
+              className={`w-full flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-bold transition-colors ${
+                isLight
+                  ? 'border-slate-300 hover:bg-slate-100 text-slate-800'
+                  : 'border-slate-800 hover:bg-slate-900 text-slate-100'
+              }`}
+            >
+              <span className="flex items-center gap-1.5 min-w-0">
+                <span className="text-emerald-400 truncate">{currentUser.gamertag}</span>
+                {isAdmin && (
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[9px] font-black uppercase shrink-0">
+                    Admin
+                  </span>
+                )}
+              </span>
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
+            </button>
+            {isSupabaseConfigured && !supabaseUser && onOpenAuthModal && (
+              <button
+                onClick={onOpenAuthModal}
+                className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                {lang === 'es' ? 'Conectar Cuenta Supabase' : 'Sign In to Supabase'}
+              </button>
+            )}
+          </div>
+        ) : (
+          <button
+            onClick={() =>
+              isSupabaseConfigured && onOpenAuthModal
+                ? onOpenAuthModal()
+                : setCurrentUserId('m1')
+            }
+            className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold"
+          >
+            <LogIn className="w-3.5 h-3.5" />
+            {isSupabaseConfigured
+              ? lang === 'es'
+                ? 'Iniciar Sesión'
+                : 'Sign In'
+              : lang === 'es'
+                ? 'Iniciar Sesión (MrMerino)'
+                : 'Sign In (MrMerino)'}
+          </button>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+export default Sidebar;

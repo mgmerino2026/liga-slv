@@ -1,0 +1,973 @@
+import React, { useState, useMemo, useRef } from 'react';
+import {
+  Camera,
+  Check,
+  Clock,
+  Edit3,
+  Gamepad2,
+  MessageSquareQuote,
+  Phone,
+  Plus,
+  Search,
+  Shield,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import Flag from './Flag';
+import { isValidE164Phone, normalizeE164Phone } from '../lib/supabase';
+import {
+  TIMEZONE_OPTIONS,
+  detectLocalTimezone,
+  getShortTimezoneLabel,
+  normalizeTimezone,
+} from '../lib/timezones';
+
+const COLOR_PRESETS = [
+  '#10b981',
+  '#3b82f6',
+  '#8b5cf6',
+  '#ec4899',
+  '#f59e0b',
+  '#ef4444',
+  '#06b6d4',
+  '#6366f1',
+  '#14b8a6',
+  '#84cc16',
+];
+
+const PLATFORM_OPTIONS = [
+  { value: 'PlayStation', label: 'PlayStation' },
+  { value: 'Xbox', label: 'Xbox' },
+  { value: 'Computer', label: 'Computer (PC)' },
+  { value: 'Nintendo Switch', label: 'Nintendo Switch' },
+  { value: 'Mobile', label: 'Mobile' },
+  { value: 'Other', label: 'Other' },
+];
+
+function displayPlatform(platform) {
+  if (!platform) return 'PlayStation';
+  if (platform === 'PC') return 'Computer (PC)';
+  return platform;
+}
+
+function normalizePlatformValue(platform) {
+  if (platform === 'PC') return 'Computer';
+  return PLATFORM_OPTIONS.some((opt) => opt.value === platform) ? platform : 'PlayStation';
+}
+
+function splitNameFallback(displayName = '') {
+  const cleaned = String(displayName || '')
+    .replace(/\s*\(admin\)\s*/i, '')
+    .trim();
+  if (!cleaned) return { firstName: '', lastName: '' };
+  const parts = cleaned.split(/\s+/);
+  if (parts.length === 1) return { firstName: parts[0], lastName: '' };
+  return { firstName: parts[0], lastName: parts.slice(1).join(' ') };
+}
+
+const EMPTY_DRAFT = {
+  platform: 'PlayStation',
+  gamertag: '',
+  firstName: '',
+  lastName: '',
+  displayName: '',
+  discordUsername: '',
+  twitchUsername: '',
+  quote: '',
+  phone: '',
+  role: 'player',
+  country: 'SV',
+  timezone: 'America/El_Salvador',
+  rating: 6.5,
+  color: '#10b981',
+  avatarUrl: '',
+};
+
+export function MembersDirectory({
+  members,
+  standings,
+  honorsByMemberId = {},
+  isAdmin,
+  currentUser,
+  lang,
+  isLight,
+  surfaceBg,
+  mutedText,
+  onInspectMember,
+  onUpdateMemberProfile,
+  onCreateMemberProfile,
+  onDeleteMemberProfile,
+}) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [roleFilter, setRoleFilter] = useState('all');
+  const [editingMember, setEditingMember] = useState(null); // member object or { isNew: true }
+  const [draft, setDraft] = useState(EMPTY_DRAFT);
+  const [saving, setSaving] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [formError, setFormError] = useState('');
+  const avatarInputRef = useRef(null);
+
+  const visibleMembers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return members
+      .filter((m) => m.id !== 'm0')
+      .filter((m) => {
+        if (roleFilter === 'admin' && m.role !== 'admin') return false;
+        if (roleFilter === 'player' && m.role === 'admin') return false;
+        if (!q) return true;
+        return (
+          m.gamertag.toLowerCase().includes(q) ||
+          (m.firstName || '').toLowerCase().includes(q) ||
+          (m.lastName || '').toLowerCase().includes(q) ||
+          (m.displayName || '').toLowerCase().includes(q) ||
+          (m.platform || '').toLowerCase().includes(q) ||
+          (m.discordUsername || '').toLowerCase().includes(q) ||
+          (m.twitchUsername || '').toLowerCase().includes(q)
+        );
+      });
+  }, [members, searchQuery, roleFilter]);
+
+  const openEditModal = (member) => {
+    setFormError('');
+    setConfirmDeleteId(null);
+    setEditingMember(member);
+    const fallbackNames = splitNameFallback(member.displayName);
+    setDraft({
+      platform: normalizePlatformValue(member.platform),
+      gamertag: member.gamertag || '',
+      firstName: member.firstName || fallbackNames.firstName,
+      lastName: member.lastName || fallbackNames.lastName,
+      displayName: member.displayName || '',
+      discordUsername: member.discordUsername || '',
+      twitchUsername: member.twitchUsername || '',
+      quote: member.quote || '',
+      phone: member.phone || '',
+      role: member.role === 'admin' ? 'admin' : 'player',
+      country: member.country === 'US' ? 'US' : 'SV',
+      timezone: normalizeTimezone(member.timezone, member.country),
+      rating: Number(member.rating) || 6.0,
+      color: member.color || '#10b981',
+      avatarUrl: member.avatarUrl || '',
+    });
+  };
+
+  const openCreateModal = () => {
+    setFormError('');
+    setConfirmDeleteId(null);
+    setEditingMember({ isNew: true });
+    setDraft({
+      ...EMPTY_DRAFT,
+      timezone: detectLocalTimezone(),
+    });
+  };
+
+  const closeModal = () => {
+    setEditingMember(null);
+    setFormError('');
+    setConfirmDeleteId(null);
+    if (avatarInputRef.current) avatarInputRef.current.value = '';
+  };
+
+  const handleAvatarUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setFormError(
+        lang === 'es'
+          ? 'Selecciona una imagen válida (PNG, JPG, WEBP).'
+          : 'Please select a valid image file (PNG, JPG, WEBP).'
+      );
+      return;
+    }
+    setFormError('');
+    const reader = new FileReader();
+    reader.onload = () => {
+      setDraft((prev) => ({ ...prev, avatarUrl: String(reader.result || '') }));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    const trimmedTag = draft.gamertag.trim();
+    if (!trimmedTag) {
+      setFormError(lang === 'es' ? 'El Gamertag es obligatorio.' : 'Gamertag is required.');
+      return;
+    }
+
+    const normalizedPhone = normalizeE164Phone(draft.phone);
+    if (!isValidE164Phone(normalizedPhone)) {
+      setFormError(
+        lang === 'es'
+          ? 'El teléfono debe estar en formato E.164 (ej. +15551234567 o +50371234567).'
+          : 'Telephone # must be in E.164 format (e.g. +15551234567 or +50371234567).'
+      );
+      return;
+    }
+
+    setSaving(true);
+    setFormError('');
+    try {
+      const firstName = draft.firstName.trim();
+      const lastName = draft.lastName.trim();
+      const fullName = [firstName, lastName].filter(Boolean).join(' ');
+
+      const payload = {
+        ...draft,
+        gamertag: trimmedTag,
+        firstName,
+        lastName,
+        displayName: fullName || draft.displayName.trim() || trimmedTag,
+        discordUsername: draft.discordUsername.trim().replace(/^@+/, ''),
+        twitchUsername: draft.twitchUsername.trim().replace(/^@+/, ''),
+        quote: draft.quote.trim(),
+        phone: normalizedPhone,
+        rating: Math.min(9.9, Math.max(0, Number(draft.rating) || 6.0)),
+      };
+      if (editingMember?.isNew) {
+        const res = await onCreateMemberProfile?.(payload);
+        if (res && typeof res === 'object') {
+          if (res.ok) closeModal();
+          else setFormError(res.error || 'Failed to create member.');
+        } else if (res !== false) {
+          closeModal();
+        }
+      } else if (editingMember?.id) {
+        const res = await onUpdateMemberProfile?.(editingMember.id, payload);
+        if (res && typeof res === 'object') {
+          if (res.ok) closeModal();
+          else setFormError(res.error || 'Failed to update member.');
+        } else if (res !== false) {
+          closeModal();
+        }
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (memberId) => {
+    setSaving(true);
+    setFormError('');
+    try {
+      const res = await onDeleteMemberProfile?.(memberId);
+      if (res && typeof res === 'object') {
+        if (res.ok) closeModal();
+        else setFormError(res.error || 'Failed to delete member.');
+      } else if (res !== false) {
+        closeModal();
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const inputClass = `w-full px-3 py-2 rounded-xl border text-xs font-medium ${
+    isLight
+      ? 'bg-white border-slate-300 text-slate-900'
+      : 'bg-slate-950 border-slate-700 text-slate-100'
+  }`;
+
+  const canOpenEditModal = Boolean(
+    editingMember &&
+      (isAdmin || (!editingMember.isNew && currentUser?.id === editingMember.id))
+  );
+
+  return (
+    <div className="space-y-4">
+      {/* Header & Filters */}
+      <div
+        className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${surfaceBg}`}
+      >
+        <div className="flex items-center gap-2.5">
+          <Users className="w-5 h-5 text-emerald-400" />
+          <div>
+            <h2 className="text-base font-black">
+              {lang === 'es'
+                ? `Jugadores y Perfiles (${visibleMembers.length})`
+                : `Members & Profiles (${visibleMembers.length})`}
+            </h2>
+            <p className={`text-[11px] ${mutedText}`}>
+              {isAdmin
+                ? lang === 'es'
+                  ? 'Como administrador puedes crear o modificar perfiles y roles. Doble clic para ver estadísticas.'
+                  : 'As an admin you can create or edit member profiles and roles. Double-click any card to inspect full stats.'
+                : lang === 'es'
+                  ? 'Doble clic en cualquier jugador para inspeccionar sus estadísticas completas.'
+                  : 'Double-click any player card to inspect full tracked statistics.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search
+              className={`w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 ${mutedText}`}
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={
+                lang === 'es' ? 'Buscar gamertag, nombre, Discord...' : 'Search gamertag, name, Discord...'
+              }
+              className={`pl-8 pr-3 py-1.5 rounded-xl border text-xs ${
+                isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
+              }`}
+            />
+          </div>
+
+          <select
+            value={roleFilter}
+            onChange={(e) => setRoleFilter(e.target.value)}
+            className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
+              isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
+            }`}
+          >
+            <option value="all">{lang === 'es' ? 'Todos los Roles' : 'All Roles'}</option>
+            <option value="admin">{lang === 'es' ? 'Administradores' : 'Admins'}</option>
+            <option value="player">{lang === 'es' ? 'Jugadores' : 'Players'}</option>
+          </select>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-900/20"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              {lang === 'es' ? 'Agregar Miembro' : 'Add Member'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Member Cards Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {visibleMembers.map((m) => {
+          const r = standings.find((s) => s.id === m.id);
+          const honors = honorsByMemberId[m.id] || null;
+          const hasHonors = Boolean(
+            honors &&
+              (honors.goldCount > 0 ||
+                honors.silverCount > 0 ||
+                honors.bronzeCount > 0 ||
+                (honors.customAwards?.length || 0) > 0)
+          );
+          const isMemberAdmin =
+            m.role === 'admin' ||
+            m.id === 'm1' ||
+            m.gamertag?.toLowerCase() === 'mrmerino';
+          const isMe = currentUser?.id === m.id;
+          const canEditCard = isAdmin || isMe;
+          const fullName =
+            [m.firstName, m.lastName].filter(Boolean).join(' ') || m.displayName;
+
+          return (
+            <div
+              key={m.id}
+              onDoubleClick={() => onInspectMember(m.id)}
+              title={
+                lang === 'es'
+                  ? 'Doble clic para ver estadísticas'
+                  : 'Double-click to inspect player stats'
+              }
+              className={`p-4 rounded-2xl border transition-all cursor-pointer hover:border-emerald-500/50 flex flex-col justify-between ${surfaceBg}`}
+            >
+              <div>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className="w-11 h-11 rounded-xl flex items-center justify-center text-white font-black text-base shrink-0 overflow-hidden"
+                      style={{ backgroundColor: m.color }}
+                    >
+                      {m.avatarUrl ? (
+                        <img
+                          src={m.avatarUrl}
+                          alt={m.gamertag}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        (m.gamertag || '?')[0]
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      {/* Platform + Gamertag next to each other */}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                            isLight
+                              ? 'bg-slate-200 text-slate-700'
+                              : 'bg-slate-800 text-slate-300'
+                          }`}
+                        >
+                          <Gamepad2 className="w-2.5 h-2.5 text-emerald-400" />
+                          {displayPlatform(m.platform)}
+                        </span>
+                        <span className="font-black text-sm truncate">{m.gamertag}</span>
+                        <Flag country={m.country} />
+                      </div>
+                      <p className={`text-[11px] truncate mt-0.5 ${mutedText}`}>{fullName}</p>
+                      <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                        {isMemberAdmin && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[9px] font-black uppercase">
+                            <Shield className="w-2.5 h-2.5" />
+                            Admin
+                          </span>
+                        )}
+                        {isMe && (
+                          <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-400 text-[9px] font-black uppercase">
+                            {lang === 'es' ? 'Tu Cuenta' : 'You'}
+                          </span>
+                        )}
+                        {m.discordUsername && (
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[9px] font-bold">
+                            Discord: {m.discordUsername}
+                          </span>
+                        )}
+                        {m.twitchUsername && (
+                          <span className="px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 text-[9px] font-bold">
+                            Twitch: {m.twitchUsername}
+                          </span>
+                        )}
+                        {m.timezone && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 text-[9px] font-bold">
+                            <Clock className="w-2.5 h-2.5" />
+                            {m.timezone.split('/').pop()?.replace(/_/g, ' ')}
+                          </span>
+                        )}
+                      </div>
+                      {hasHonors && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] font-bold tabular-nums">
+                          {honors.goldCount > 0 && (
+                            <span className="text-amber-400">
+                              🏆 ×{honors.goldCount}
+                            </span>
+                          )}
+                          {honors.silverCount > 0 && (
+                            <span className={mutedText}>🥈 ×{honors.silverCount}</span>
+                          )}
+                          {honors.bronzeCount > 0 && (
+                            <span className="text-amber-600">🥉 ×{honors.bronzeCount}</span>
+                          )}
+                          {(honors.customAwards?.length || 0) > 0 && (
+                            <span className="text-emerald-400">
+                              ★ {honors.customAwards.length}{' '}
+                              {lang === 'es'
+                                ? honors.customAwards.length === 1
+                                  ? 'placa'
+                                  : 'placas'
+                                : honors.customAwards.length === 1
+                                  ? 'plaque'
+                                  : 'plaques'}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {canEditCard && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openEditModal(m);
+                      }}
+                      title={lang === 'es' ? 'Editar perfil' : 'Edit member profile'}
+                      className={`p-1.5 rounded-lg border text-xs font-bold shrink-0 transition-colors ${
+                        isLight
+                          ? 'border-slate-300 hover:bg-slate-100 text-slate-700'
+                          : 'border-slate-700 hover:bg-slate-800 text-slate-200'
+                      }`}
+                    >
+                      <Edit3 className="w-3.5 h-3.5 text-emerald-400" />
+                    </button>
+                  )}
+                </div>
+
+                {m.quote && (
+                  <p
+                    className={`mt-2.5 text-[11px] italic flex items-start gap-1.5 line-clamp-2 ${mutedText}`}
+                  >
+                    <MessageSquareQuote className="w-3.5 h-3.5 text-emerald-400/70 shrink-0 mt-0.5" />
+                    <span>&ldquo;{m.quote}&rdquo;</span>
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <div className="mt-4 pt-3 border-t border-slate-800/40 grid grid-cols-5 text-center text-xs">
+                  <div>
+                    <p className="font-black">{r?.p || 0}</p>
+                    <p className={`text-[10px] ${mutedText}`}>GP</p>
+                  </div>
+                  <div>
+                    <p className="font-black text-emerald-400">
+                      {r?.w || 0}-{r?.d || 0}-{r?.l || 0}
+                    </p>
+                    <p className={`text-[10px] ${mutedText}`}>W-D-L</p>
+                  </div>
+                  <div>
+                    <p className="font-black text-emerald-300">{r?.pts || 0}</p>
+                    <p className={`text-[10px] ${mutedText}`}>PTS</p>
+                  </div>
+                  <div>
+                    <p className="font-black">{r?.gf || 0}</p>
+                    <p className={`text-[10px] ${mutedText}`}>GF</p>
+                  </div>
+                  <div>
+                    <p className="font-black text-amber-400">
+                      {Number(m.rating || 0).toFixed(1)}
+                    </p>
+                    <p className={`text-[10px] ${mutedText}`}>OVR</p>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    {(r?.recentForm || []).length > 0 ? (
+                      r.recentForm.map((res, idx) => (
+                        <span
+                          key={idx}
+                          className={`w-5 h-5 rounded-md text-[10px] font-black flex items-center justify-center ${
+                            res === 'W'
+                              ? 'bg-emerald-500/20 text-emerald-400'
+                              : res === 'D'
+                                ? 'bg-amber-500/20 text-amber-400'
+                                : 'bg-rose-500/20 text-rose-400'
+                          }`}
+                        >
+                          {res}
+                        </span>
+                      ))
+                    ) : (
+                      <span className={`text-[10px] ${mutedText}`}>
+                        {lang === 'es' ? 'Sin partidos aún' : 'No form yet'}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onInspectMember(m.id)}
+                    className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300"
+                  >
+                    {lang === 'es' ? 'Ver Estadísticas →' : 'View Stats →'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Create / Edit Member Profile Modal */}
+      {canOpenEditModal && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={closeModal}
+        >
+          <div
+            className={`w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border shadow-2xl p-6 space-y-4 ${surfaceBg}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black flex items-center gap-2">
+                {editingMember.isNew ? (
+                  <>
+                    <Plus className="w-4 h-4 text-emerald-400" />
+                    {lang === 'es' ? 'Agregar Nuevo Miembro' : 'Add New Member'}
+                  </>
+                ) : (
+                  <>
+                    <Edit3 className="w-4 h-4 text-emerald-400" />
+                    {lang === 'es'
+                      ? `Editar Perfil: ${editingMember.gamertag}`
+                      : `Edit Profile: ${editingMember.gamertag}`}
+                  </>
+                )}
+              </h3>
+              <button
+                type="button"
+                onClick={closeModal}
+                className="p-1.5 rounded-lg hover:bg-slate-800/40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSave} className="space-y-4">
+              {/* Avatar Row */}
+              <div className="flex items-center gap-4">
+                <div
+                  className="w-14 h-14 rounded-2xl flex items-center justify-center text-white text-xl font-black overflow-hidden shrink-0 border border-white/15"
+                  style={{ backgroundColor: draft.color }}
+                >
+                  {draft.avatarUrl ? (
+                    <img
+                      src={draft.avatarUrl}
+                      alt={draft.gamertag || 'Avatar'}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    (draft.gamertag || 'P')[0].toUpperCase()
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => avatarInputRef.current?.click()}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold ${
+                      isLight
+                        ? 'border-slate-300 hover:bg-slate-100'
+                        : 'border-slate-700 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Camera className="w-3.5 h-3.5 text-emerald-400" />
+                    {lang === 'es' ? 'Subir Foto' : 'Upload Photo'}
+                  </button>
+                  {draft.avatarUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setDraft((prev) => ({ ...prev, avatarUrl: '' }))}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-bold hover:bg-rose-500/25"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      {lang === 'es' ? 'Quitar' : 'Remove'}
+                    </button>
+                  )}
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleAvatarUpload}
+                    className="hidden"
+                  />
+                </div>
+              </div>
+
+              {/* Row 1: Platform & Gamertag next to each other */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                    {lang === 'es' ? 'Plataforma de Juego' : 'Gaming Platform'}
+                  </label>
+                  <select
+                    value={draft.platform}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, platform: e.target.value }))}
+                    className={inputClass}
+                  >
+                    {PLATFORM_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                    {lang === 'es' ? 'Gamertag / ID en Plataforma *' : 'Platform Gamertag *'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={40}
+                    value={draft.gamertag}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, gamertag: e.target.value }))}
+                    className={inputClass}
+                    placeholder="e.g. MrMerino"
+                  />
+                </div>
+              </div>
+
+              {/* Row 2: First Name & Last Name */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                    {lang === 'es' ? 'Nombre' : 'First Name'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={draft.firstName}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, firstName: e.target.value }))}
+                    className={inputClass}
+                    placeholder="e.g. Melvin"
+                  />
+                </div>
+                <div>
+                  <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                    {lang === 'es' ? 'Apellido' : 'Last Name'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={draft.lastName}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, lastName: e.target.value }))}
+                    className={inputClass}
+                    placeholder="e.g. Merino"
+                  />
+                </div>
+              </div>
+
+              {/* Row 3: Discord & Twitch Usernames */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                    {lang === 'es' ? 'Usuario de Discord' : 'Discord Username'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={draft.discordUsername}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, discordUsername: e.target.value }))
+                    }
+                    className={inputClass}
+                    placeholder="e.g. mrmerino"
+                  />
+                </div>
+                <div>
+                  <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                    {lang === 'es' ? 'Usuario de Twitch' : 'Twitch Username'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={draft.twitchUsername}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, twitchUsername: e.target.value }))
+                    }
+                    className={inputClass}
+                    placeholder="e.g. mrmerino_live"
+                  />
+                </div>
+              </div>
+
+              {/* Row 4: Telephone # in E.164 Format */}
+              <div>
+                <label className={`block text-[11px] font-bold mb-1 flex items-center gap-1 ${mutedText}`}>
+                  <Phone className="w-3 h-3 text-emerald-400" />
+                  {lang === 'es' ? 'Teléfono (Formato E.164)' : 'Telephone # (E.164 Format)'}
+                </label>
+                <input
+                  type="tel"
+                  maxLength={20}
+                  value={draft.phone}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, phone: e.target.value }))}
+                  className={inputClass}
+                  placeholder="+15551234567 or +50371234567"
+                />
+                <p className={`mt-1 text-[10px] ${mutedText}`}>
+                  {lang === 'es'
+                    ? 'Incluye código de país con signo + (ej. +50371234567, +15551234567).'
+                    : 'Include "+" and country code with digits only (e.g. +15551234567, +50371234567).'}
+                </p>
+              </div>
+
+              {/* Row 5: Quote */}
+              <div>
+                <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                  {lang === 'es' ? 'Frase / Quote del Jugador' : 'Player Quote'}
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={160}
+                  value={draft.quote}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, quote: e.target.value }))}
+                  className={inputClass}
+                  placeholder={
+                    lang === 'es'
+                      ? 'Ej. "El balón siempre al piso."'
+                      : 'e.g. "Defense wins championships."'
+                  }
+                />
+              </div>
+
+              {/* Row 6: Country & Timezone */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                    {lang === 'es' ? 'País / Ubicación' : 'Country / Location'}
+                  </label>
+                  <select
+                    value={draft.country}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, country: e.target.value }))}
+                    className={inputClass}
+                  >
+                    <option value="SV">El Salvador (SV)</option>
+                    <option value="US">United States (US)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className={`block text-[11px] font-bold mb-1 flex items-center gap-1 ${mutedText}`}>
+                    <Clock className="w-3 h-3 text-emerald-400" />
+                    {lang === 'es' ? 'Zona Horaria' : 'Timezone'}
+                  </label>
+                  <select
+                    value={draft.timezone}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, timezone: e.target.value }))}
+                    className={inputClass}
+                  >
+                    {!TIMEZONE_OPTIONS.some((opt) => opt.value === draft.timezone) &&
+                      draft.timezone && (
+                        <option value={draft.timezone}>
+                          {getShortTimezoneLabel(draft.timezone)}
+                        </option>
+                      )}
+                    {TIMEZONE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Row 7: Admin Role & Base Rating */}
+              {isAdmin && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                      {lang === 'es' ? 'Rol' : 'Role'}
+                    </label>
+                    <select
+                      value={draft.role}
+                      disabled={
+                        editingMember.id === 'm1' ||
+                        editingMember.gamertag?.toLowerCase() === 'mrmerino'
+                      }
+                      onChange={(e) => setDraft((prev) => ({ ...prev, role: e.target.value }))}
+                      className={inputClass}
+                    >
+                      <option value="player">{lang === 'es' ? 'Jugador' : 'Player'}</option>
+                      <option value="admin">{lang === 'es' ? 'Administrador' : 'Admin'}</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                      {lang === 'es' ? 'Rating Base (OVR)' : 'Base Rating (OVR)'}
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      max="9.9"
+                      value={draft.rating}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, rating: e.target.value }))}
+                      className={inputClass}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Badge Color */}
+              <div>
+                <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                  {lang === 'es' ? 'Color de Perfil' : 'Badge Color'}
+                </label>
+                <div className="flex items-center gap-1.5 flex-wrap py-1">
+                  {COLOR_PRESETS.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => setDraft((prev) => ({ ...prev, color: hex }))}
+                      className={`w-6 h-6 rounded-lg border-2 transition-transform ${
+                        draft.color === hex
+                          ? 'border-white scale-110 shadow'
+                          : 'border-transparent opacity-75 hover:opacity-100'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                      aria-label={hex}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              {formError && (
+                <div className="p-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-300 text-xs font-bold">
+                  {formError}
+                </div>
+              )}
+
+              <div className="pt-2 border-t border-slate-800/40 flex flex-wrap items-center justify-between gap-2">
+                {isAdmin &&
+                !editingMember.isNew &&
+                editingMember.id !== 'm1' &&
+                editingMember.gamertag?.toLowerCase() !== 'mrmerino' &&
+                editingMember.id !== currentUser?.id ? (
+                  confirmDeleteId === editingMember.id ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => handleDelete(editingMember.id)}
+                        className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold"
+                      >
+                        {lang === 'es' ? 'Confirmar Eliminar' : 'Confirm Delete'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold ${
+                          isLight ? 'border-slate-300' : 'border-slate-700'
+                        }`}
+                      >
+                        {lang === 'es' ? 'Cancelar' : 'Cancel'}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(editingMember.id)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-bold"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      {lang === 'es' ? 'Eliminar' : 'Delete'}
+                    </button>
+                  )
+                ) : (
+                  <span />
+                )}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={closeModal}
+                    className={`px-3.5 py-2 rounded-xl border text-xs font-bold ${
+                      isLight
+                        ? 'border-slate-300 hover:bg-slate-100'
+                        : 'border-slate-700 hover:bg-slate-800'
+                    }`}
+                  >
+                    {lang === 'es' ? 'Cancelar' : 'Cancel'}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    {saving
+                      ? lang === 'es'
+                        ? 'Guardando...'
+                        : 'Saving...'
+                      : lang === 'es'
+                        ? 'Guardar Perfil'
+                        : 'Save Profile'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default MembersDirectory;

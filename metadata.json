@@ -1,0 +1,8 @@
+{
+  "name": "Liga Salvadoreña — EA Sports FC 27",
+  "description": "Multi-admin live EA Sports FC 27 tournament platform with AI screenshot score verification, pending match reviews, and player statistics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,1333 @@
+/**
+ * Standard soccer league standings and tracked player statistics.
+ * Scoring rules: Win = 3 pts, Tie/Draw = 1 pt, Loss = 0 pts.
+ */
+
+export function computeLeagueStandings(league, matches, members) {
+  const map = {};
+  (league?.memberIds || []).forEach((id) => {
+    const m = members.find((x) => x.id === id);
+    if (!m) return;
+    map[id] = {
+      id,
+      gamertag: m.gamertag,
+      country: m.country,
+      team: league.teamNames?.[id] || '',
+      p: 0,
+      w: 0,
+      d: 0,
+      l: 0,
+      gf: 0,
+      ga: 0,
+      pts: 0,
+      cleanSheets: 0,
+      biggestWin: 0,
+      form: [],
+    };
+  });
+
+  const approvedMatches = (matches || [])
+    .filter((mt) => mt.leagueId === league?.id && mt.status === 'approved')
+    .sort((a, b) => Number(a.gw) - Number(b.gw) || String(a.date).localeCompare(String(b.date)));
+
+  approvedMatches.forEach((mt) => {
+    const h = map[mt.homeId];
+    const a = map[mt.awayId];
+    if (!h || !a) return;
+
+    const hs = Number(mt.homeScore) || 0;
+    const as = Number(mt.awayScore) || 0;
+
+    h.p += 1;
+    a.p += 1;
+    h.gf += hs;
+    h.ga += as;
+    a.gf += as;
+    a.ga += hs;
+
+    if (as === 0) h.cleanSheets += 1;
+    if (hs === 0) a.cleanSheets += 1;
+
+    if (hs > as) {
+      h.w += 1;
+      h.pts += 3;
+      a.l += 1;
+      h.biggestWin = Math.max(h.biggestWin, hs - as);
+      h.form.push('W');
+      a.form.push('L');
+    } else if (hs < as) {
+      a.w += 1;
+      a.pts += 3;
+      h.l += 1;
+      a.biggestWin = Math.max(a.biggestWin, as - hs);
+      a.form.push('W');
+      h.form.push('L');
+    } else {
+      h.d += 1;
+      a.d += 1;
+      h.pts += 1;
+      a.pts += 1;
+      h.form.push('D');
+      a.form.push('D');
+    }
+  });
+
+  return Object.values(map)
+    .map((r) => ({
+      ...r,
+      gd: r.gf - r.ga,
+      winPct: r.p > 0 ? Math.round((r.w / r.p) * 100) : 0,
+      ppg: r.p > 0 ? Number((r.pts / r.p).toFixed(2)) : 0,
+      gpg: r.p > 0 ? Number((r.gf / r.p).toFixed(2)) : 0,
+      gapg: r.p > 0 ? Number((r.ga / r.p).toFixed(2)) : 0,
+      recentForm: r.form.slice(-5),
+    }))
+    .sort(
+      (a, b) =>
+        b.pts - a.pts ||
+        b.gd - a.gd ||
+        b.gf - a.gf ||
+        b.w - a.w ||
+        a.gamertag.localeCompare(b.gamertag)
+    );
+}
+
+export function computePlayerDetailedStats(member, leagueMatches, allLeagues, fixtures = []) {
+  if (!member) return null;
+
+  const memberMatches = (leagueMatches || [])
+    .filter((mt) => mt.homeId === member.id || mt.awayId === member.id)
+    .sort((a, b) => Number(a.gw) - Number(b.gw) || String(a.date).localeCompare(String(b.date)));
+
+  const approved = memberMatches.filter((mt) => mt.status === 'approved');
+  const pending = memberMatches.filter((mt) => mt.status === 'pending');
+
+  let w = 0;
+  let d = 0;
+  let l = 0;
+  let gf = 0;
+  let ga = 0;
+  let cleanSheets = 0;
+  let biggestWin = 0;
+  let currentWinStreak = 0;
+  let bestWinStreak = 0;
+  const form = [];
+  const ratingSeries = [];
+
+  let runningRating = Number(member.rating) || 6.0;
+  const baseStart = Math.max(4.5, Math.min(9.9, runningRating - approved.length * 0.1));
+  let cursorRating = baseStart;
+
+  approved.forEach((mt) => {
+    const isHome = mt.homeId === member.id;
+    const scored = Number(isHome ? mt.homeScore : mt.awayScore) || 0;
+    const conceded = Number(isHome ? mt.awayScore : mt.homeScore) || 0;
+
+    gf += scored;
+    ga += conceded;
+    if (conceded === 0) cleanSheets += 1;
+
+    let result = 'D';
+    if (scored > conceded) {
+      w += 1;
+      result = 'W';
+      biggestWin = Math.max(biggestWin, scored - conceded);
+      currentWinStreak += 1;
+      bestWinStreak = Math.max(bestWinStreak, currentWinStreak);
+      cursorRating = Math.min(9.9, cursorRating + 0.25 + Math.min(0.2, (scored - conceded) * 0.05));
+    } else if (scored < conceded) {
+      l += 1;
+      result = 'L';
+      currentWinStreak = 0;
+      cursorRating = Math.max(4.0, cursorRating - 0.2);
+    } else {
+      d += 1;
+      result = 'D';
+      currentWinStreak = 0;
+      cursorRating = Math.min(9.9, cursorRating + 0.05);
+    }
+
+    form.push(result);
+    ratingSeries.push({
+      gw: mt.gw,
+      rating: Number(cursorRating.toFixed(1)),
+      result,
+    });
+  });
+
+  const p = approved.length;
+  const pts = w * 3 + d;
+  const gd = gf - ga;
+  const winPct = p > 0 ? Math.round((w / p) * 100) : 0;
+  const gpg = p > 0 ? Number((gf / p).toFixed(2)) : 0;
+  const gapg = p > 0 ? Number((ga / p).toFixed(2)) : 0;
+  const ppg = p > 0 ? Number((pts / p).toFixed(2)) : 0;
+  const integrity = p > 0 ? Math.min(100, Math.round(((w + d) / p) * 100)) : 100;
+
+  const memberLeagues = (allLeagues || []).filter((lg) =>
+    Array.isArray(lg.memberIds) && lg.memberIds.includes(member.id)
+  );
+
+  const upcomingCount = (fixtures || []).filter(
+    (fx) => fx.homeId === member.id || fx.awayId === member.id
+  ).length;
+
+  const unlockedAwards = new Set();
+  if (p > 0 && l === 0) unlockedAwards.add('Unbeaten Hero');
+  if (gf >= 3) unlockedAwards.add('Goal Machine');
+  if (cleanSheets >= 1) unlockedAwards.add('Clean Sheet King');
+  if (biggestWin >= 2) unlockedAwards.add('Demolition Man');
+  if (bestWinStreak >= 2) unlockedAwards.add('Hot Streak');
+  if (p > 0 && pending.length === 0) unlockedAwards.add('Fair Play Award');
+
+  return {
+    p,
+    w,
+    d,
+    l,
+    pts,
+    gf,
+    ga,
+    gd,
+    winPct,
+    gpg,
+    gapg,
+    ppg,
+    cleanSheets,
+    biggestWin,
+    currentWinStreak,
+    bestWinStreak,
+    integrity,
+    recentForm: form.slice(-5),
+    ratingSeries,
+    pendingCount: pending.length,
+    upcomingCount,
+    memberLeagues,
+    unlockedAwards,
+  };
+}
+
+/**
+ * Human-readable summary of a league's competition format and leg rules.
+ */
+export function formatLeagueFormatSummary(league, lang = 'en') {
+  const isBracket = league?.format === 'bracket';
+  const isHomeAway = league?.matchLegs === 'home_away';
+  const isFinalHomeAway = league?.finalLegs === 'home_away';
+
+  if (isBracket) {
+    if (lang === 'es') {
+      const legsLabel = isHomeAway ? 'Ida y Vuelta' : '1 Partido';
+      const finalLabel = isFinalHomeAway ? 'Final Ida y Vuelta' : 'Final Única';
+      return `Llaves · ${legsLabel} · ${finalLabel}`;
+    }
+    const legsLabel = isHomeAway ? 'Home & Away' : '1-Way';
+    const finalLabel = isFinalHomeAway ? '2-Leg Final' : '1-Game Final';
+    return `Bracket · ${legsLabel} · ${finalLabel}`;
+  }
+
+  if (lang === 'es') {
+    return `Liga · ${isHomeAway ? 'Ida y Vuelta' : '1 Vuelta'}`;
+  }
+  return `Round Robin · ${isHomeAway ? 'Home & Away' : '1-Way'}`;
+}
+
+/**
+ * Generates single (1-way) or double (home & away) round-robin fixtures
+ * for any league with >= 2 members (handles odd player counts via a BYE slot).
+ * Skips pairings that already exist in existingFixtures or existingMatches.
+ */
+export function generateRoundRobinFixtures(
+  league,
+  existingFixtures = [],
+  existingMatches = []
+) {
+  const memberIds = Array.isArray(league?.memberIds)
+    ? [...new Set(league.memberIds.map(String).filter(Boolean))]
+    : [];
+
+  if (!league?.id || memberIds.length < 2) {
+    return [];
+  }
+
+  const isHomeAway = league?.matchLegs === 'home_away';
+  const pairKey = isHomeAway
+    ? (homeId, awayId) => `${homeId}::${awayId}`
+    : (a, b) => (a < b ? `${a}::${b}` : `${b}::${a}`);
+  const coveredPairs = new Set();
+
+  (existingFixtures || [])
+    .filter((fx) => fx.leagueId === league.id)
+    .forEach((fx) => {
+      if (fx.homeId && fx.awayId) {
+        coveredPairs.add(pairKey(String(fx.homeId), String(fx.awayId)));
+      }
+    });
+
+  (existingMatches || [])
+    .filter((mt) => mt.leagueId === league.id)
+    .forEach((mt) => {
+      if (mt.homeId && mt.awayId) {
+        coveredPairs.add(pairKey(String(mt.homeId), String(mt.awayId)));
+      }
+    });
+
+  const existingMaxGw = (existingFixtures || [])
+    .filter((fx) => fx.leagueId === league.id)
+    .reduce((max, fx) => Math.max(max, Number(fx.gw) || 0), 0);
+
+  const slots = memberIds.length % 2 === 1 ? [...memberIds, '__BYE__'] : [...memberIds];
+  const n = slots.length;
+  const roundsPerCycle = n - 1;
+  const half = n / 2;
+
+  // Build single-cycle schedule first via standard circle method
+  const cycleRounds = [];
+  for (let round = 0; round < roundsPerCycle; round += 1) {
+    const pairs = [];
+    for (let i = 0; i < half; i += 1) {
+      const p1 = slots[i];
+      const p2 = slots[n - 1 - i];
+      if (p1 === '__BYE__' || p2 === '__BYE__') continue;
+      // Alternate home/away each round for fairness
+      const homeId = round % 2 === 0 ? p1 : p2;
+      const awayId = round % 2 === 0 ? p2 : p1;
+      pairs.push({ homeId, awayId });
+    }
+    cycleRounds.push(pairs);
+
+    const fixed = slots[0];
+    const rest = slots.slice(1);
+    const last = rest.pop();
+    rest.unshift(last);
+    slots.splice(0, slots.length, fixed, ...rest);
+  }
+
+  // If Home & Away, append the mirrored return cycle with reversed home/away
+  const allRounds = isHomeAway
+    ? [
+        ...cycleRounds,
+        ...cycleRounds.map((pairs) =>
+          pairs.map((pair) => ({ homeId: pair.awayId, awayId: pair.homeId }))
+        ),
+      ]
+    : cycleRounds;
+
+  const totalScheduleRounds = allRounds.length;
+  const generated = [];
+  const parsedStart =
+    league?.startDate && /^\d{4}-\d{2}-\d{2}$/.test(league.startDate)
+      ? new Date(`${league.startDate}T12:00:00Z`)
+      : new Date();
+  const baseDate = Number.isNaN(parsedStart.getTime()) ? new Date() : parsedStart;
+  const parsedEnd =
+    league?.endDate && /^\d{4}-\d{2}-\d{2}$/.test(league.endDate)
+      ? new Date(`${league.endDate}T12:00:00Z`)
+      : null;
+  const spanDays =
+    parsedEnd && !Number.isNaN(parsedEnd.getTime()) && parsedEnd > baseDate
+      ? Math.max(1, Math.round((parsedEnd.getTime() - baseDate.getTime()) / (24 * 60 * 60 * 1000)))
+      : null;
+  const stamp = Date.now();
+  let seq = 0;
+  let nextGw = existingMaxGw;
+
+  for (let round = 0; round < totalScheduleRounds; round += 1) {
+    const roundPairs = [];
+    for (const pair of allRounds[round]) {
+      const key = pairKey(pair.homeId, pair.awayId);
+      if (coveredPairs.has(key)) continue;
+      coveredPairs.add(key);
+      roundPairs.push(pair);
+    }
+
+    if (roundPairs.length > 0) {
+      nextGw += 1;
+      const dayOffset =
+        spanDays !== null && totalScheduleRounds > 1
+          ? Math.round((round / (totalScheduleRounds - 1)) * spanDays)
+          : round * 2;
+      const matchDate = new Date(baseDate.getTime() + dayOffset * 24 * 60 * 60 * 1000)
+        .toISOString()
+        .slice(0, 10);
+
+      for (const pair of roundPairs) {
+        seq += 1;
+        generated.push({
+          id: `fx-${league.id}-${stamp}-${seq}`,
+          leagueId: league.id,
+          gw: nextGw,
+          date: matchDate,
+          homeId: pair.homeId,
+          awayId: pair.awayId,
+          scheduledAt: '',
+          scheduledBy: '',
+          scheduleStatus: 'unscheduled',
+          scheduleNote: '',
+        });
+      }
+    }
+  }
+
+  return generated;
+}
+
+/**
+ * Standard knockout seeding order so top seeds meet as late as possible
+ * (e.g. size 8 -> [1, 8, 4, 5, 2, 7, 3, 6]).
+ */
+export function buildBracketSeedOrder(size) {
+  if (size <= 2) return [1, 2];
+  const prev = buildBracketSeedOrder(size / 2);
+  const next = [];
+  for (const seed of prev) {
+    next.push(seed, size + 1 - seed);
+  }
+  return next;
+}
+
+export function getBracketRoundName(roundIndex, totalRounds, lang = 'en') {
+  const remaining = totalRounds - roundIndex;
+  if (remaining === 1) return lang === 'es' ? 'Final' : 'Final';
+  if (remaining === 2) return lang === 'es' ? 'Semifinales' : 'Semi-Finals';
+  if (remaining === 3) return lang === 'es' ? 'Cuartos de Final' : 'Quarter-Finals';
+  if (remaining === 4) return lang === 'es' ? 'Octavos de Final' : 'Round of 16';
+  if (remaining === 5) return lang === 'es' ? 'Dieciseisavos' : 'Round of 32';
+  if (remaining === 6) return lang === 'es' ? 'Ronda de 64' : 'Round of 64';
+  return lang === 'es' ? `Ronda ${roundIndex + 1}` : `Round ${roundIndex + 1}`;
+}
+
+/**
+ * Computes full knockout tournament bracket state (rounds, ties, leg scores,
+ * aggregate totals, automatic BYE & winner advancement, missing fixtures, and champion).
+ */
+export function computeTournamentBracket(
+  league,
+  matches = [],
+  fixtures = [],
+  members = []
+) {
+  const memberIds = Array.isArray(league?.memberIds)
+    ? [...new Set(league.memberIds.map(String).filter(Boolean))]
+    : [];
+
+  if (!league?.id || memberIds.length < 2) {
+    return {
+      valid: false,
+      bracketSize: 0,
+      totalRounds: 0,
+      totalGws: 0,
+      matchLegs: league?.matchLegs === 'home_away' ? 'home_away' : 'single',
+      finalLegs: league?.finalLegs === 'home_away' ? 'home_away' : 'single',
+      rounds: [],
+      missingFixtures: [],
+      readyFixturesToGenerate: 0,
+      championId: null,
+      runnerUpId: null,
+      roundByGw: {},
+    };
+  }
+
+  const memberMap = new Map((members || []).map((m) => [String(m.id), m]));
+  const bracketSize = Math.pow(2, Math.ceil(Math.log2(memberIds.length)));
+  const totalRounds = Math.max(1, Math.round(Math.log2(bracketSize)));
+  const matchLegs = league?.matchLegs === 'home_away' ? 'home_away' : 'single';
+  const finalLegs = league?.finalLegs === 'home_away' ? 'home_away' : 'single';
+  const seedOrder = buildBracketSeedOrder(bracketSize);
+
+  const leagueMatches = (matches || []).filter((mt) => mt.leagueId === league.id);
+  const leagueFixtures = (fixtures || []).filter((fx) => fx.leagueId === league.id);
+
+  const findMatchForLeg = (gw, pA, pB) => {
+    const candidates = leagueMatches.filter(
+      (mt) =>
+        Number(mt.gw) === gw &&
+        ((String(mt.homeId) === pA && String(mt.awayId) === pB) ||
+          (String(mt.homeId) === pB && String(mt.awayId) === pA))
+    );
+    if (candidates.length === 0) return null;
+    return candidates.find((mt) => mt.status === 'approved') || candidates[0];
+  };
+
+  const findFixtureForLeg = (gw, pA, pB) => {
+    return (
+      leagueFixtures.find(
+        (fx) =>
+          Number(fx.gw) === gw &&
+          ((String(fx.homeId) === pA && String(fx.awayId) === pB) ||
+            (String(fx.homeId) === pB && String(fx.awayId) === pA))
+      ) || null
+    );
+  };
+
+  const extractGoalsForPlayers = (match, pA, pB) => {
+    if (!match) return { scoreA: null, scoreB: null };
+    const hs = Number(match.homeScore) || 0;
+    const as = Number(match.awayScore) || 0;
+    if (String(match.homeId) === pA && String(match.awayId) === pB) {
+      return { scoreA: hs, scoreB: as };
+    }
+    return { scoreA: as, scoreB: hs };
+  };
+
+  const rounds = [];
+  const missingFixtures = [];
+  const roundByGw = {};
+  let gwCursor = 1;
+
+  for (let r = 0; r < totalRounds; r += 1) {
+    const isFinal = r === totalRounds - 1;
+    const legsCount = isFinal
+      ? finalLegs === 'home_away'
+        ? 2
+        : 1
+      : matchLegs === 'home_away'
+        ? 2
+        : 1;
+    const leg1Gw = gwCursor;
+    const leg2Gw = legsCount === 2 ? gwCursor + 1 : null;
+    gwCursor += legsCount;
+
+    const roundInfo = {
+      roundIndex: r,
+      isFinal,
+      legsCount,
+      leg1Gw,
+      leg2Gw,
+      nameEn: getBracketRoundName(r, totalRounds, 'en'),
+      nameEs: getBracketRoundName(r, totalRounds, 'es'),
+      ties: [],
+    };
+
+    roundByGw[leg1Gw] = {
+      roundIndex: r,
+      leg: 1,
+      legsCount,
+      nameEn: roundInfo.nameEn,
+      nameEs: roundInfo.nameEs,
+    };
+    if (leg2Gw !== null) {
+      roundByGw[leg2Gw] = {
+        roundIndex: r,
+        leg: 2,
+        legsCount,
+        nameEn: roundInfo.nameEn,
+        nameEs: roundInfo.nameEs,
+      };
+    }
+
+    const numTies = bracketSize / Math.pow(2, r + 1);
+    for (let t = 0; t < numTies; t += 1) {
+      let playerAId = null;
+      let playerBId = null;
+      let seedA = null;
+      let seedB = null;
+      let isBye = false;
+
+      if (r === 0) {
+        const sA = seedOrder[t * 2];
+        const sB = seedOrder[t * 2 + 1];
+        seedA = sA <= memberIds.length ? sA : null;
+        seedB = sB <= memberIds.length ? sB : null;
+        playerAId = sA <= memberIds.length ? memberIds[sA - 1] : null;
+        playerBId = sB <= memberIds.length ? memberIds[sB - 1] : null;
+        isBye = Boolean((playerAId && !playerBId) || (!playerAId && playerBId));
+      } else {
+        const prevA = rounds[r - 1].ties[t * 2];
+        const prevB = rounds[r - 1].ties[t * 2 + 1];
+        playerAId = prevA?.winnerId || null;
+        playerBId = prevB?.winnerId || null;
+        seedA = playerAId
+          ? playerAId === prevA?.playerAId
+            ? prevA.seedA
+            : prevA.seedB
+          : null;
+        seedB = playerBId
+          ? playerBId === prevB?.playerAId
+            ? prevB.seedA
+            : prevB.seedB
+          : null;
+      }
+
+      const tie = {
+        id: `r${r + 1}-t${t + 1}`,
+        roundIndex: r,
+        tieIndex: t,
+        isFinal,
+        legsCount,
+        leg1Gw,
+        leg2Gw,
+        seedA,
+        seedB,
+        playerAId,
+        playerBId,
+        playerA: playerAId ? memberMap.get(playerAId) || null : null,
+        playerB: playerBId ? memberMap.get(playerBId) || null : null,
+        isBye,
+        leg1Fixture: null,
+        leg2Fixture: null,
+        leg1Match: null,
+        leg2Match: null,
+        leg1ScoreA: null,
+        leg1ScoreB: null,
+        leg2ScoreA: null,
+        leg2ScoreB: null,
+        aggA: null,
+        aggB: null,
+        winnerId: null,
+        loserId: null,
+        isTied: false,
+        hasPending: false,
+        status: 'tbd',
+      };
+
+      if (isBye) {
+        tie.winnerId = playerAId || playerBId;
+        tie.status = 'bye';
+      } else if (playerAId && playerBId) {
+        const leg1Fixture = findFixtureForLeg(leg1Gw, playerAId, playerBId);
+        const leg1Match = findMatchForLeg(leg1Gw, playerAId, playerBId);
+        const leg2Fixture =
+          legsCount === 2 ? findFixtureForLeg(leg2Gw, playerAId, playerBId) : null;
+        const leg2Match =
+          legsCount === 2 ? findMatchForLeg(leg2Gw, playerAId, playerBId) : null;
+
+        tie.leg1Fixture = leg1Fixture;
+        tie.leg1Match = leg1Match;
+        tie.leg2Fixture = leg2Fixture;
+        tie.leg2Match = leg2Match;
+
+        const leg1Approved = leg1Match?.status === 'approved';
+        const leg2Approved = leg2Match?.status === 'approved';
+        tie.hasPending =
+          leg1Match?.status === 'pending' || leg2Match?.status === 'pending';
+
+        if (leg1Match) {
+          const g1 = extractGoalsForPlayers(leg1Match, playerAId, playerBId);
+          tie.leg1ScoreA = g1.scoreA;
+          tie.leg1ScoreB = g1.scoreB;
+        }
+        if (leg2Match) {
+          const g2 = extractGoalsForPlayers(leg2Match, playerAId, playerBId);
+          tie.leg2ScoreA = g2.scoreA;
+          tie.leg2ScoreB = g2.scoreB;
+        }
+
+        // Check missing fixtures for this ready matchup
+        if (!leg1Fixture && !leg1Match) {
+          missingFixtures.push({
+            roundIndex: r,
+            tieIndex: t,
+            leg: 1,
+            gw: leg1Gw,
+            homeId: playerAId,
+            awayId: playerBId,
+          });
+        }
+        if (legsCount === 2 && !leg2Fixture && !leg2Match) {
+          missingFixtures.push({
+            roundIndex: r,
+            tieIndex: t,
+            leg: 2,
+            gw: leg2Gw,
+            homeId: playerBId,
+            awayId: playerAId,
+          });
+        }
+
+        if (legsCount === 1) {
+          if (leg1Approved) {
+            tie.aggA = tie.leg1ScoreA;
+            tie.aggB = tie.leg1ScoreB;
+            if (tie.aggA > tie.aggB) {
+              tie.winnerId = playerAId;
+              tie.loserId = playerBId;
+              tie.status = 'completed';
+            } else if (tie.aggB > tie.aggA) {
+              tie.winnerId = playerBId;
+              tie.loserId = playerAId;
+              tie.status = 'completed';
+            } else {
+              tie.isTied = true;
+              tie.status = 'tied';
+            }
+          } else if (leg1Match?.status === 'pending') {
+            tie.status = 'pending';
+          } else if (leg1Fixture) {
+            tie.status = 'scheduled';
+          } else {
+            tie.status = 'ready';
+          }
+        } else {
+          if (leg1Approved || leg2Approved) {
+            tie.aggA = (leg1Approved ? tie.leg1ScoreA : 0) + (leg2Approved ? tie.leg2ScoreA : 0);
+            tie.aggB = (leg1Approved ? tie.leg1ScoreB : 0) + (leg2Approved ? tie.leg2ScoreB : 0);
+          }
+
+          if (leg1Approved && leg2Approved) {
+            if (tie.aggA > tie.aggB) {
+              tie.winnerId = playerAId;
+              tie.loserId = playerBId;
+              tie.status = 'completed';
+            } else if (tie.aggB > tie.aggA) {
+              tie.winnerId = playerBId;
+              tie.loserId = playerAId;
+              tie.status = 'completed';
+            } else {
+              tie.isTied = true;
+              tie.status = 'tied';
+            }
+          } else if (leg1Approved || leg2Approved || tie.hasPending) {
+            tie.status = 'in_progress';
+          } else if (leg1Fixture || leg2Fixture) {
+            tie.status = 'scheduled';
+          } else {
+            tie.status = 'ready';
+          }
+        }
+      }
+
+      roundInfo.ties.push(tie);
+    }
+
+    rounds.push(roundInfo);
+  }
+
+  const totalGws = Math.max(1, gwCursor - 1);
+  const finalTie = rounds[rounds.length - 1]?.ties?.[0] || null;
+
+  return {
+    valid: true,
+    bracketSize,
+    totalRounds,
+    totalGws,
+    matchLegs,
+    finalLegs,
+    rounds,
+    missingFixtures,
+    readyFixturesToGenerate: missingFixtures.length,
+    championId: finalTie?.winnerId || null,
+    runnerUpId: finalTie?.loserId || null,
+    roundByGw,
+  };
+}
+
+/**
+ * Generates any ready, uncreated knockout bracket fixtures (Round 1 initially,
+ * and subsequent rounds as soon as winners advance).
+ */
+export function generateBracketFixtures(
+  league,
+  existingFixtures = [],
+  existingMatches = [],
+  members = []
+) {
+  const bracket = computeTournamentBracket(
+    league,
+    existingMatches,
+    existingFixtures,
+    members
+  );
+  if (!bracket.valid || bracket.missingFixtures.length === 0) {
+    return [];
+  }
+
+  const parsedStart =
+    league?.startDate && /^\d{4}-\d{2}-\d{2}$/.test(league.startDate)
+      ? new Date(`${league.startDate}T12:00:00Z`)
+      : new Date();
+  const baseDate = Number.isNaN(parsedStart.getTime()) ? new Date() : parsedStart;
+  const parsedEnd =
+    league?.endDate && /^\d{4}-\d{2}-\d{2}$/.test(league.endDate)
+      ? new Date(`${league.endDate}T12:00:00Z`)
+      : null;
+  const spanDays =
+    parsedEnd && !Number.isNaN(parsedEnd.getTime()) && parsedEnd > baseDate
+      ? Math.max(1, Math.round((parsedEnd.getTime() - baseDate.getTime()) / (24 * 60 * 60 * 1000)))
+      : null;
+
+  const stamp = Date.now();
+  return bracket.missingFixtures.map((item, idx) => {
+    const dayOffset =
+      spanDays !== null && bracket.totalGws > 1
+        ? Math.round(((item.gw - 1) / (bracket.totalGws - 1)) * spanDays)
+        : (item.gw - 1) * 2;
+    const matchDate = new Date(baseDate.getTime() + dayOffset * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+
+    return {
+      id: `fx-${league.id}-${stamp}-${idx + 1}`,
+      leagueId: league.id,
+      gw: item.gw,
+      date: matchDate,
+      homeId: item.homeId,
+      awayId: item.awayId,
+      scheduledAt: '',
+      scheduledBy: '',
+      scheduleStatus: 'unscheduled',
+      scheduleNote: '',
+    };
+  });
+}
+
+/**
+ * Unified fixture generator that dispatches based on league.format
+ * ('bracket' vs 'round_robin') and honors matchLegs / finalLegs.
+ */
+export function generateLeagueFixtures(
+  league,
+  existingFixtures = [],
+  existingMatches = [],
+  members = []
+) {
+  if (league?.format === 'bracket') {
+    return generateBracketFixtures(league, existingFixtures, existingMatches, members);
+  }
+  return generateRoundRobinFixtures(league, existingFixtures, existingMatches);
+}
+
+export const CAREER_MILESTONES = [
+  {
+    id: 'first_victory',
+    en: 'First Victory',
+    es: 'Primera Victoria',
+    descEn: 'Win at least 1 approved tournament match.',
+    descEs: 'Ganar al menos 1 partido aprobado en torneos.',
+    target: 1,
+    metric: 'w',
+    unitEn: 'win',
+    unitEs: 'victoria',
+  },
+  {
+    id: 'ten_win_club',
+    en: '10-Win Club',
+    es: 'Club de 10 Victorias',
+    descEn: 'Reach 10 career approved wins across all leagues.',
+    descEs: 'Alcanzar 10 victorias aprobadas en tu carrera.',
+    target: 10,
+    metric: 'w',
+    unitEn: 'wins',
+    unitEs: 'victorias',
+  },
+  {
+    id: 'goal_25',
+    en: '25-Goal Scorer',
+    es: 'Goleador de 25',
+    descEn: 'Score 25 career goals in official matches.',
+    descEs: 'Anotar 25 goles en partidos oficiales.',
+    target: 25,
+    metric: 'gf',
+    unitEn: 'goals',
+    unitEs: 'goles',
+  },
+  {
+    id: 'goal_50',
+    en: '50-Goal Centurion',
+    es: 'Artillero de 50',
+    descEn: 'Score 50 career goals across all tournaments.',
+    descEs: 'Anotar 50 goles en todos los torneos.',
+    target: 50,
+    metric: 'gf',
+    unitEn: 'goals',
+    unitEs: 'goles',
+  },
+  {
+    id: 'clean_sheets_5',
+    en: 'Iron Defense (5 CS)',
+    es: 'Defensa de Hierro (5 CS)',
+    descEn: 'Keep 5 career clean sheets.',
+    descEs: 'Lograr 5 arcos en cero en tu carrera.',
+    target: 5,
+    metric: 'cleanSheets',
+    unitEn: 'CS',
+    unitEs: 'CS',
+  },
+  {
+    id: 'clean_sheets_10',
+    en: 'Golden Gloves (10 CS)',
+    es: 'Guante de Oro (10 CS)',
+    descEn: 'Keep 10 career clean sheets.',
+    descEs: 'Lograr 10 arcos en cero en tu carrera.',
+    target: 10,
+    metric: 'cleanSheets',
+    unitEn: 'CS',
+    unitEs: 'CS',
+  },
+  {
+    id: 'hot_streak_3',
+    en: 'Hat-Trick Streak',
+    es: 'Racha de 3 Victorias',
+    descEn: 'Win 3 or more consecutive matches.',
+    descEs: 'Ganar 3 o más partidos consecutivos.',
+    target: 3,
+    metric: 'bestWinStreak',
+    unitEn: 'W streak',
+    unitEs: 'victorias seguidas',
+  },
+  {
+    id: 'big_win_4',
+    en: 'Statement Win (+4 GD)',
+    es: 'Goleada Histórica (+4 DG)',
+    descEn: 'Win a single match by 4 or more goals.',
+    descEs: 'Ganar un partido por 4 o más goles de diferencia.',
+    target: 4,
+    metric: 'biggestWin',
+    unitEn: 'GD',
+    unitEs: 'DG',
+  },
+];
+
+function computeBestWinStreakForMember(memberId, approvedMatches) {
+  let current = 0;
+  let best = 0;
+  for (const mt of approvedMatches) {
+    if (mt.homeId !== memberId && mt.awayId !== memberId) continue;
+    const isHome = mt.homeId === memberId;
+    const scored = Number(isHome ? mt.homeScore : mt.awayScore) || 0;
+    const conceded = Number(isHome ? mt.awayScore : mt.homeScore) || 0;
+    if (scored > conceded) {
+      current += 1;
+      if (current > best) best = current;
+    } else {
+      current = 0;
+    }
+  }
+  return best;
+}
+
+/**
+ * Computes live or final winners for all 8 standard awards in a given league
+ * (or across all leagues when `targetLeague` is null / 'all').
+ */
+export function computeLeagueAwards(targetLeague, allMatches, members, allLeagues = []) {
+  const isAllTime = !targetLeague || targetLeague === 'all';
+  const scopedMatches = (allMatches || [])
+    .filter((mt) => (isAllTime ? true : mt.leagueId === targetLeague.id))
+    .sort((a, b) => Number(a.gw) - Number(b.gw) || String(a.date).localeCompare(String(b.date)));
+
+  const approved = scopedMatches.filter((mt) => mt.status === 'approved');
+  const pending = scopedMatches.filter((mt) => mt.status === 'pending');
+
+  const memberMap = new Map((members || []).map((m) => [m.id, m]));
+  const rowsMap = new Map();
+
+  const ensureRow = (id) => {
+    if (!rowsMap.has(id)) {
+      const m = memberMap.get(id);
+      if (!m || m.id === 'm0') return null;
+      rowsMap.set(id, {
+        id,
+        member: m,
+        p: 0,
+        w: 0,
+        d: 0,
+        l: 0,
+        gf: 0,
+        ga: 0,
+        pts: 0,
+        cleanSheets: 0,
+        biggestWin: 0,
+        bestWinStreak: 0,
+        pendingCount: 0,
+      });
+    }
+    return rowsMap.get(id);
+  };
+
+  if (!isAllTime && Array.isArray(targetLeague.memberIds)) {
+    targetLeague.memberIds.forEach((id) => ensureRow(id));
+  } else {
+    (allLeagues || []).forEach((lg) => {
+      (lg.memberIds || []).forEach((id) => ensureRow(id));
+    });
+  }
+
+  approved.forEach((mt) => {
+    const h = ensureRow(mt.homeId);
+    const a = ensureRow(mt.awayId);
+    if (!h || !a) return;
+    const hs = Number(mt.homeScore) || 0;
+    const as = Number(mt.awayScore) || 0;
+    h.p += 1;
+    a.p += 1;
+    h.gf += hs;
+    h.ga += as;
+    a.gf += as;
+    a.ga += hs;
+    if (as === 0) h.cleanSheets += 1;
+    if (hs === 0) a.cleanSheets += 1;
+    if (hs > as) {
+      h.w += 1;
+      h.pts += 3;
+      a.l += 1;
+      h.biggestWin = Math.max(h.biggestWin, hs - as);
+    } else if (hs < as) {
+      a.w += 1;
+      a.pts += 3;
+      h.l += 1;
+      a.biggestWin = Math.max(a.biggestWin, as - hs);
+    } else {
+      h.d += 1;
+      a.d += 1;
+      h.pts += 1;
+      a.pts += 1;
+    }
+  });
+
+  pending.forEach((mt) => {
+    const h = rowsMap.get(mt.homeId);
+    const a = rowsMap.get(mt.awayId);
+    if (h) h.pendingCount += 1;
+    if (a) a.pendingCount += 1;
+  });
+
+  const rows = [...rowsMap.values()].map((r) => ({
+    ...r,
+    gd: r.gf - r.ga,
+    gapg: r.p > 0 ? Number((r.ga / r.p).toFixed(2)) : 99,
+    bestWinStreak: computeBestWinStreakForMember(r.id, approved),
+  }));
+
+  const playedRows = rows.filter((r) => r.p > 0);
+  const isFinal = Boolean(!isAllTime && targetLeague?.status === 'completed');
+
+  const pickFirst = (list, cmp) => {
+    if (!list.length) return null;
+    return [...list].sort(cmp)[0];
+  };
+
+  // 1. League Champion (respects explicit championId if set on completed league)
+  let champRow = null;
+  if (!isAllTime && targetLeague?.championId && rowsMap.has(targetLeague.championId)) {
+    champRow = rows.find((r) => r.id === targetLeague.championId) || null;
+  }
+  if (!champRow) {
+    champRow = pickFirst(
+      playedRows,
+      (a, b) => b.pts - a.pts || b.gd - a.gd || b.gf - a.gf || b.w - a.w
+    );
+  }
+
+  // 2. Unbeaten Hero (0 losses, most played & points)
+  const unbeatenRow = pickFirst(
+    playedRows.filter((r) => r.l === 0),
+    (a, b) => b.p - a.p || b.pts - a.pts || b.gd - a.gd
+  );
+
+  // 3. Goal Machine (most GF)
+  const goalRow = pickFirst(
+    playedRows.filter((r) => r.gf > 0),
+    (a, b) => b.gf - a.gf || b.gd - a.gd || a.p - b.p
+  );
+
+  // 4. The Wall (fewest GA per game, then fewest GA, most played)
+  const wallRow = pickFirst(
+    playedRows,
+    (a, b) => a.gapg - b.gapg || a.ga - b.ga || b.cleanSheets - a.cleanSheets || b.p - a.p
+  );
+
+  // 5. Demolition Man (biggest single-match win margin)
+  const demoRow = pickFirst(
+    playedRows.filter((r) => r.biggestWin > 0),
+    (a, b) => b.biggestWin - a.biggestWin || b.gd - a.gd || b.gf - a.gf
+  );
+
+  // 6. Clean Sheet King
+  const csRow = pickFirst(
+    playedRows.filter((r) => r.cleanSheets > 0),
+    (a, b) => b.cleanSheets - a.cleanSheets || a.ga - b.ga || b.p - a.p
+  );
+
+  // 7. Hot Streak
+  const streakRow = pickFirst(
+    playedRows.filter((r) => r.bestWinStreak >= 2),
+    (a, b) => b.bestWinStreak - a.bestWinStreak || b.w - a.w || b.pts - a.pts
+  );
+
+  // 8. Fair Play Award (most approved games with 0 pending/disputed)
+  const fairRow = pickFirst(
+    playedRows.filter((r) => r.pendingCount === 0),
+    (a, b) => b.p - a.p || b.pts - a.pts
+  );
+
+  return {
+    isFinal,
+    approvedCount: approved.length,
+    awardsByKey: {
+      'League Champion': champRow
+        ? {
+            winner: champRow.member,
+            stat: `${champRow.pts} pts · ${champRow.w}W-${champRow.d}T-${champRow.l}L`,
+          }
+        : null,
+      'Unbeaten Hero': unbeatenRow
+        ? {
+            winner: unbeatenRow.member,
+            stat: `${unbeatenRow.w}W-${unbeatenRow.d}T-0L (${unbeatenRow.p} GP)`,
+          }
+        : null,
+      'Goal Machine': goalRow
+        ? {
+            winner: goalRow.member,
+            stat: `${goalRow.gf} GF (${goalRow.p > 0 ? (goalRow.gf / goalRow.p).toFixed(1) : '0.0'}/game)`,
+          }
+        : null,
+      'The Wall': wallRow
+        ? {
+            winner: wallRow.member,
+            stat: `${wallRow.ga} GA (${wallRow.gapg.toFixed(2)}/game)`,
+          }
+        : null,
+      'Demolition Man': demoRow
+        ? {
+            winner: demoRow.member,
+            stat: `+${demoRow.biggestWin} GD single-match margin`,
+          }
+        : null,
+      'Clean Sheet King': csRow
+        ? {
+            winner: csRow.member,
+            stat: `${csRow.cleanSheets} clean sheet${csRow.cleanSheets === 1 ? '' : 's'}`,
+          }
+        : null,
+      'Hot Streak': streakRow
+        ? {
+            winner: streakRow.member,
+            stat: `${streakRow.bestWinStreak} consecutive wins`,
+          }
+        : null,
+      'Fair Play Award': fairRow
+        ? {
+            winner: fairRow.member,
+            stat: `${fairRow.p} verified games · 0 pending`,
+          }
+        : null,
+    },
+  };
+}
+
+/**
+ * Aggregates all completed-season championships, podiums (1st/2nd/3rd),
+ * admin custom plaques, and career milestones across every league.
+ */
+export function computeTrophyCaseData(leagues, matches, members, customAwards = []) {
+  const memberList = (members || []).filter((m) => m.id !== 'm0');
+  const memberMap = new Map(memberList.map((m) => [m.id, m]));
+  const approvedAll = (matches || [])
+    .filter((mt) => mt.status === 'approved')
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)) || Number(a.gw) - Number(b.gw));
+
+  const honorsByMemberId = {};
+  memberList.forEach((m) => {
+    honorsByMemberId[m.id] = {
+      member: m,
+      titles: [],
+      goldCount: 0,
+      silverCount: 0,
+      bronzeCount: 0,
+      podiums: [],
+      customAwards: [],
+      careerStats: {
+        p: 0,
+        w: 0,
+        d: 0,
+        l: 0,
+        pts: 0,
+        gf: 0,
+        ga: 0,
+        gd: 0,
+        cleanSheets: 0,
+        biggestWin: 0,
+        bestWinStreak: 0,
+      },
+      milestones: [],
+    };
+  });
+
+  // 1. Career stats across all approved matches
+  approvedAll.forEach((mt) => {
+    const h = honorsByMemberId[mt.homeId]?.careerStats;
+    const a = honorsByMemberId[mt.awayId]?.careerStats;
+    if (!h || !a) return;
+    const hs = Number(mt.homeScore) || 0;
+    const as = Number(mt.awayScore) || 0;
+    h.p += 1;
+    a.p += 1;
+    h.gf += hs;
+    h.ga += as;
+    a.gf += as;
+    a.ga += hs;
+    if (as === 0) h.cleanSheets += 1;
+    if (hs === 0) a.cleanSheets += 1;
+    if (hs > as) {
+      h.w += 1;
+      h.pts += 3;
+      a.l += 1;
+      h.biggestWin = Math.max(h.biggestWin, hs - as);
+    } else if (hs < as) {
+      a.w += 1;
+      a.pts += 3;
+      h.l += 1;
+      a.biggestWin = Math.max(a.biggestWin, as - hs);
+    } else {
+      h.d += 1;
+      a.d += 1;
+      h.pts += 1;
+      a.pts += 1;
+    }
+  });
+
+  Object.values(honorsByMemberId).forEach((entry) => {
+    entry.careerStats.gd = entry.careerStats.gf - entry.careerStats.ga;
+    entry.careerStats.bestWinStreak = computeBestWinStreakForMember(
+      entry.member.id,
+      approvedAll
+    );
+    entry.milestones = CAREER_MILESTONES.filter(
+      (ms) => (entry.careerStats[ms.metric] || 0) >= ms.target
+    );
+  });
+
+  // 2. Completed seasons podiums & championships
+  const completedSeasons = [];
+  (leagues || [])
+    .filter((lg) => lg.status === 'completed')
+    .forEach((lg) => {
+      const leagueStandings = computeLeagueStandings(lg, matches, members);
+      const leagueApprovedCount = approvedAll.filter((mt) => mt.leagueId === lg.id).length;
+
+      // Build ordered podium; honor explicit championId first, then bracket Final result
+      const bracketResult =
+        lg.format === 'bracket' ? computeTournamentBracket(lg, matches, [], members) : null;
+      const resolvedChampionId = lg.championId || bracketResult?.championId || '';
+      const resolvedRunnerUpId = bracketResult?.runnerUpId || '';
+
+      let ordered = [...leagueStandings];
+      const promoteMemberToIndex = (targetId, targetIndex) => {
+        if (!targetId) return;
+        const idx = ordered.findIndex((r) => r.id === targetId);
+        if (idx >= 0) {
+          const [row] = ordered.splice(idx, 1);
+          ordered.splice(Math.min(targetIndex, ordered.length), 0, row);
+        } else if (memberMap.has(targetId)) {
+          const m = memberMap.get(targetId);
+          ordered.splice(Math.min(targetIndex, ordered.length), 0, {
+            id: m.id,
+            gamertag: m.gamertag,
+            country: m.country,
+            p: 0,
+            w: 0,
+            d: 0,
+            l: 0,
+            gf: 0,
+            ga: 0,
+            gd: 0,
+            pts: 0,
+          });
+        }
+      };
+
+      if (resolvedRunnerUpId && resolvedRunnerUpId !== resolvedChampionId) {
+        promoteMemberToIndex(resolvedRunnerUpId, 0);
+      }
+      if (resolvedChampionId) {
+        promoteMemberToIndex(resolvedChampionId, 0);
+      }
+
+      // Only crown podiums if matches were played OR an explicit champion was engraved
+      const canCrown = leagueApprovedCount > 0 || Boolean(resolvedChampionId);
+      const podiumRows = canCrown ? ordered.slice(0, 3) : [];
+
+      podiumRows.forEach((row, index) => {
+        const rank = index + 1;
+        const honor = honorsByMemberId[row.id];
+        if (!honor) return;
+
+        const recordStr = `${row.w}W-${row.d}T-${row.l}L`;
+        honor.podiums.push({
+          rank,
+          leagueId: lg.id,
+          leagueName: lg.name,
+          season: lg.season,
+          pts: row.pts,
+          record: recordStr,
+        });
+
+        if (rank === 1) {
+          honor.goldCount += 1;
+          honor.titles.push({
+            leagueId: lg.id,
+            leagueName: lg.name,
+            season: lg.season,
+            game: lg.game,
+            endDate: lg.endDate || lg.startDate || '',
+            pts: row.pts,
+            gd: row.gd,
+            record: recordStr,
+          });
+        } else if (rank === 2) {
+          honor.silverCount += 1;
+        } else if (rank === 3) {
+          honor.bronzeCount += 1;
+        }
+      });
+
+      completedSeasons.push({
+        league: lg,
+        approvedMatchCount: leagueApprovedCount,
+        champion: podiumRows[0] ? { ...podiumRows[0], member: memberMap.get(podiumRows[0].id) } : null,
+        runnerUp: podiumRows[1] ? { ...podiumRows[1], member: memberMap.get(podiumRows[1].id) } : null,
+        thirdPlace: podiumRows[2] ? { ...podiumRows[2], member: memberMap.get(podiumRows[2].id) } : null,
+      });
+    });
+
+  // 3. Attach admin-granted custom plaques
+  (customAwards || []).forEach((aw) => {
+    if (honorsByMemberId[aw.memberId]) {
+      honorsByMemberId[aw.memberId].customAwards.push(aw);
+    }
+  });
+
+  // 4. Ranked Hall of Fame Champions Plaque
+  const championsPlaque = Object.values(honorsByMemberId)
+    .filter((h) => h.goldCount > 0 || h.silverCount > 0 || h.bronzeCount > 0)
+    .sort(
+      (a, b) =>
+        b.goldCount - a.goldCount ||
+        b.silverCount - a.silverCount ||
+        b.bronzeCount - a.bronzeCount ||
+        b.careerStats.pts - a.careerStats.pts ||
+        a.member.gamertag.localeCompare(b.member.gamertag)
+    );
+
+  // 5. Milestone ledger across all players
+  const milestoneSummary = CAREER_MILESTONES.map((ms) => {
+    const entries = Object.values(honorsByMemberId).map((h) => ({
+      member: h.member,
+      value: h.careerStats[ms.metric] || 0,
+      unlocked: (h.careerStats[ms.metric] || 0) >= ms.target,
+    }));
+    const unlockedMembers = entries
+      .filter((e) => e.unlocked)
+      .sort((a, b) => b.value - a.value);
+    const topProgress = [...entries]
+      .filter((e) => e.value > 0)
+      .sort((a, b) => b.value - a.value)[0] || null;
+    return {
+      ...ms,
+      unlockedMembers,
+      topProgress,
+    };
+  });
+
+  return {
+    completedSeasons,
+    honorsByMemberId,
+    championsPlaque,
+    milestoneSummary,
+    totalTitlesAwarded: completedSeasons.filter((s) => s.champion).length,
+  };
+}
+
+
