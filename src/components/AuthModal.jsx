@@ -54,7 +54,7 @@ export function AuthModal({
     if (passwordRecoveryMode) {
       setMode('recovery');
     } else if (claimMember) {
-      setMode('magic');
+      setMode('signup');
       if (claimMember.email) {
         setEmail(claimMember.email);
       }
@@ -307,8 +307,8 @@ export function AuthModal({
                     ? `Reservado para ${claimMember.email}. Inicia sesión con ese correo para vincular tu perfil.`
                     : `Reserved for ${claimMember.email}. Sign in with that email to link this profile.`
                   : lang === 'es'
-                    ? 'Usa un enlace mágico o crea una cuenta con correo y contraseña para vincular tu perfil.'
-                    : 'Use a Magic Link or create an Email & Password account to link your player profile.'}
+                    ? 'Crea una cuenta con tu correo y contraseña (o usa un enlace mágico) para vincular tu perfil.'
+                    : 'Create an Email & Password account (or use a Magic Link) to link your player profile.'}
               </p>
             </div>
           </div>
