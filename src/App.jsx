@@ -580,6 +580,7 @@ export default function App() {
   const [regDiscord, setRegDiscord] = useState('');
   const [regTwitch, setRegTwitch] = useState('');
   const [regIsLive, setRegIsLive] = useState(false);
+  const [regRole, setRegRole] = useState('player');
 
   // Edit Profile modal
   const [editProfileId, setEditProfileId] = useState(null);
@@ -592,6 +593,7 @@ export default function App() {
   const [editDiscord, setEditDiscord] = useState('');
   const [editTwitch, setEditTwitch] = useState('');
   const [editIsLive, setEditIsLive] = useState(false);
+  const [editRole, setEditRole] = useState('player');
 
   // Submit Result state
   const [subHomeId, setSubHomeId] = useState('m1');
@@ -1256,7 +1258,7 @@ export default function App() {
       authUid: authUser?.id || null,
       gamertag: tag,
       displayName: regDisplayName.trim() || tag,
-      role: 'player',
+      role: isAdmin ? regRole : 'player',
       color: colors[members.length % colors.length],
       rating: 5.5,
       country: regCountry,
@@ -1307,6 +1309,7 @@ export default function App() {
 
     setShowRegisterModal(false);
     setInviteLeagueId(null);
+    setRegRole('player');
     showToast(lang === 'es' ? `¡Bienvenido ${tag}!` : `Welcome ${tag}!`);
   };
 
@@ -1326,6 +1329,7 @@ export default function App() {
     setEditDiscord(member.discord || '');
     setEditTwitch(member.twitch || '');
     setEditIsLive(Boolean(member.isLive));
+    setEditRole(member.role || 'player');
   };
 
   const handleSaveProfile = async (e) => {
@@ -1346,23 +1350,28 @@ export default function App() {
       discord: editDiscord.trim().replace(/^@/, ''),
       twitch: editTwitch.trim().replace(/^@/, ''),
       isLive: editIsLive,
+      ...(isAdmin ? { role: editProfileId === 'm1' ? 'admin' : editRole } : {}),
     };
     setMembers((prev) => prev.map((m) => (m.id === editProfileId ? { ...m, ...updatedFields } : m)));
     if (supabase) {
+      const dbUpdate = {
+        auth_uid: authUser?.id || null,
+        display_name: updatedFields.displayName,
+        email: updatedFields.email,
+        phone: updatedFields.phone,
+        platform: updatedFields.platform,
+        platform_id: updatedFields.platformId,
+        country: updatedFields.country,
+        discord: updatedFields.discord,
+        twitch: updatedFields.twitch,
+        is_live: updatedFields.isLive,
+      };
+      if (isAdmin) {
+        dbUpdate.role = updatedFields.role;
+      }
       await supabase
         .from('members')
-        .update({
-          auth_uid: authUser?.id || null,
-          display_name: updatedFields.displayName,
-          email: updatedFields.email,
-          phone: updatedFields.phone,
-          platform: updatedFields.platform,
-          platform_id: updatedFields.platformId,
-          country: updatedFields.country,
-          discord: updatedFields.discord,
-          twitch: updatedFields.twitch,
-          is_live: updatedFields.isLive,
-        })
+        .update(dbUpdate)
         .eq('id', editProfileId);
     }
     setEditProfileId(null);
@@ -2009,7 +2018,7 @@ export default function App() {
             )}
             <div>
               <label className="block text-xs font-semibold mb-1">Email</label>
-              <input required type="email" value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder="mrmerino@ligaslv.com" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+              <input required type="email" value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder="player@email.com" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1">Password</label>
@@ -2175,79 +2184,31 @@ export default function App() {
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1">Discord Username</label>
-              <input type="text" value={regDiscord} onChange={(e) => setRegDiscord(e.target.value)} placeholder="e.g. mrmerino" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+              <input type="text" value={regDiscord} onChange={(e) => setRegDiscord(e.target.value)} placeholder="discord_username" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
             </div>
             <div className="grid grid-cols-2 gap-3 items-end">
               <div>
                 <label className="block text-xs font-semibold mb-1">Twitch Username</label>
-                <input type="text" value={regTwitch} onChange={(e) => setRegTwitch(e.target.value)} placeholder="e.g. mrmerino_sv" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+                <input type="text" value={regTwitch} onChange={(e) => setRegTwitch(e.target.value)} placeholder="twitch_username" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
               </div>
               <label className="flex items-center gap-2 text-xs font-semibold pb-2 cursor-pointer">
                 <input type="checkbox" checked={regIsLive} onChange={(e) => setRegIsLive(e.target.checked)} />
                 {lang === 'es' ? 'En vivo ahora' : 'LIVE now'}
               </label>
             </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => { setShowRegisterModal(false); setInviteLeagueId(null); }} className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold">{lang === 'es' ? 'Cancelar' : 'Cancel'}</button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold">{lang === 'es' ? 'Registrarse' : 'Register'}</button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* EDIT PROFILE MODAL */}
-      {editProfileId && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <form onSubmit={handleSaveProfile} className={`w-full max-w-md max-h-[90vh] overflow-y-auto p-6 rounded-2xl border space-y-3 ${surfaceBg}`}>
-            <h3 className="text-lg font-black">{lang === 'es' ? 'Editar Perfil' : 'Edit Profile'}</h3>
-            <div>
-              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Nombre' : 'Display Name'}</label>
-              <input type="text" value={editDisplayName} onChange={(e) => setEditDisplayName(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Email</label>
-              <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="player@email.com" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Número de Teléfono (E.164 / WhatsApp)' : 'Phone Number (E.164 / WhatsApp)'}</label>
-              <input type="tel" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} onBlur={() => setEditPhone(formatE164(editPhone, editCountry))} placeholder="+50370000000 / +13015550199" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
+            {isAdmin && (
               <div>
-                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Plataforma' : 'Platform'}</label>
-                <select value={editPlatform} onChange={(e) => setEditPlatform(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
-                  <option value="PlayStation">PlayStation</option>
-                  <option value="Xbox">Xbox</option>
-                  <option value="PC">PC</option>
-                  <option value="Nintendo Switch">Nintendo Switch</option>
+                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Rol de Usuario' : 'User Role'}</label>
+                <select
+                  value={regRole}
+                  onChange={(e) => setRegRole(e.target.value)}
+                  className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
+                >
+                  <option value="player">{lang === 'es' ? 'Jugador (Player)' : 'Player'}</option>
+                  <option value="admin">{lang === 'es' ? 'Administrador (Admin)' : 'Admin'}</option>
                 </select>
               </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Platform User ID</label>
-                <input type="text" value={editPlatformId} onChange={(e) => setEditPlatformId(e.target.value)} placeholder="PSN / Xbox / EA ID" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'País' : 'Country'}</label>
-              <select value={editCountry} onChange={(e) => setEditCountry(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
-                <option value="SV">🇸🇻 El Salvador</option>
-                <option value="US">🇺🇸 USA</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Discord Username</label>
-              <input type="text" value={editDiscord} onChange={(e) => setEditDiscord(e.target.value)} placeholder="e.g. mrmerino" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div className="grid grid-cols-2 gap-3 items-end">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Twitch Username</label>
-                <input type="text" value={editTwitch} onChange={(e) => setEditTwitch(e.target.value)} placeholder="e.g. mrmerino_sv" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
-              <label className="flex items-center gap-2 text-xs font-semibold pb-2 cursor-pointer">
-                <input type="checkbox" checked={editIsLive} onChange={(e) => setEditIsLive(e.target.checked)} />
-                {lang === 'es' ? 'En vivo ahora' : 'LIVE now'}
-              </label>
-            </div>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setEditProfileId(null)} className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold">{lang === 'es' ? 'Cancelar' : 'Cancel'}</button>
               <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold">{lang === 'es' ? 'Guardar' : 'Save'}</button>
