@@ -995,12 +995,21 @@ export default function App() {
   // ==========================================
   const handleResetAllCounters = async () => {
     if (!requireAdmin('reset the tournament')) return;
-    setMatches([]);
-    setMembers((prev) => prev.map((m) => ({ ...m, trophies: 0 })));
+    if (!activeLeague) return;
+    setMatches((prev) => prev.filter((m) => m.leagueId !== activeLeague.id));
+    setMembers((prev) =>
+      prev.map((m) =>
+        activeLeague.memberIds.includes(m.id) ? { ...m, trophies: 0 } : m
+      )
+    );
     setConfirmResetStats(false);
-    if (supabase && activeLeague) {
+    if (supabase) {
       await supabase.from('matches').delete().eq('league_id', activeLeague.id);
-      await supabase.from('members').update({ trophies: 0 });
+      await Promise.all(
+        activeLeague.memberIds.map((id) =>
+          supabase.from('members').update({ trophies: 0 }).eq('id', id)
+        )
+      );
     }
     showToast(lang === 'es' ? '¡Contadores y partidos reiniciados a 0!' : 'All counters and matches reset to 0!');
   };
@@ -1140,6 +1149,25 @@ export default function App() {
       ? league.memberIds.filter((id) => id !== playerId)
       : [...league.memberIds, playerId];
     setLeagues((prev) => prev.map((l) => (l.id === leagueId ? { ...l, memberIds: nextIds } : l)));
+    if (isRemoving) {
+      const removedMatchIds = matches
+        .filter((m) => m.leagueId === leagueId && (m.homeId === playerId || m.awayId === playerId))
+        .map((m) => m.id);
+      const removedFixtureIds = fixtures
+        .filter((f) => f.leagueId === leagueId && (f.homeId === playerId || f.awayId === playerId))
+        .map((f) => f.id);
+      setMatches((prev) => prev.filter((m) => !removedMatchIds.includes(m.id)));
+      setFixtures((prev) => prev.filter((f) => !removedFixtureIds.includes(f.id)));
+      if (supabase) {
+        await supabase.from('leagues').update({ member_ids: nextIds }).eq('id', leagueId);
+        await Promise.all([
+          ...removedMatchIds.map((id) => supabase.from('matches').delete().eq('id', id)),
+          ...removedFixtureIds.map((id) => supabase.from('fixtures').delete().eq('id', id)),
+        ]);
+      }
+      showToast(lang === 'es' ? 'Jugador y partidos eliminados.' : 'Player & their matches removed.');
+      return;
+    }
     if (supabase) {
       await supabase.from('leagues').update({ member_ids: nextIds }).eq('id', leagueId);
     }
@@ -1273,14 +1301,24 @@ export default function App() {
     };
 
     const targetLeagueId = inviteLeagueId || activeLeagueId;
+    const targetLeague = leagues.find((l) => l.id === targetLeagueId);
+    const nextMemberIds =
+      targetLeague && targetLeague.memberIds.length < targetLeague.maxClubs
+        ? [...targetLeague.memberIds, newId]
+        : targetLeague?.memberIds || [];
+    const nextTeamNames = {
+      ...(targetLeague?.teamNames || {}),
+      [newId]: regTeamName.trim(),
+    };
+
     setMembers((prev) => [...prev, newPlayer]);
     setLeagues((prev) =>
       prev.map((l) =>
         l.id === targetLeagueId
           ? {
               ...l,
-              memberIds: l.memberIds.length < l.maxClubs ? [...l.memberIds, newId] : l.memberIds,
-              teamNames: { ...(l.teamNames || {}), [newId]: regTeamName.trim() },
+              memberIds: nextMemberIds,
+              teamNames: nextTeamNames,
             }
           : l
       )
@@ -1305,11 +1343,27 @@ export default function App() {
         rating: newPlayer.rating,
         color: newPlayer.color,
       });
+      if (targetLeague) {
+        await supabase
+          .from('leagues')
+          .update({ member_ids: nextMemberIds, team_names: nextTeamNames })
+          .eq('id', targetLeagueId);
+      }
     }
 
+    setRegGamertag('');
+    setRegDisplayName('');
+    setRegTeamName('');
+    setRegEmail('');
+    setRegPhone('');
+    setRegPlatform('PlayStation');
+    setRegPlatformId('');
+    setRegDiscord('');
+    setRegTwitch('');
+    setRegIsLive(false);
+    setRegRole('player');
     setShowRegisterModal(false);
     setInviteLeagueId(null);
-    setRegRole('player');
     showToast(lang === 'es' ? `¡Bienvenido ${tag}!` : `Welcome ${tag}!`);
   };
 
@@ -2201,6 +2255,88 @@ export default function App() {
                 <select
                   value={regRole}
                   onChange={(e) => setRegRole(e.target.value)}
+                  className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
+                >
+                  <option value="player">{lang === 'es' ? 'Jugador (Player)' : 'Player'}</option>
+                  <option value="admin">{lang === 'es' ? 'Administrador (Admin)' : 'Admin'}</option>
+                </select>
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => { setShowRegisterModal(false); setInviteLeagueId(null); }}
+                className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold"
+              >
+                {lang === 'es' ? 'Cancelar' : 'Cancel'}
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold">
+                {lang === 'es' ? 'Registrarse' : 'Register'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* EDIT PROFILE MODAL */}
+      {editProfileId && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <form onSubmit={handleSaveProfile} className={`w-full max-w-md max-h-[90vh] overflow-y-auto p-6 rounded-2xl border space-y-3 ${surfaceBg}`}>
+            <h3 className="text-lg font-black">{lang === 'es' ? 'Editar Perfil' : 'Edit Profile'}</h3>
+            <div>
+              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Nombre' : 'Display Name'}</label>
+              <input type="text" value={editDisplayName} onChange={(e) => setEditDisplayName(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Email</label>
+              <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="player@email.com" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Número de Teléfono (E.164 / WhatsApp)' : 'Phone Number (E.164 / WhatsApp)'}</label>
+              <input type="tel" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} onBlur={() => setEditPhone(formatE164(editPhone, editCountry))} placeholder="+50370000000 / +13015550199" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Plataforma' : 'Platform'}</label>
+                <select value={editPlatform} onChange={(e) => setEditPlatform(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
+                  <option value="PlayStation">PlayStation</option>
+                  <option value="Xbox">Xbox</option>
+                  <option value="PC">PC</option>
+                  <option value="Nintendo Switch">Nintendo Switch</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Platform User ID</label>
+                <input type="text" value={editPlatformId} onChange={(e) => setEditPlatformId(e.target.value)} placeholder="PSN / Xbox / EA ID" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'País' : 'Country'}</label>
+              <select value={editCountry} onChange={(e) => setEditCountry(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
+                <option value="SV">🇸🇻 El Salvador</option>
+                <option value="US">🇺🇸 USA</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Discord Username</label>
+              <input type="text" value={editDiscord} onChange={(e) => setEditDiscord(e.target.value)} placeholder="discord_username" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            </div>
+            <div className="grid grid-cols-2 gap-3 items-end">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Twitch Username</label>
+                <input type="text" value={editTwitch} onChange={(e) => setEditTwitch(e.target.value)} placeholder="twitch_username" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+              </div>
+              <label className="flex items-center gap-2 text-xs font-semibold pb-2 cursor-pointer">
+                <input type="checkbox" checked={editIsLive} onChange={(e) => setEditIsLive(e.target.checked)} />
+                {lang === 'es' ? 'En vivo ahora' : 'LIVE now'}
+              </label>
+            </div>
+            {isAdmin && editProfileId !== 'm1' && (
+              <div>
+                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Rol de Usuario' : 'User Role'}</label>
+                <select
+                  value={editRole}
+                  onChange={(e) => setEditRole(e.target.value)}
                   className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
                 >
                   <option value="player">{lang === 'es' ? 'Jugador (Player)' : 'Player'}</option>
