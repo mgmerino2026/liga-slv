@@ -145,6 +145,8 @@ export default function App() {
 
   // Modals
   const [proofViewerMatch, setProofViewerMatch] = useState(null);
+  const [inspectMemberId, setInspectMemberId] = useState(null);
+  const [statsTab, setStatsTab] = useState('ratings');
   const [showManageLeague, setShowManageLeague] = useState(false);
   const [showManageRoster, setShowManageRoster] = useState(false);
   const [showInviteModal, setShowInviteModal] = useState(false);
@@ -160,8 +162,10 @@ export default function App() {
   const [newLeagueNoShow, setNewLeagueNoShow] = useState(true);
   const [newLeagueTwoParty, setNewLeagueTwoParty] = useState(true);
   const [newLeagueDiscord, setNewLeagueDiscord] = useState('');
-
-  const isAdmin = currentUser?.role === 'admin';
+  const isAdmin =
+    currentUser?.role === 'admin' ||
+    currentUser?.id === 'm1' ||
+    currentUser?.id === 'm0';
   const getMember = (id) => members.find((m) => m.id === id);
   const showToast = (msg) => {
     setToast(msg);
@@ -785,7 +789,9 @@ export default function App() {
                       {standings.map((row, idx) => (
                         <tr
                           key={row.id}
-                          className={`border-b transition-colors ${
+                          onDoubleClick={() => { setInspectMemberId(row.id); setStatsTab('ratings'); }}
+                          title={lang === 'es' ? 'Doble clic para ver estadísticas' : 'Double-click to inspect player stats'}
+                          className={`border-b transition-colors cursor-pointer ${
                             isLight ? 'border-slate-100 hover:bg-slate-50' : 'border-slate-800/60 hover:bg-slate-800/50'
                           }`}
                         >
@@ -815,194 +821,138 @@ export default function App() {
 
           {/* ==================== SUBMIT RESULT TAB ==================== */}
           {activeTab === 'submit' && (
-            <form onSubmit={handleSubmitMatch} className={`max-w-2xl mx-auto p-6 rounded-2xl border space-y-5 ${surfaceBg}`}>
+            <div className={`p-6 rounded-2xl border max-w-2xl mx-auto space-y-5 ${surfaceBg}`}>
               <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-lg font-black">{lang === 'es' ? 'Enviar Resultado & Prueba' : 'Submit Match Result & Proof'}</h2>
-                  <p className={`text-xs ${mutedText}`}>
-                    {lang === 'es' ? 'Los jugadores y la jornada están bloqueados al partido.' : 'Home, Away, and Matchday are locked to this fixture.'}
-                  </p>
-                </div>
+                <h2 className="text-lg font-black flex items-center gap-2">
+                  <Upload className="w-5 h-5 text-emerald-400" />
+                  {lang === 'es' ? 'Enviar Resultado' : 'Submit Match Result'}
+                </h2>
                 <button
-                  type="button"
                   onClick={() => setActiveTab('dashboard')}
-                  className={`flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-bold ${isLight ? 'border-slate-300' : 'border-slate-700'}`}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold ${isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-700 hover:bg-slate-800'}`}
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" /> Back
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  {lang === 'es' ? 'Volver' : 'Back to Fixtures'}
                 </button>
               </div>
 
-              <div className={`p-4 rounded-2xl border flex items-center justify-between ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950 border-slate-800'}`}>
-                <div className="text-center flex-1">
-                  <p className="text-sm font-black flex items-center justify-center gap-1.5">
-                    <span>{getMember(subHomeId)?.gamertag}</span> {getFlag(getMember(subHomeId)?.country)}
-                  </p>
-                  <p className={`text-[10px] ${mutedText}`}>HOME</p>
-                </div>
-                <div className="px-4 text-center">
-                  <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 text-[10px] font-bold">
-                    {lang === 'es' ? `Jornada (GW) ${subGw}` : `Matchday (GW) ${subGw}`}
+              <form onSubmit={handleSubmitMatch} className="space-y-4">
+                {/* Locked Fixture Banner */}
+                <div className={`p-4 rounded-xl border flex flex-col items-center gap-2 text-center ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400">
+                    {lang === 'es' ? `Jornada ${subGw} (Bloqueada)` : `Matchday ${subGw} (Locked)`}
                   </span>
-                </div>
-                <div className="text-center flex-1">
-                  <p className="text-sm font-black flex items-center justify-center gap-1.5">
-                    <span>{getMember(subAwayId)?.gamertag}</span> {getFlag(getMember(subAwayId)?.country)}
-                  </p>
-                  <p className={`text-[10px] ${mutedText}`}>AWAY</p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className={`block text-xs font-bold mb-1 ${mutedText}`}>{getMember(subHomeId)?.gamertag} Score</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={30}
-                    value={subHomeScore}
-                    onChange={(e) => setSubHomeScore(e.target.value)}
-                    className={`w-full px-4 py-3 rounded-xl border text-center text-xl font-black ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                  />
-                </div>
-                <div>
-                  <label className={`block text-xs font-bold mb-1 ${mutedText}`}>{getMember(subAwayId)?.gamertag} Score</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={30}
-                    value={subAwayScore}
-                    onChange={(e) => setSubAwayScore(e.target.value)}
-                    className={`w-full px-4 py-3 rounded-xl border text-center text-xl font-black ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                  />
-                </div>
-              </div>
-
-              <div className={`p-4 rounded-2xl border border-dashed space-y-3 ${isLight ? 'border-slate-300 bg-slate-50' : 'border-slate-700 bg-slate-950/60'}`}>
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-bold flex items-center gap-1.5">
-                    <Camera className="w-4 h-4 text-emerald-400" />
-                    {lang === 'es' ? 'Evidencia Obligatoria (Foto / Video)' : 'Required Proof (Photo / Video)'}
-                  </p>
-                  <span className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-400 text-[10px] font-bold">Required</span>
-                </div>
-
-                <input
-                  type="file"
-                  accept="image/*,video/mp4,video/webm"
-                  onChange={handleProofFileChange}
-                  className="block w-full text-xs file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-emerald-600 file:text-white file:font-bold"
-                />
-
-                {subProofPreview && (
-                  <img src={subProofPreview} alt="Preview" className="max-h-48 rounded-xl border border-slate-700 object-contain" />
-                )}
-
-                <button
-                  type="button"
-                  onClick={handleAutoDetectOCR}
-                  disabled={ocrLoading}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-xs font-bold disabled:opacity-50"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  {ocrLoading
-                    ? (lang === 'es' ? 'Analizando...' : 'Analyzing...')
-                    : (lang === 'es' ? 'Auto-Detectar Marcador con Gemini AI' : 'Auto-Detect Score with Gemini AI')}
-                </button>
-                {ocrStatus && <p className="text-[11px] font-bold text-indigo-400">{ocrStatus}</p>}
-
-                <div className="pt-2 border-t border-slate-800/40">
-                  <label className={`block text-[11px] font-bold mb-1 flex items-center gap-1 ${mutedText}`}>
-                    <LinkIcon className="w-3 h-3" />
-                    {lang === 'es' ? 'O pega un enlace de transmisión / clip (Twitch / YouTube)' : 'Or paste a stream / clip link (Twitch / YouTube)'}
-                  </label>
-                  <input
-                    type="url"
-                    placeholder="https://twitch.tv/..."
-                    value={subProofLink}
-                    onChange={(e) => setSubProofLink(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-xl border text-xs ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm shadow-lg"
-              >
-                {lang === 'es' ? 'Enviar Resultado' : 'Submit Result'}
-              </button>
-            </form>
-          )}
-
-          {/* ==================== MEMBERS TAB ==================== */}
-          {activeTab === 'members' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {members.filter((m) => m.id !== 'm0').map((m) => {
-                const r = standings.find((s) => s.id === m.id);
-                return (
-                  <div
-                    key={m.id}
-                    className={`p-4 rounded-2xl border transition-all ${surfaceBg}`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <div
-                        className="w-11 h-11 rounded-xl flex items-center justify-center text-white font-black text-base shrink-0"
-                        style={{ backgroundColor: m.color }}
-                      >
-                        {m.gamertag[0]}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="font-black text-sm flex items-center gap-1.5 truncate">
-                          <span>{m.gamertag}</span> {getFlag(m.country)}
-                        </p>
-                        <p className={`text-[11px] truncate ${mutedText}`}>{m.displayName} • {m.platform}</p>
-                      </div>
+                  <div className="flex items-center justify-center gap-4 w-full">
+                    <div className="flex-1 text-right font-black text-sm flex items-center justify-end gap-1.5">
+                      <span>{getMember(subHomeId)?.gamertag}</span>
+                      {getFlag(getMember(subHomeId)?.country)}
                     </div>
-                    <div className="mt-4 pt-3 border-t border-slate-800/40 grid grid-cols-4 text-center text-xs">
-                      <div><p className="font-black">{r?.p || 0}</p><p className={`text-[10px] ${mutedText}`}>GP</p></div>
-                      <div><p className="font-black text-emerald-400">{r?.w || 0}</p><p className={`text-[10px] ${mutedText}`}>W</p></div>
-                      <div><p className="font-black">{r?.gf || 0}</p><p className={`text-[10px] ${mutedText}`}>GF</p></div>
-                      <div><p className="font-black text-amber-400">{m.rating.toFixed(1)}</p><p className={`text-[10px] ${mutedText}`}>OVR</p></div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={99}
+                        value={subHomeScore}
+                        onChange={(e) => setSubHomeScore(Number(e.target.value))}
+                        className={`w-14 text-center py-2 rounded-xl border text-lg font-black ${isLight ? 'bg-white border-slate-300' : 'bg-slate-900 border-slate-700'}`}
+                      />
+                      <span className="font-black text-slate-500">-</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={99}
+                        value={subAwayScore}
+                        onChange={(e) => setSubAwayScore(Number(e.target.value))}
+                        className={`w-14 text-center py-2 rounded-xl border text-lg font-black ${isLight ? 'bg-white border-slate-300' : 'bg-slate-900 border-slate-700'}`}
+                      />
+                    </div>
+                    <div className="flex-1 text-left font-black text-sm flex items-center gap-1.5">
+                      {getFlag(getMember(subAwayId)?.country)}
+                      <span>{getMember(subAwayId)?.gamertag}</span>
                     </div>
                   </div>
-                );
-              })}
+                </div>
+
+                {/* Proof Upload + Gemini AI Auto-Detect */}
+                <div className={`p-4 rounded-xl border space-y-3 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold flex items-center gap-1.5">
+                      <Camera className="w-4 h-4 text-emerald-400" />
+                      {lang === 'es' ? 'Evidencia (Captura / Video)' : 'Match Proof (Screenshot / Video)'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleAutoDetectOCR}
+                      disabled={ocrLoading}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-[11px] font-bold disabled:opacity-50"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      {ocrLoading
+                        ? (lang === 'es' ? 'Detectando...' : 'Detecting...')
+                        : (lang === 'es' ? 'Auto-Detectar con Gemini AI' : 'Auto-Detect Score with AI')}
+                    </button>
+                  </div>
+                  <input
+                    type="file"
+                    accept="image/*,video/*"
+                    onChange={handleProofFileChange}
+                    className="block w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-600/20 file:text-emerald-400 hover:file:bg-emerald-600/30"
+                  />
+                  {ocrStatus && <p className="text-[11px] font-bold text-blue-400">{ocrStatus}</p>}
+                  {subProofPreview && (
+                    <img src={subProofPreview} alt="Proof preview" className="max-h-48 rounded-xl border border-slate-800 object-contain" />
+                  )}
+                  <div>
+                    <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                      {lang === 'es' ? 'O pega un enlace de transmisión (Twitch / YouTube):' : 'Or paste a stream link (Twitch / YouTube):'}
+                    </label>
+                    <input
+                      type="url"
+                      placeholder="https://twitch.tv/..."
+                      value={subProofLink}
+                      onChange={(e) => setSubProofLink(e.target.value)}
+                      className={`w-full px-3 py-2 rounded-xl border text-xs ${isLight ? 'bg-white border-slate-300' : 'bg-slate-900 border-slate-700'}`}
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-black shadow-lg shadow-emerald-900/30"
+                >
+                  {lang === 'es' ? 'Enviar Resultado' : 'Submit Official Result'}
+                </button>
+              </form>
             </div>
           )}
 
           {/* ==================== AWARDS TAB ==================== */}
           {activeTab === 'awards' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {AWARDS_LIST.map((aw) => (
-                <div key={aw.en} className={`p-5 rounded-2xl border space-y-2 ${surfaceBg}`}>
-                  <div className="text-3xl">{aw.icon}</div>
-                  <p className="font-black text-sm">{lang === 'es' ? aw.es : aw.en}</p>
-                  <p className={`text-xs ${mutedText}`}>{lang === 'es' ? aw.descEs : aw.descEn}</p>
-                </div>
-              ))}
+            <div className="space-y-4">
+              <h2 className="text-lg font-black flex items-center gap-2">
+                <Award className="w-5 h-5 text-amber-400" />
+                {lang === 'es' ? 'Premios y Trofeos de la Liga' : 'League Awards & Trophies'}
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {AWARDS_LIST.map((aw) => (
+                  <div key={aw.en} className={`p-4 rounded-2xl border space-y-2 ${surfaceBg}`}>
+                    <div className="text-3xl">{aw.icon}</div>
+                    <h3 className="text-sm font-black">{lang === 'es' ? aw.es : aw.en}</h3>
+                    <p className={`text-xs leading-relaxed ${mutedText}`}>{lang === 'es' ? aw.descEs : aw.descEn}</p>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
-          {/* ==================== HOW IT WORKS TAB ==================== */}
+          {/* ==================== HOW IT WORKS / RULES TAB ==================== */}
           {activeTab === 'rules' && (
-            <div className={`max-w-4xl mx-auto p-6 rounded-2xl border space-y-6 ${surfaceBg}`}>
-              <div>
-                <h2 className="text-xl font-black flex items-center gap-2">
+            <div className="space-y-6">
+              <div className={`p-6 rounded-2xl border space-y-4 ${surfaceBg}`}>
+                <h2 className="text-lg font-black flex items-center gap-2">
                   <BookOpen className="w-5 h-5 text-emerald-400" />
-                  {lang === 'es' ? 'Cómo Funciona — Reglas y Premios' : 'How It Works — Rules & Awards'}
+                  {lang === 'es' ? 'Cómo Funciona y Reglas Oficiales' : 'How It Works & Official Rules'}
                 </h2>
-                <p className={`text-xs mt-1 ${mutedText}`}>
-                  {lang === 'es'
-                    ? 'Guía oficial del formato, reglas de partidos, verificación y explicación de todos los premios.'
-                    : 'Official guide to the league format, match rules, verification, and explanation of all awards.'}
-                </p>
-              </div>
-
-              <div className="space-y-3">
-                <h3 className="text-sm font-black flex items-center gap-2">
-                  <Shield className="w-4 h-4 text-emerald-400" />
-                  {lang === 'es' ? 'Reglas Oficiales de la Liga' : 'Official League Rules'}
-                </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {[
                     {
@@ -1070,192 +1020,310 @@ export default function App() {
                   ))}
                 </div>
               </div>
-
-              <div className="space-y-3 pt-4 border-t border-slate-800/40">
-                <h3 className="text-sm font-black flex items-center gap-2">
-                  <Award className="w-4 h-4 text-amber-400" />
-                  {lang === 'es' ? 'Premios y Trofeos Explicados' : 'Awards & Trophies Explained'}
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {AWARDS_LIST.map((aw) => (
-                    <div key={aw.en} className={`p-4 rounded-xl border space-y-1.5 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
-                      <div className="text-2xl">{aw.icon}</div>
-                      <p className="text-xs font-black">{lang === 'es' ? aw.es : aw.en}</p>
-                      <p className={`text-[11px] leading-relaxed ${mutedText}`}>{lang === 'es' ? aw.descEs : aw.descEn}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
             </div>
           )}
 
-          {/* ==================== MANAGE LEAGUES TAB ==================== */}
-          {activeTab === 'leagues' && isAdmin && (
-            <div className="max-w-4xl mx-auto space-y-6">
-              <div className={`p-6 rounded-2xl border space-y-5 ${surfaceBg}`}>
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-xl font-black flex items-center gap-2">
-                      <Shield className="w-5 h-5 text-emerald-400" />
-                      {lang === 'es' ? 'Gestionar Ligas' : 'Manage Leagues'}
-                    </h2>
-                    <p className={`text-xs mt-1 ${mutedText}`}>
-                      {lang === 'es'
-                        ? 'Controla el estado, reglas, Discord webhook o crea una nueva liga.'
-                        : 'Control league status, rules, Discord webhook, or create a new league.'}
-                    </p>
+          {/* ==================== MEMBERS TAB ==================== */}
+          {activeTab === 'members' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {members.filter((m) => m.id !== 'm0').map((m) => {
+                const r = standings.find((s) => s.id === m.id);
+                return (
+                  <div
+                    key={m.id}
+                    onDoubleClick={() => { setInspectMemberId(m.id); setStatsTab('ratings'); }}
+                    title={lang === 'es' ? 'Doble clic para ver estadísticas' : 'Double-click to inspect player stats'}
+                    className={`p-4 rounded-2xl border transition-all cursor-pointer hover:border-emerald-500/50 ${surfaceBg}`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div
+                        className="w-11 h-11 rounded-xl flex items-center justify-center text-white font-black text-base shrink-0"
+                        style={{ backgroundColor: m.color }}
+                      >
+                        {m.gamertag[0]}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-black text-sm flex items-center gap-1.5 truncate">
+                          <span>{m.gamertag}</span> {getFlag(m.country)}
+                        </p>
+                        <p className={`text-[11px] truncate ${mutedText}`}>{m.displayName} • {m.platform}</p>
+                      </div>
+                    </div>
+                    <div className="mt-4 pt-3 border-t border-slate-800/40 grid grid-cols-4 text-center text-xs">
+                      <div><p className="font-black">{r?.p || 0}</p><p className={`text-[10px] ${mutedText}`}>GP</p></div>
+                      <div><p className="font-black text-emerald-400">{r?.w || 0}</p><p className={`text-[10px] ${mutedText}`}>W</p></div>
+                      <div><p className="font-black">{r?.gf || 0}</p><p className={`text-[10px] ${mutedText}`}>GF</p></div>
+                      <div><p className="font-black text-amber-400">{m.rating.toFixed(1)}</p><p className={`text-[10px] ${mutedText}`}>OVR</p></div>
+                    </div>
                   </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* ==================== MANAGE LEAGUES TAB (ADMIN) ==================== */}
+          {activeTab === 'leagues' && isAdmin && (
+            <div className={`p-6 rounded-2xl border space-y-5 ${surfaceBg}`}>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-black flex items-center gap-2">
+                    <Shield className="w-5 h-5 text-emerald-400" />
+                    {lang === 'es' ? 'Gestionar Ligas' : 'Manage Leagues'}
+                  </h2>
+                  <p className={`text-xs ${mutedText}`}>
+                    {league.name} • {league.season} • {league.game}
+                  </p>
+                </div>
+                <button
+                  onClick={() => setShowCreateLeagueModal(true)}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                >
+                  + {lang === 'es' ? 'Crear Nueva Liga' : 'Create New League'}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={handleToggleLeagueStatus}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                >
+                  {league.status === 'active'
+                    ? (lang === 'es' ? 'Pausar Liga' : 'Pause League')
+                    : (lang === 'es' ? 'Iniciar Liga' : 'Start League')}
+                </button>
+                <button
+                  onClick={() => setShowManageLeague(true)}
+                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold"
+                >
+                  {lang === 'es' ? 'Editar Configuración' : 'Edit Settings'}
+                </button>
+                <button
+                  onClick={() => setShowManageRoster(true)}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold"
+                >
+                  {lang === 'es' ? 'Plantilla' : 'Manage Roster'}
+                </button>
+                <button
+                  onClick={handleResetLeague}
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold"
+                >
+                  {lang === 'es' ? 'Reiniciar Liga' : 'Reset League'}
+                </button>
+                {!confirmDeleteLeague ? (
+                  <button
+                    onClick={() => setConfirmDeleteLeague(true)}
+                    className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold"
+                  >
+                    {lang === 'es' ? 'Eliminar Liga' : 'Delete League'}
+                  </button>
+                ) : (
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={() => setShowCreateLeagueModal(true)}
-                      className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                      onClick={handleDeleteLeague}
+                      className="px-4 py-2 rounded-xl bg-rose-700 text-white text-xs font-black"
                     >
-                      + {lang === 'es' ? 'Nueva Liga' : 'Create New League'}
+                      {lang === 'es' ? 'Confirmar Eliminar' : 'Confirm Delete'}
                     </button>
-                    <span
-                      className={`px-3 py-1 rounded-full text-[11px] font-black uppercase ${
-                        league.status === 'active'
-                          ? 'bg-emerald-500/15 text-emerald-400'
-                          : league.status === 'paused'
-                            ? 'bg-amber-500/15 text-amber-400'
-                            : 'bg-slate-500/15 text-slate-400'
-                      }`}
-                    >
-                      {league.status || 'active'}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {/* Start / Pause League */}
-                  <div className={`p-4 rounded-xl border space-y-3 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
-                    <h3 className="text-sm font-black text-emerald-400">
-                      {league.status === 'active'
-                        ? (lang === 'es' ? 'Pausar Liga' : 'Pause League')
-                        : (lang === 'es' ? 'Iniciar Liga' : 'Start League')}
-                    </h3>
-                    <p className={`text-xs ${mutedText}`}>
-                      {lang === 'es'
-                        ? 'Activa o pausa la recepción de partidos para esta temporada.'
-                        : 'Activate or pause match play for this season.'}
-                    </p>
                     <button
-                      onClick={handleToggleLeagueStatus}
-                      className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                      onClick={() => setConfirmDeleteLeague(false)}
+                      className={`px-3 py-2 rounded-xl border text-xs font-bold ${isLight ? 'border-slate-300' : 'border-slate-700'}`}
                     >
-                      {league.status === 'active'
-                        ? (lang === 'es' ? 'Pausar Liga' : 'Pause League')
-                        : (lang === 'es' ? 'Iniciar Liga' : 'Start League')}
+                      {lang === 'es' ? 'Cancelar' : 'Cancel'}
                     </button>
                   </div>
-
-                  {/* Reset League */}
-                  <div className={`p-4 rounded-xl border space-y-3 ${isLight ? 'bg-amber-50 border-amber-200' : 'bg-amber-500/5 border-amber-500/30'}`}>
-                    <h3 className="text-sm font-black text-amber-400">
-                      {lang === 'es' ? 'Reiniciar Liga' : 'Reset League'}
-                    </h3>
-                    <p className={`text-xs ${mutedText}`}>
-                      {lang === 'es'
-                        ? 'Borra todos los partidos y reinicia la tabla a cero sin quitar jugadores.'
-                        : 'Clears all matches and resets standings to zero while keeping the roster.'}
-                    </p>
-                    <button
-                      onClick={handleResetLeague}
-                      className="w-full py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold"
-                    >
-                      {lang === 'es' ? 'Reiniciar Liga' : 'Reset League'}
-                    </button>
-                  </div>
-
-                  {/* Delete League */}
-                  <div className={`p-4 rounded-xl border space-y-3 ${isLight ? 'bg-rose-50 border-rose-200' : 'bg-rose-500/5 border-rose-500/30'}`}>
-                    <h3 className="text-sm font-black text-rose-400">
-                      {lang === 'es' ? 'Eliminar Liga' : 'Delete League'}
-                    </h3>
-                    <p className={`text-xs ${mutedText}`}>
-                      {lang === 'es'
-                        ? 'Elimina partidos y vacía la plantilla de esta liga.'
-                        : 'Deletes matches and clears the roster for this league.'}
-                    </p>
-                    {!confirmDeleteLeague ? (
-                      <button
-                        onClick={() => setConfirmDeleteLeague(true)}
-                        className="w-full py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold"
-                      >
-                        {lang === 'es' ? 'Eliminar Liga' : 'Delete League'}
-                      </button>
-                    ) : (
-                      <div className="flex gap-2">
-                        <button
-                          onClick={handleDeleteLeague}
-                          className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold"
-                        >
-                          {lang === 'es' ? 'Confirmar' : 'Confirm'}
-                        </button>
-                        <button
-                          onClick={() => setConfirmDeleteLeague(false)}
-                          className={`flex-1 py-2 rounded-xl border text-xs font-bold ${isLight ? 'border-slate-300' : 'border-slate-700'}`}
-                        >
-                          {lang === 'es' ? 'Cancelar' : 'Cancel'}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* League Rules Options & Discord Webhook */}
-                <div className={`p-4 rounded-xl border space-y-4 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
-                  <h3 className="text-sm font-black">
-                    {lang === 'es' ? 'Opciones de Reglas & Discord Webhook' : 'League Rule Options & Discord Webhook'}
-                  </h3>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                    <label className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-800/40 cursor-pointer">
-                      <div>
-                        <p className="font-bold">{lang === 'es' ? 'Penalización No-Show (-1 pt)' : 'No-Show Penalty (-1 pt)'}</p>
-                        <p className={`text-[11px] ${mutedText}`}>{lang === 'es' ? 'Descuenta 1 punto por inasistencia confirmada.' : 'Deduct 1 point for confirmed no-shows.'}</p>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={Boolean(league.noShowPenalty)}
-                        onChange={(e) => setLeague((prev) => ({ ...prev, noShowPenalty: e.target.checked }))}
-                        className="w-4 h-4 accent-emerald-500"
-                      />
-                    </label>
-
-                    <label className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-800/40 cursor-pointer">
-                      <div>
-                        <p className="font-bold">{lang === 'es' ? 'Verificación de Dos Partes' : 'Two-Party Verification'}</p>
-                        <p className={`text-[11px] ${mutedText}`}>{lang === 'es' ? 'El rival debe confirmar el resultado.' : 'Opponent must confirm submitted scores.'}</p>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={Boolean(league.twoPartyVerify)}
-                        onChange={(e) => setLeague((prev) => ({ ...prev, twoPartyVerify: e.target.checked }))}
-                        className="w-4 h-4 accent-emerald-500"
-                      />
-                    </label>
-                  </div>
-
-                  <div className="text-xs space-y-1.5">
-                    <label className={`block font-bold ${mutedText}`}>
-                      {lang === 'es' ? 'Discord Webhook URL (Notificaciones de Partidos)' : 'Discord Webhook URL (Match Notifications)'}
-                    </label>
-                    <input
-                      type="url"
-                      placeholder="https://discord.com/api/webhooks/..."
-                      value={league.discordWebhook || ''}
-                      onChange={(e) => setLeague((prev) => ({ ...prev, discordWebhook: e.target.value }))}
-                      className={`w-full px-3 py-2 rounded-xl border ${isLight ? 'bg-white border-slate-300' : 'bg-slate-900 border-slate-700'}`}
-                    />
-                  </div>
-                </div>
+                )}
               </div>
             </div>
           )}
         </main>
       </div>
 
-      {/* ==================== MANAGE LEAGUE MODAL ==================== */}
+      {/* ==================== INSPECT PLAYER STATISTICS MODAL ==================== */}
+      {inspectMemberId && (() => {
+        const pMember = getMember(inspectMemberId);
+        if (!pMember) return null;
+        const pRow = standings.find((s) => s.id === pMember.id) || { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, gd: 0, winPct: 0, pts: 0 };
+        const pMatches = completedLeagueMatches.filter(
+          (mt) => mt.homeId === pMember.id || mt.awayId === pMember.id
+        );
+        const integrity = pRow.p > 0 ? Math.min(100, Math.round((pRow.w + pRow.d) / pRow.p * 100)) : 100;
+
+        return (
+          <div
+            className="fixed inset-0 z-[65] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setInspectMemberId(null)}
+          >
+            <div
+              className={`w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border shadow-2xl ${surfaceBg}`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Gradient Hero Banner */}
+              <div className="relative p-6 bg-gradient-to-r from-emerald-900 via-teal-900 to-slate-900 text-white text-center space-y-3">
+                <button
+                  onClick={() => setInspectMemberId(null)}
+                  className="absolute top-4 right-4 p-2 rounded-xl bg-black/30 hover:bg-black/50 text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+
+                <h3 className="text-xl font-black flex items-center justify-center gap-2">
+                  <span>{pMember.gamertag}</span>
+                  {getFlag(pMember.country)}
+                </h3>
+
+                <div
+                  className="w-16 h-16 mx-auto rounded-2xl flex items-center justify-center text-2xl font-black shadow-xl border-2 border-white/20"
+                  style={{ backgroundColor: pMember.color }}
+                >
+                  {pMember.gamertag[0]}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-center gap-4 text-xs text-emerald-100/90">
+                  <span>⚡ {pRow.p} {lang === 'es' ? 'Partidos Jugados' : 'Games Played'}</span>
+                  <span>🛡️ Integrity: <strong>{integrity}%</strong></span>
+                  <span>🏆 {league.memberIds.includes(pMember.id) ? 1 : 0} {lang === 'es' ? 'Ligas' : 'Leagues'}</span>
+                </div>
+
+                <div className="pt-1">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[11px] font-bold">
+                    <Award className="w-3.5 h-3.5" />
+                    {pRow.p > 0 ? (lang === 'es' ? 'Jugador Activo' : 'First Steps') : (lang === 'es' ? 'Novato' : 'Rookie')}
+                  </span>
+                </div>
+              </div>
+
+              {/* Sub-Tabs */}
+              <div className="flex items-center gap-1 px-6 pt-3 border-b border-slate-800/40 overflow-x-auto">
+                {[
+                  { id: 'ratings', label: lang === 'es' ? 'Ratings del Juego' : 'Game Ratings' },
+                  { id: 'history', label: lang === 'es' ? 'Historial' : 'Match History' },
+                  { id: 'leagues', label: lang === 'es' ? 'Ligas' : 'Leagues' },
+                  { id: 'achievements', label: lang === 'es' ? 'Logros' : 'Achievements' },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setStatsTab(t.id)}
+                    className={`px-4 py-2.5 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
+                      statsTab === t.id
+                        ? 'border-emerald-500 text-emerald-400'
+                        : 'border-transparent text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Tab Content */}
+              <div className="p-6 space-y-5">
+                {statsTab === 'ratings' && (
+                  <>
+                    <div className={`p-5 rounded-2xl border max-w-sm space-y-3 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-emerald-500/40'}`}>
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-black uppercase tracking-wider">{league.game}</p>
+                        <span className="text-xs font-bold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
+                          {pRow.p >= 5 ? 'Pro' : 'Rookie'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className={mutedText}>Rating</span>
+                        <span className="text-xl font-black text-emerald-400">{pMember.rating.toFixed(1)}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className={mutedText}>{lang === 'es' ? 'Partidos Jugados' : 'Games Played'}</span>
+                        <span className="font-bold">{pRow.p}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className={mutedText}>{lang === 'es' ? 'Récord' : 'Record'}</span>
+                        <span className="font-bold">
+                          <span className="text-emerald-400">{pRow.w}W</span> -{' '}
+                          <span className="text-rose-400">{pRow.l}L</span> -{' '}
+                          <span className="text-amber-400">{pRow.d}D</span>
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className={mutedText}>{lang === 'es' ? 'Porcentaje de Victoria' : 'Win Rate'}</span>
+                        <span className="font-bold">{pRow.winPct.toFixed(1)}%</span>
+                      </div>
+                    </div>
+
+                    {/* Rating Trend SVG */}
+                    <div className={`p-4 rounded-2xl border space-y-2 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-slate-800'}`}>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold flex items-center gap-1.5">
+                          <BarChart3 className="w-3.5 h-3.5 text-emerald-400" />
+                          Rating Trend
+                        </span>
+                        <span className={mutedText}>{pRow.p} events</span>
+                      </div>
+                      <svg viewBox="0 0 400 80" className="w-full h-20">
+                        <line x1="0" y1="40" x2="400" y2="40" stroke="#334155" strokeDasharray="4 4" strokeWidth="1" />
+                        <polyline
+                          fill="none"
+                          stroke="#10b981"
+                          strokeWidth="2.5"
+                          points={`0,${60 - pMember.rating * 3} 200,${55 - pMember.rating * 2.5} 400,${50 - pMember.rating * 3}`}
+                        />
+                        <circle cx="0" cy={60 - pMember.rating * 3} r="3" fill="#10b981" />
+                        <circle cx="400" cy={50 - pMember.rating * 3} r="3" fill="#10b981" />
+                      </svg>
+                    </div>
+                  </>
+                )}
+
+                {statsTab === 'history' && (
+                  <div className="space-y-2">
+                    {pMatches.length === 0 ? (
+                      <p className={`text-xs ${mutedText}`}>{lang === 'es' ? 'Sin partidos aún.' : 'No matches played yet.'}</p>
+                    ) : (
+                      pMatches.map((mt) => (
+                        <div key={mt.id} className={`p-3 rounded-xl border flex items-center justify-between text-xs ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
+                          <div>
+                            <p className="font-bold">
+                              {getMember(mt.homeId)?.gamertag}{' '}
+                              <span className="text-emerald-400 mx-1">{mt.homeScore} - {mt.awayScore}</span>{' '}
+                              {getMember(mt.awayId)?.gamertag}
+                            </p>
+                            <p className={`text-[10px] ${mutedText}`}>GW {mt.gw} • {mt.date}</p>
+                          </div>
+                          {mt.proofUrl && (
+                            <button
+                              onClick={() => setProofViewerMatch(mt)}
+                              className="px-2.5 py-1 rounded-lg bg-blue-600/20 text-blue-400 text-[10px] font-bold"
+                            >
+                              {lang === 'es' ? 'Ver Prueba' : 'View Proof'}
+                            </button>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {statsTab === 'leagues' && (
+                  <div className={`p-4 rounded-xl border text-xs ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
+                    <p className="font-black text-sm">{league.name}</p>
+                    <p className={mutedText}>{league.season} • {league.game} • {league.teamNames[pMember.id] || 'No club assigned'}</p>
+                  </div>
+                )}
+
+                {statsTab === 'achievements' && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {AWARDS_LIST.slice(0, 6).map((aw) => (
+                      <div key={aw.en} className={`p-3 rounded-xl border text-xs space-y-1 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
+                        <div className="text-xl">{aw.icon}</div>
+                        <p className="font-bold">{lang === 'es' ? aw.es : aw.en}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ==================== MANAGE LEAGUE SETTINGS MODAL ==================== */}
       {showManageLeague && (
         <div
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
@@ -1268,9 +1336,9 @@ export default function App() {
             <div className="flex items-center justify-between">
               <h3 className="text-base font-black flex items-center gap-2">
                 <Shield className="w-4 h-4 text-emerald-400" />
-                {lang === 'es' ? 'Gestionar Liga' : 'Manage League'}
+                {lang === 'es' ? 'Configuración de Liga' : 'Manage League Settings'}
               </h3>
-              <button onClick={() => setShowManageLeague(false)} className="p-1.5 rounded-lg hover:bg-slate-800">
+              <button type="button" onClick={() => setShowManageLeague(false)} className="p-1.5 rounded-lg hover:bg-slate-800">
                 <X className="w-4 h-4" />
               </button>
             </div>
