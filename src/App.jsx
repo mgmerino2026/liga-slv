@@ -23,32 +23,311 @@ import {
   Award,
   Check,
   X,
+  LogOut,
+  Lock,
 } from 'lucide-react';
+
+// Lightweight Supabase REST/Auth client helper (avoids hard bundler failure if @supabase/supabase-js is absent)
+const createLightweightSupabaseClient = (supabaseUrl, supabaseAnonKey) => {
+  const baseUrl = String(supabaseUrl).replace(/\/+$/, '');
+  const storageKey = `sb-${baseUrl.replace(/^https?:\/\//, '').split('.')[0]}-auth-token`;
+
+  const readSession = () => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const writeSession = (session) => {
+    try {
+      if (session) {
+        localStorage.setItem(storageKey, JSON.stringify(session));
+      } else {
+        localStorage.removeItem(storageKey);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const listeners = new Set();
+  const notifyAuth = (event, session) => {
+    listeners.forEach((cb) => {
+      try {
+        cb(event, session);
+      } catch {
+        // Ignore listener errors
+      }
+    });
+  };
+
+  const getHeaders = (extra = {}) => {
+    const session = readSession();
+    const token = session?.access_token || supabaseAnonKey;
+    return {
+      apikey: supabaseAnonKey,
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      ...extra,
+    };
+  };
+
+  const buildQuery = (table) => {
+    const state = {
+      method: 'GET',
+      selectCols: '*',
+      filters: [],
+      body: null,
+      upsert: false,
+      conflict: 'id',
+      single: false,
+    };
+
+    const execute = async () => {
+      const params = new URLSearchParams();
+      if (state.selectCols) params.set('select', state.selectCols);
+      state.filters.forEach(({ col, op, val }) => {
+        params.set(col, `${op}.${val}`);
+      });
+
+      const queryString = params.toString();
+      const url = `${baseUrl}/rest/v1/${table}${queryString ? `?${queryString}` : ''}`;
+
+      const preferParts = [];
+      if (state.method === 'POST' || state.method === 'PATCH') {
+        preferParts.push('return=representation');
+        if (state.upsert) {
+          preferParts.push(`resolution=merge-duplicates`);
+        }
+      }
+
+      const res = await fetch(url, {
+        method: state.method,
+        headers: getHeaders(preferParts.length ? { Prefer: preferParts.join(',') } : {}),
+        body: state.body !== null ? JSON.stringify(state.body) : undefined,
+      });
+
+      let data = null;
+      const text = await res.text();
+      if (text) {
+        try {
+          data = JSON.parse(text);
+        } catch {
+          data = text;
+        }
+      }
+
+      if (!res.ok) {
+        return {
+          data: null,
+          error: { message: data?.message || data?.error_description || `HTTP ${res.status}` },
+        };
+      }
+
+      if (state.single && Array.isArray(data)) {
+        return { data: data[0] || null, error: null };
+      }
+      return { data, error: null };
+    };
+
+    const builder = {
+      select(cols = '*') {
+        state.selectCols = cols;
+        return builder;
+      },
+      insert(rows) {
+        state.method = 'POST';
+        state.body = rows;
+        return builder;
+      },
+      upsert(rows, opts = {}) {
+        state.method = 'POST';
+        state.upsert = true;
+        state.conflict = opts.onConflict || 'id';
+        state.body = rows;
+        return builder;
+      },
+      update(values) {
+        state.method = 'PATCH';
+        state.body = values;
+        return builder;
+      },
+      delete() {
+        state.method = 'DELETE';
+        return builder;
+      },
+      eq(col, val) {
+        state.filters.push({ col, op: 'eq', val });
+        return builder;
+      },
+      single() {
+        state.single = true;
+        return builder;
+      },
+      then(resolve, reject) {
+        return execute().then(resolve, reject);
+      },
+    };
+
+    return builder;
+  };
+
+  return {
+    from: buildQuery,
+    storage: {
+      from: (bucket) => ({
+        async upload(path, file) {
+          const session = readSession();
+          const token = session?.access_token || supabaseAnonKey;
+          const res = await fetch(`${baseUrl}/storage/v1/object/${bucket}/${path}`, {
+            method: 'POST',
+            headers: {
+              apikey: supabaseAnonKey,
+              Authorization: `Bearer ${token}`,
+              'Content-Type': file?.type || 'application/octet-stream',
+              'x-upsert': 'false',
+            },
+            body: file,
+          });
+          if (!res.ok) {
+            const errText = await res.text().catch(() => 'Upload failed');
+            return { data: null, error: { message: errText } };
+          }
+          const data = await res.json().catch(() => ({}));
+          return { data, error: null };
+        },
+        getPublicUrl(path) {
+          return {
+            data: { publicUrl: `${baseUrl}/storage/v1/object/public/${bucket}/${path}` },
+          };
+        },
+      }),
+    },
+    auth: {
+      async getSession() {
+        return { data: { session: readSession() }, error: null };
+      },
+      onAuthStateChange(callback) {
+        listeners.add(callback);
+        return {
+          data: {
+            subscription: {
+              unsubscribe: () => listeners.delete(callback),
+            },
+          },
+        };
+      },
+      async signInWithPassword({ email, password }) {
+        const res = await fetch(`${baseUrl}/auth/v1/token?grant_type=password`, {
+          method: 'POST',
+          headers: {
+            apikey: supabaseAnonKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return {
+            data: { user: null, session: null },
+            error: { message: data?.error_description || data?.msg || 'Sign in failed' },
+          };
+        }
+        writeSession(data);
+        notifyAuth('SIGNED_IN', data);
+        return { data: { user: data.user, session: data }, error: null };
+      },
+      async signUp({ email, password }) {
+        const res = await fetch(`${baseUrl}/auth/v1/signup`, {
+          method: 'POST',
+          headers: {
+            apikey: supabaseAnonKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return {
+            data: { user: null, session: null },
+            error: { message: data?.error_description || data?.msg || 'Sign up failed' },
+          };
+        }
+        const session = data?.access_token ? data : null;
+        if (session) {
+          writeSession(session);
+          notifyAuth('SIGNED_IN', session);
+        }
+        return { data: { user: data.user || null, session }, error: null };
+      },
+      async signOut() {
+        const session = readSession();
+        if (session?.access_token) {
+          await fetch(`${baseUrl}/auth/v1/logout`, {
+            method: 'POST',
+            headers: {
+              apikey: supabaseAnonKey,
+              Authorization: `Bearer ${session.access_token}`,
+            },
+          }).catch(() => {});
+        }
+        writeSession(null);
+        notifyAuth('SIGNED_OUT', null);
+        return { error: null };
+      },
+    },
+  };
+};
+
+// Safe single-file Supabase initialization (falls back to localStorage in sandboxed previews)
+const getSupabaseClient = () => {
+  try {
+    const envUrl =
+      typeof import.meta !== 'undefined' && import.meta.env
+        ? import.meta.env.VITE_SUPABASE_URL
+        : '';
+    const envKey =
+      typeof import.meta !== 'undefined' && import.meta.env
+        ? import.meta.env.VITE_SUPABASE_ANON_KEY
+        : '';
+    if (envUrl && envKey) {
+      return createLightweightSupabaseClient(envUrl, envKey);
+    }
+  } catch {
+    // Ignore preview environment restrictions
+  }
+  return null;
+};
+
+const supabase = getSupabaseClient();
 
 // ==========================================
 // INITIAL DATA & CONSTANTS
 // ==========================================
 const INITIAL_MEMBERS = [
-  { id: 'm1', gamertag: 'MrMerino', displayName: 'MrMerino (Admin)', role: 'admin', color: '#10b981', rating: 8.6, country: 'US', email: 'mrmerino@ligaslv.com', platform: 'PlayStation', platformId: 'MrMerino_SV', discord: 'MrMerino', twitch: 'mrmerino_sv', isLive: false, trophies: 0 },
-  { id: 'm2', gamertag: 'Chachideras12', displayName: 'Chachi', role: 'player', color: '#3b82f6', rating: 8.1, country: 'US', email: '', platform: 'PlayStation', platformId: 'Chachideras12', discord: '', twitch: 'chachideras12', isLive: false, trophies: 0 },
-  { id: 'm3', gamertag: 'Menjivar_103', displayName: 'Alberto Menjivar', role: 'player', color: '#8b5cf6', rating: 7.4, country: 'SV', email: '', platform: 'Xbox', platformId: 'Menjivar103', discord: '', twitch: '', isLive: false, trophies: 0 },
-  { id: 'm4', gamertag: 'whizkaluf0', displayName: 'Stanley Majano', role: 'player', color: '#ec4899', rating: 7.5, country: 'SV', email: '', platform: 'PlayStation', platformId: 'whizkaluf0', discord: '', twitch: 'whizkaluf0', isLive: false, trophies: 0 },
-  { id: 'm5', gamertag: 'Brioso', displayName: 'Brioso', role: 'player', color: '#f59e0b', rating: 6.8, country: 'SV', email: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
-  { id: 'm6', gamertag: 'Turcios', displayName: 'Turcios', role: 'player', color: '#ef4444', rating: 6.7, country: 'US', email: '', platform: 'PC', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
-  { id: 'm7', gamertag: 'zarco0789', displayName: 'Zarco', role: 'player', color: '#06b6d4', rating: 6.9, country: 'SV', email: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
-  { id: 'm8', gamertag: 'alvarenga', displayName: 'Alvarenga', role: 'player', color: '#14b8a6', rating: 7.0, country: 'SV', email: '', platform: 'Xbox', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
-  { id: 'm9', gamertag: 'diegomv2292', displayName: 'DM', role: 'player', color: '#6366f1', rating: 6.5, country: 'US', email: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
-  { id: 'm10', gamertag: 'luifernan21', displayName: 'Luis Herrera', role: 'player', color: '#84cc16', rating: 7.2, country: 'SV', email: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
-  { id: 'm11', gamertag: 'Dyfre17', displayName: 'Fredy Castillo', role: 'player', color: '#f97316', rating: 6.6, country: 'SV', email: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
-  { id: 'm12', gamertag: 'NomercyPlayer07', displayName: 'Miguel Gámez', role: 'player', color: '#eab308', rating: 6.4, country: 'SV', email: '', platform: 'Xbox', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
-  { id: 'm13', gamertag: 'Kbra', displayName: 'Eliezer', role: 'player', color: '#a855f7', rating: 6.3, country: 'US', email: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
-  { id: 'm14', gamertag: 'XxDiablo_503xX', displayName: 'Javi', role: 'player', color: '#f43f5e', rating: 6.5, country: 'SV', email: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
-  { id: 'm15', gamertag: 'Jigsawsv', displayName: 'L.V', role: 'player', color: '#0ea5e9', rating: 6.2, country: 'SV', email: '', platform: 'PC', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
-  { id: 'm16', gamertag: 'worc11', displayName: 'Wilber Rodríguez', role: 'player', color: '#22c55e', rating: 6.6, country: 'SV', email: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
-  { id: 'm17', gamertag: 'Adiaz503', displayName: 'Carlos', role: 'player', color: '#d946ef', rating: 6.1, country: 'SV', email: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
-  { id: 'm18', gamertag: 'Gmariona_69', displayName: 'G. Mariona', role: 'player', color: '#64748b', rating: 6.0, country: 'SV', email: '', platform: 'Xbox', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
-  { id: 'm19', gamertag: 'lobo_calitos7', displayName: 'Lobo Calitos', role: 'player', color: '#fb7185', rating: 6.4, country: 'SV', email: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
-  { id: 'm20', gamertag: 'nanybanos', displayName: 'Nany Banos', role: 'player', color: '#38bdf8', rating: 6.2, country: 'SV', email: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm1', gamertag: 'MrMerino', displayName: 'MrMerino (Admin)', role: 'admin', color: '#10b981', rating: 8.6, country: 'US', email: 'mrmerino@ligaslv.com', phone: '', platform: 'PlayStation', platformId: 'MrMerino_SV', discord: 'MrMerino', twitch: 'mrmerino_sv', isLive: false, trophies: 0 },
+  { id: 'm2', gamertag: 'Chachideras12', displayName: 'Chachi', role: 'player', color: '#3b82f6', rating: 8.1, country: 'US', email: '', phone: '', platform: 'PlayStation', platformId: 'Chachideras12', discord: '', twitch: 'chachideras12', isLive: false, trophies: 0 },
+  { id: 'm3', gamertag: 'Menjivar_103', displayName: 'Alberto Menjivar', role: 'player', color: '#8b5cf6', rating: 7.4, country: 'SV', email: '', phone: '', platform: 'Xbox', platformId: 'Menjivar103', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm4', gamertag: 'whizkaluf0', displayName: 'Stanley Majano', role: 'player', color: '#ec4899', rating: 7.5, country: 'SV', email: '', phone: '', platform: 'PlayStation', platformId: 'whizkaluf0', discord: '', twitch: 'whizkaluf0', isLive: false, trophies: 0 },
+  { id: 'm5', gamertag: 'Brioso', displayName: 'Brioso', role: 'player', color: '#f59e0b', rating: 6.8, country: 'SV', email: '', phone: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm6', gamertag: 'Turcios', displayName: 'Turcios', role: 'player', color: '#ef4444', rating: 6.7, country: 'US', email: '', phone: '', platform: 'PC', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm7', gamertag: 'zarco0789', displayName: 'Zarco', role: 'player', color: '#06b6d4', rating: 6.9, country: 'SV', email: '', phone: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm8', gamertag: 'alvarenga', displayName: 'Alvarenga', role: 'player', color: '#14b8a6', rating: 7.0, country: 'SV', email: '', phone: '', platform: 'Xbox', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm9', gamertag: 'diegomv2292', displayName: 'DM', role: 'player', color: '#6366f1', rating: 6.5, country: 'US', email: '', phone: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm10', gamertag: 'luifernan21', displayName: 'Luis Herrera', role: 'player', color: '#84cc16', rating: 7.2, country: 'SV', email: '', phone: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm11', gamertag: 'Dyfre17', displayName: 'Fredy Castillo', role: 'player', color: '#f97316', rating: 6.6, country: 'SV', email: '', phone: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm12', gamertag: 'NomercyPlayer07', displayName: 'Miguel Gámez', role: 'player', color: '#eab308', rating: 6.4, country: 'SV', email: '', phone: '', platform: 'Xbox', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm13', gamertag: 'Kbra', displayName: 'Eliezer', role: 'player', color: '#a855f7', rating: 6.3, country: 'US', email: '', phone: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm14', gamertag: 'XxDiablo_503xX', displayName: 'Javi', role: 'player', color: '#f43f5e', rating: 6.5, country: 'SV', email: '', phone: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm15', gamertag: 'Jigsawsv', displayName: 'L.V', role: 'player', color: '#0ea5e9', rating: 6.2, country: 'SV', email: '', phone: '', platform: 'PC', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm16', gamertag: 'worc11', displayName: 'Wilber Rodríguez', role: 'player', color: '#22c55e', rating: 6.6, country: 'SV', email: '', phone: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm17', gamertag: 'Adiaz503', displayName: 'Carlos', role: 'player', color: '#d946ef', rating: 6.1, country: 'SV', email: '', phone: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm18', gamertag: 'Gmariona_69', displayName: 'G. Mariona', role: 'player', color: '#64748b', rating: 6.0, country: 'SV', email: '', phone: '', platform: 'Xbox', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm19', gamertag: 'lobo_calitos7', displayName: 'Lobo Calitos', role: 'player', color: '#fb7185', rating: 6.4, country: 'SV', email: '', phone: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm20', gamertag: 'nanybanos', displayName: 'Nany Banos', role: 'player', color: '#38bdf8', rating: 6.2, country: 'SV', email: '', phone: '', platform: 'PlayStation', platformId: '', discord: '', twitch: '', isLive: false, trophies: 0 },
 ];
 
 const INITIAL_LEAGUES = [
@@ -71,10 +350,6 @@ const INITIAL_LEAGUES = [
     },
   },
 ];
-
-const INITIAL_MATCHES = [];
-
-const INITIAL_FIXTURES = [];
 
 const DEFAULT_RULES = {
   en: `1. MATCH SETTINGS
@@ -147,21 +422,74 @@ const formatE164 = (raw, defaultCountry = 'SV') => {
   if (!cleaned) return '';
   const digits = cleaned.replace(/\D/g, '');
   if (!digits) return '';
-  if (cleaned.startsWith('+')) {
-    return `+${digits}`;
-  }
+  if (cleaned.startsWith('+')) return `+${digits}`;
   if (defaultCountry === 'SV') {
-    if (digits.startsWith('503') && digits.length >= 11) return `+${digits}`;
-    return `+503${digits}`;
+    return digits.startsWith('503') && digits.length >= 11 ? `+${digits}` : `+503${digits}`;
   }
   if (defaultCountry === 'US') {
-    if (digits.startsWith('1') && digits.length === 11) return `+${digits}`;
-    return `+1${digits}`;
+    return digits.startsWith('1') && digits.length === 11 ? `+${digits}` : `+1${digits}`;
   }
   return `+${digits}`;
 };
 
 const isValidE164 = (val) => !val || /^\+[1-9]\d{6,14}$/.test(val);
+
+// DB row <-> app shape helpers
+const mapMemberRow = (r) => ({
+  id: r.id,
+  authUid: r.auth_uid || null,
+  gamertag: r.gamertag,
+  displayName: r.display_name || r.gamertag,
+  role: r.role || 'player',
+  country: r.country || 'SV',
+  email: r.email || '',
+  phone: r.phone || '',
+  platform: r.platform || 'PlayStation',
+  platformId: r.platform_id || '',
+  discord: r.discord || '',
+  twitch: r.twitch || '',
+  isLive: Boolean(r.is_live),
+  trophies: Number(r.trophies || 0),
+  rating: Number(r.rating || 6.0),
+  color: r.color || '#10b981',
+});
+
+const mapLeagueRow = (r) => ({
+  id: r.id,
+  name: r.name,
+  season: r.season || '2026',
+  game: r.game || 'EA Sports FC 27',
+  maxClubs: Number(r.max_clubs || 20),
+  noShowPenalty: Boolean(r.no_show_penalty),
+  twoPartyVerify: Boolean(r.two_party_verify),
+  discordWebhook: r.discord_webhook || '',
+  status: r.status || 'draft',
+  memberIds: Array.isArray(r.member_ids) ? r.member_ids : [],
+  teamNames: r.team_names && typeof r.team_names === 'object' ? r.team_names : {},
+});
+
+const mapMatchRow = (r) => ({
+  id: r.id,
+  leagueId: r.league_id,
+  homeId: r.home_id,
+  awayId: r.away_id,
+  homeScore: Number(r.home_score),
+  awayScore: Number(r.away_score),
+  gw: Number(r.gw || 1),
+  date: r.date || '',
+  status: r.status || 'pending',
+  submittedBy: r.submitted_by || '',
+  proofUrl: r.proof_url || '',
+});
+
+const mapFixtureRow = (r) => ({
+  id: r.id,
+  leagueId: r.league_id,
+  homeId: r.home_id,
+  awayId: r.away_id,
+  gw: Number(r.gw || 1),
+  date: r.date || '',
+});
 
 // ==========================================
 // MAIN COMPONENT
@@ -174,14 +502,22 @@ export default function App() {
   const [members, setMembers] = useState(() => loadState('lslv_members', INITIAL_MEMBERS));
   const [leagues, setLeagues] = useState(() => loadState('lslv_leagues', INITIAL_LEAGUES));
   const [activeLeagueId, setActiveLeagueId] = useState(() => loadState('lslv_active_league', 'lg1'));
-  const [matches, setMatches] = useState(() => loadState('lslv_matches', INITIAL_MATCHES));
-  const [fixtures, setFixtures] = useState(() => loadState('lslv_fixtures', INITIAL_FIXTURES));
+  const [matches, setMatches] = useState(() => loadState('lslv_matches', []));
+  const [fixtures, setFixtures] = useState(() => loadState('lslv_fixtures', []));
   const [rules, setRules] = useState(() => loadState('lslv_rules', DEFAULT_RULES));
 
-  const [currentUserId, setCurrentUserId] = useState(() => loadState('lslv_current_user', 'm1'));
-  const [showSwitchUser, setShowSwitchUser] = useState(false);
-  const [confirmResetStats, setConfirmResetStats] = useState(false);
+  // Real Supabase Auth session state
+  const [authUser, setAuthUser] = useState(null);
+  const [authReady, setAuthReady] = useState(!supabase);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authMode, setAuthMode] = useState('login'); // 'login' | 'signup'
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authGamertag, setAuthGamertag] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
 
+  const [confirmResetStats, setConfirmResetStats] = useState(false);
   const [isEditingRules, setIsEditingRules] = useState(false);
   const [rulesDraft, setRulesDraft] = useState('');
   const [fixturePlayerFilter, setFixturePlayerFilter] = useState('all');
@@ -235,9 +571,14 @@ export default function App() {
   const [subHomeScore, setSubHomeScore] = useState(0);
   const [subAwayScore, setSubAwayScore] = useState(0);
   const [subGw, setSubGw] = useState(1);
-  const [subProofName, setSubProofName] = useState('');
+  const [subProofFile, setSubProofFile] = useState(null);
 
-  // Persist to localStorage
+  const showToast = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 3200);
+  };
+
+  // Local cache fallback
   useEffect(() => { localStorage.setItem('lslv_lang', JSON.stringify(lang)); }, [lang]);
   useEffect(() => { localStorage.setItem('lslv_theme', JSON.stringify(theme)); }, [theme]);
   useEffect(() => { localStorage.setItem('lslv_members', JSON.stringify(members)); }, [members]);
@@ -246,7 +587,213 @@ export default function App() {
   useEffect(() => { localStorage.setItem('lslv_matches', JSON.stringify(matches)); }, [matches]);
   useEffect(() => { localStorage.setItem('lslv_fixtures', JSON.stringify(fixtures)); }, [fixtures]);
   useEffect(() => { localStorage.setItem('lslv_rules', JSON.stringify(rules)); }, [rules]);
-  useEffect(() => { localStorage.setItem('lslv_current_user', JSON.stringify(currentUserId)); }, [currentUserId]);
+
+  // Load shared data from Supabase & subscribe to auth
+  const fetchSupabaseData = async () => {
+    if (!supabase) return;
+    try {
+      const [mRes, lRes, mtRes, fRes] = await Promise.all([
+        supabase.from('members').select('*'),
+        supabase.from('leagues').select('*'),
+        supabase.from('matches').select('*'),
+        supabase.from('fixtures').select('*'),
+      ]);
+
+      if (!mRes.error && Array.isArray(mRes.data) && mRes.data.length > 0) {
+        setMembers(mRes.data.map(mapMemberRow));
+      } else if (!mRes.error && (!mRes.data || mRes.data.length === 0)) {
+        // Seed initial 20 members once if table is empty (requires auth/policy)
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (sessionData?.session) {
+          await supabase.from('members').upsert(
+            INITIAL_MEMBERS.map((m) => ({
+              id: m.id,
+              gamertag: m.gamertag,
+              display_name: m.displayName,
+              role: m.role,
+              country: m.country,
+              email: m.email,
+              phone: m.phone,
+              platform: m.platform,
+              platform_id: m.platformId,
+              discord: m.discord,
+              twitch: m.twitch,
+              is_live: m.isLive,
+              trophies: m.trophies,
+              rating: m.rating,
+              color: m.color,
+            })),
+            { onConflict: 'id' }
+          );
+        }
+      }
+
+      if (!lRes.error && Array.isArray(lRes.data) && lRes.data.length > 0) {
+        const mappedLeagues = lRes.data.map(mapLeagueRow);
+        setLeagues(mappedLeagues);
+        setActiveLeagueId((prev) => (mappedLeagues.some((l) => l.id === prev) ? prev : mappedLeagues[0].id));
+      }
+
+      if (!mtRes.error && Array.isArray(mtRes.data)) {
+        setMatches(mtRes.data.map(mapMatchRow));
+      }
+
+      if (!fRes.error && Array.isArray(fRes.data)) {
+        setFixtures(fRes.data.map(mapFixtureRow));
+      }
+    } catch {
+      // Fallback to localStorage
+    }
+  };
+
+  useEffect(() => {
+    if (!supabase) return;
+    fetchSupabaseData();
+
+    supabase.auth.getSession().then(({ data }) => {
+      setAuthUser(data?.session?.user || null);
+      setAuthReady(true);
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      setAuthUser(session?.user || null);
+      setAuthReady(true);
+      if (session?.user) {
+        fetchSupabaseData();
+      }
+    });
+
+    return () => listener?.subscription?.unsubscribe();
+  }, []);
+
+  // Resolve current logged-in member from Supabase Auth user
+  const currentUser = useMemo(() => {
+    if (!authUser) return null;
+    const byUid = members.find((m) => m.authUid && m.authUid === authUser.id);
+    if (byUid) return byUid;
+    const emailLower = (authUser.email || '').toLowerCase();
+    const byEmail = members.find((m) => (m.email || '').toLowerCase() === emailLower);
+    if (byEmail) return byEmail;
+    return null;
+  }, [authUser, members]);
+
+  // Lock admin controls strictly to admin role (when Supabase is active, requires verified authUser)
+  const isAdmin = Boolean(
+    currentUser?.role === 'admin' && (!supabase || authUser)
+  );
+
+  const requireAuth = (actionName) => {
+    if (!supabase) return true;
+    if (!authUser) {
+      setAuthMode('login');
+      setAuthError('');
+      setShowAuthModal(true);
+      showToast(
+        lang === 'es'
+          ? `Inicia sesión para ${actionName}.`
+          : `Please sign in to ${actionName}.`
+      );
+      return false;
+    }
+    return true;
+  };
+
+  const requireAdmin = (actionName) => {
+    if (!requireAuth(actionName)) return false;
+    if (!isAdmin) {
+      showToast(
+        lang === 'es'
+          ? `Solo el administrador (MrMerino) puede ${actionName}.`
+          : `Only the Admin (MrMerino) can ${actionName}.`
+      );
+      return false;
+    }
+    return true;
+  };
+
+  const handleAuthSubmit = async (e) => {
+    e.preventDefault();
+    if (!supabase) return;
+    setAuthError('');
+    setAuthLoading(true);
+    try {
+      if (authMode === 'login') {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: authEmail.trim(),
+          password: authPassword,
+        });
+        if (error) {
+          setAuthError(error.message);
+        } else {
+          // Link auth_uid to matching pre-created member by email if not linked yet
+          const user = data?.user;
+          if (user?.email) {
+            const matchMember = members.find(
+              (m) => (m.email || '').toLowerCase() === user.email.toLowerCase()
+            );
+            if (matchMember && !matchMember.authUid) {
+              await supabase
+                .from('members')
+                .update({ auth_uid: user.id })
+                .eq('id', matchMember.id);
+            }
+          }
+          setShowAuthModal(false);
+          setAuthPassword('');
+          await fetchSupabaseData();
+          showToast(lang === 'es' ? '¡Sesión iniciada!' : 'Signed in!');
+        }
+      } else {
+        const { data, error } = await supabase.auth.signUp({
+          email: authEmail.trim(),
+          password: authPassword,
+        });
+        if (error) {
+          setAuthError(error.message);
+        } else if (data?.user) {
+          const tag = authGamertag.trim() || authEmail.split('@')[0];
+          const existing = members.find(
+            (m) => m.gamertag.toLowerCase() === tag.toLowerCase()
+          );
+          if (existing) {
+            await supabase
+              .from('members')
+              .update({ auth_uid: data.user.id, email: authEmail.trim() })
+              .eq('id', existing.id);
+          } else {
+            const newId = `m_${Date.now()}`;
+            await supabase.from('members').insert({
+              id: newId,
+              auth_uid: data.user.id,
+              gamertag: tag,
+              display_name: tag,
+              role: 'player',
+              country: 'SV',
+              email: authEmail.trim(),
+              color: '#10b981',
+            });
+          }
+          setShowAuthModal(false);
+          setAuthPassword('');
+          await fetchSupabaseData();
+          showToast(
+            lang === 'es'
+              ? 'Cuenta creada. Revisa tu correo si se requiere confirmación.'
+              : 'Account created! Check your email if confirmation is enabled.'
+          );
+        }
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setAuthUser(null);
+    showToast(lang === 'es' ? 'Sesión cerrada.' : 'Signed out.');
+  };
 
   // Derived theme classes
   const isLight = theme === 'light';
@@ -255,7 +802,6 @@ export default function App() {
   const mutedText = isLight ? 'text-slate-500' : 'text-slate-400';
 
   const getMember = (id) => members.find((m) => m.id === id);
-  const currentUser = getMember(currentUserId) || members[0];
   const activeLeague = leagues.find((l) => l.id === activeLeagueId) || leagues[0];
   const managedLeague = leagues.find((l) => l.id === manageLeagueId) || null;
   const inviteLeague = leagues.find((l) => l.id === inviteLeagueId) || null;
@@ -284,7 +830,7 @@ export default function App() {
   }, [leagueFixtures, fixturePlayerFilter]);
 
   const myNextFixture = useMemo(
-    () => leagueFixtures.find((f) => f.homeId === currentUser?.id || f.awayId === currentUser?.id) || null,
+    () => (currentUser ? leagueFixtures.find((f) => f.homeId === currentUser.id || f.awayId === currentUser.id) || null : null),
     [leagueFixtures, currentUser]
   );
 
@@ -378,48 +924,13 @@ export default function App() {
     });
 
     return [
-      {
-        icon: '🏆',
-        en: 'League Champion',
-        es: 'Campeón de Liga',
-        winner: leader ? `${leader.gamertag} ${getFlag(leader.country)}` : '-',
-        stat: leader ? `${leader.pts} PTS` : (lang === 'es' ? 'Sin partidos' : 'No matches'),
-      },
-      {
-        icon: '⚽',
-        en: 'Goal Machine',
-        es: 'Máquina de Goles',
-        winner: goalMachine ? `${goalMachine.gamertag} ${getFlag(goalMachine.country)}` : '-',
-        stat: goalMachine ? `${goalMachine.gf} GF` : '-',
-      },
-      {
-        icon: '🧱',
-        en: 'The Wall',
-        es: 'La Muralla',
-        winner: theWall ? `${theWall.gamertag} ${getFlag(theWall.country)}` : '-',
-        stat: theWall ? `${theWall.ga} GA` : '-',
-      },
-      {
-        icon: '🛡️',
-        en: 'Unbeaten Hero',
-        es: 'Héroe Invicto',
-        winner: unbeaten ? `${unbeaten.gamertag} ${getFlag(unbeaten.country)}` : '-',
-        stat: unbeaten ? `${unbeaten.w}W-${unbeaten.d}D-0L` : '-',
-      },
-      {
-        icon: '🚀',
-        en: 'Demolition Man',
-        es: 'Demolición Total',
-        winner: demoWinner ? `${demoWinner.gamertag} ${getFlag(demoWinner.country)}` : '-',
-        stat: demoScore ? `+${bestMargin} (${demoScore})` : '-',
-      },
+      { icon: '🏆', en: 'League Champion', es: 'Campeón de Liga', winner: leader ? `${leader.gamertag}` : '-', stat: leader ? `${leader.pts} PTS` : (lang === 'es' ? 'Sin partidos' : 'No matches') },
+      { icon: '⚽', en: 'Goal Machine', es: 'Máquina de Goles', winner: goalMachine ? `${goalMachine.gamertag}` : '-', stat: goalMachine ? `${goalMachine.gf} GF` : '-' },
+      { icon: '🧱', en: 'The Wall', es: 'La Muralla', winner: theWall ? `${theWall.gamertag}` : '-', stat: theWall ? `${theWall.ga} GA` : '-' },
+      { icon: '🛡️', en: 'Unbeaten Hero', es: 'Héroe Invicto', winner: unbeaten ? `${unbeaten.gamertag}` : '-', stat: unbeaten ? `${unbeaten.w}W-${unbeaten.d}D-0L` : '-' },
+      { icon: '🚀', en: 'Demolition Man', es: 'Demolición Total', winner: demoWinner ? `${demoWinner.gamertag}` : '-', stat: demoScore ? `+${bestMargin} (${demoScore})` : '-' },
     ];
   }, [activeLeague, matches, standings, members, lang]);
-
-  const showToast = (msg) => {
-    setToast(msg);
-    setTimeout(() => setToast(''), 3000);
-  };
 
   const sendDiscordWebhook = async (webhookUrl, content) => {
     if (!webhookUrl || !webhookUrl.startsWith('http')) return;
@@ -430,23 +941,28 @@ export default function App() {
         body: JSON.stringify({ content }),
       });
     } catch {
-      // Silently ignore CORS/network errors in browser-only preview
+      // Ignore CORS errors in browser
     }
   };
 
-  const handleResetAllCounters = () => {
+  // ==========================================
+  // MUTATIONS (ADMIN & AUTH GATED)
+  // ==========================================
+  const handleResetAllCounters = async () => {
+    if (!requireAdmin('reset the tournament')) return;
     setMatches([]);
     setMembers((prev) => prev.map((m) => ({ ...m, trophies: 0 })));
     setConfirmResetStats(false);
-    showToast(
-      lang === 'es'
-        ? '¡Contadores y partidos reiniciados a 0!'
-        : 'All counters and matches reset to 0!'
-    );
+    if (supabase && activeLeague) {
+      await supabase.from('matches').delete().eq('league_id', activeLeague.id);
+      await supabase.from('members').update({ trophies: 0 });
+    }
+    showToast(lang === 'es' ? '¡Contadores y partidos reiniciados a 0!' : 'All counters and matches reset to 0!');
   };
 
-  const handleCreateLeague = (e) => {
+  const handleCreateLeague = async (e) => {
     e.preventDefault();
+    if (!requireAdmin('create a league')) return;
     if (!newLeagueName.trim()) return;
     const id = `lg_${Date.now()}`;
     const newLeague = {
@@ -467,18 +983,35 @@ export default function App() {
     setShowCreateLeague(false);
     setNewLeagueName('');
     setNewLeagueWebhook('');
-    setNewLeagueSelectedIds([currentUser.id]);
+    if (supabase) {
+      await supabase.from('leagues').insert({
+        id: newLeague.id,
+        name: newLeague.name,
+        season: newLeague.season,
+        game: newLeague.game,
+        max_clubs: newLeague.maxClubs,
+        no_show_penalty: newLeague.noShowPenalty,
+        two_party_verify: newLeague.twoPartyVerify,
+        discord_webhook: newLeague.discordWebhook,
+        status: newLeague.status,
+        member_ids: newLeague.memberIds,
+        team_names: newLeague.teamNames,
+      });
+    }
     showToast(lang === 'es' ? '¡Liga creada en borrador!' : 'League created in draft mode!');
   };
 
-  const handleStartLeague = (leagueId) => {
-    setLeagues((prev) =>
-      prev.map((l) => (l.id === leagueId ? { ...l, status: 'active' } : l))
-    );
-    showToast(lang === 'es' ? '¡La liga ha iniciado!' : 'League started! Players can now submit results.');
+  const handleStartLeague = async (leagueId) => {
+    if (!requireAdmin('start the league')) return;
+    setLeagues((prev) => prev.map((l) => (l.id === leagueId ? { ...l, status: 'active' } : l)));
+    if (supabase) {
+      await supabase.from('leagues').update({ status: 'active' }).eq('id', leagueId);
+    }
+    showToast(lang === 'es' ? '¡La liga ha iniciado!' : 'League started!');
   };
 
-  const handleDeleteLeague = (leagueId) => {
+  const handleDeleteLeague = async (leagueId) => {
+    if (!requireAdmin('delete a league')) return;
     if (leagues.length <= 1) {
       showToast(lang === 'es' ? 'Debe existir al menos una liga.' : 'You must keep at least one league.');
       setConfirmDeleteLeagueId(null);
@@ -490,17 +1023,21 @@ export default function App() {
     setFixtures((prev) => prev.filter((f) => f.leagueId !== leagueId));
     if (activeLeagueId === leagueId) setActiveLeagueId(remaining[0].id);
     setConfirmDeleteLeagueId(null);
+    if (supabase) {
+      await supabase.from('leagues').delete().eq('id', leagueId);
+    }
     showToast(lang === 'es' ? 'Liga eliminada.' : 'League deleted.');
   };
 
-  const handleGenerateFixtures = (leagueId) => {
+  const handleGenerateFixtures = async (leagueId) => {
+    if (!requireAdmin('generate fixtures')) return;
     const league = leagues.find((l) => l.id === leagueId);
     if (!league || league.memberIds.length < 2) {
       showToast(lang === 'es' ? 'Se necesitan al menos 2 jugadores.' : 'Need at least 2 players.');
       return;
     }
     const list = [...league.memberIds];
-    if (list.length % 2 === 1) list.push(null); // bye
+    if (list.length % 2 === 1) list.push(null);
     const rounds = list.length - 1;
     const half = list.length / 2;
     const generated = [];
@@ -525,24 +1062,28 @@ export default function App() {
       list.splice(1, 0, last);
     }
     setFixtures((prev) => [...prev.filter((f) => f.leagueId !== leagueId), ...generated]);
+    if (supabase) {
+      await supabase.from('fixtures').delete().eq('league_id', leagueId);
+      await supabase.from('fixtures').insert(
+        generated.map((f) => ({
+          id: f.id,
+          league_id: f.leagueId,
+          home_id: f.homeId,
+          away_id: f.awayId,
+          gw: f.gw,
+          date: f.date,
+        }))
+      );
+    }
     showToast(
       lang === 'es'
-        ? `¡${generated.length} partidos generados para todos los jugadores!`
-        : `${generated.length} round-robin fixtures generated for all players!`
+        ? `¡${generated.length} partidos generados!`
+        : `${generated.length} round-robin fixtures generated!`
     );
   };
 
-  const handleUpdateMaxClubs = (leagueId, val) => {
-    const num = Number(val);
-    setLeagues((prev) =>
-      prev.map((l) => {
-        if (l.id !== leagueId) return l;
-        return { ...l, maxClubs: Math.max(l.memberIds.length, num || l.memberIds.length) };
-      })
-    );
-  };
-
-  const handleTogglePlayerInLeague = (leagueId, playerId) => {
+  const handleTogglePlayerInLeague = async (leagueId, playerId) => {
+    if (!requireAdmin('manage league roster')) return;
     const league = leagues.find((l) => l.id === leagueId);
     if (!league) return;
     const isRemoving = league.memberIds.includes(playerId);
@@ -550,64 +1091,49 @@ export default function App() {
       showToast(lang === 'es' ? 'Límite de clubes alcanzado.' : 'Max clubs limit reached.');
       return;
     }
-    setLeagues((prev) =>
-      prev.map((l) => {
-        if (l.id !== leagueId) return l;
-        return {
-          ...l,
-          memberIds: isRemoving
-            ? l.memberIds.filter((id) => id !== playerId)
-            : [...l.memberIds, playerId],
-        };
-      })
-    );
-    if (isRemoving) {
-      setMatches((prev) =>
-        prev.filter((m) => !(m.leagueId === leagueId && (m.homeId === playerId || m.awayId === playerId)))
-      );
-      setFixtures((prev) =>
-        prev.filter((f) => !(f.leagueId === leagueId && (f.homeId === playerId || f.awayId === playerId)))
-      );
-      showToast(lang === 'es' ? 'Jugador y partidos eliminados.' : 'Player & their matches removed.');
+    const nextIds = isRemoving
+      ? league.memberIds.filter((id) => id !== playerId)
+      : [...league.memberIds, playerId];
+    setLeagues((prev) => prev.map((l) => (l.id === leagueId ? { ...l, memberIds: nextIds } : l)));
+    if (supabase) {
+      await supabase.from('leagues').update({ member_ids: nextIds }).eq('id', leagueId);
     }
   };
 
-  const handleUpdateTeamName = (leagueId, playerId, teamName) => {
-    setLeagues((prev) =>
-      prev.map((l) =>
-        l.id === leagueId
-          ? { ...l, teamNames: { ...(l.teamNames || {}), [playerId]: teamName } }
-          : l
-      )
-    );
+  const handleUpdateTeamName = async (leagueId, playerId, teamName) => {
+    if (!requireAdmin('update club names')) return;
+    const league = leagues.find((l) => l.id === leagueId);
+    const nextNames = { ...(league?.teamNames || {}), [playerId]: teamName };
+    setLeagues((prev) => prev.map((l) => (l.id === leagueId ? { ...l, teamNames: nextNames } : l)));
+    if (supabase) {
+      await supabase.from('leagues').update({ team_names: nextNames }).eq('id', leagueId);
+    }
   };
 
-  const handleToggleLeagueOption = (leagueId, field) => {
-    setLeagues((prev) =>
-      prev.map((l) => (l.id === leagueId ? { ...l, [field]: !l[field] } : l))
-    );
-  };
-
-  const handleUpdateLeagueWebhook = (leagueId, webhookUrl) => {
-    setLeagues((prev) =>
-      prev.map((l) => (l.id === leagueId ? { ...l, discordWebhook: webhookUrl } : l))
-    );
-  };
-
-  const handleSubmitMatch = (e) => {
+  const handleSubmitMatch = async (e) => {
     e.preventDefault();
+    if (!requireAuth('submit a match result')) return;
     if (!activeLeague || activeLeague.status !== 'active') {
-      showToast(
-        lang === 'es'
-          ? 'El administrador debe iniciar la liga primero.'
-          : 'Admin must start the league first.'
-      );
+      showToast(lang === 'es' ? 'El administrador debe iniciar la liga primero.' : 'Admin must start the league first.');
       return;
     }
     if (subHomeId === subAwayId) {
       showToast(lang === 'es' ? 'Elige dos jugadores diferentes.' : 'Please select two different players.');
       return;
     }
+
+    let proofUrl = '';
+    if (supabase && subProofFile) {
+      const filePath = `${activeLeague.id}/${Date.now()}_${subProofFile.name}`;
+      const { error: upErr } = await supabase.storage
+        .from('match-proofs')
+        .upload(filePath, subProofFile, { upsert: false });
+      if (!upErr) {
+        const { data: pub } = supabase.storage.from('match-proofs').getPublicUrl(filePath);
+        proofUrl = pub?.publicUrl || '';
+      }
+    }
+
     const newMatch = {
       id: `mt_${Date.now()}`,
       leagueId: activeLeague.id,
@@ -618,65 +1144,80 @@ export default function App() {
       gw: Number(subGw) || 1,
       date: new Date().toISOString().slice(0, 10),
       status: activeLeague.twoPartyVerify ? 'pending' : 'approved',
-      submittedBy: currentUser.gamertag,
-      proof: subProofName,
+      submittedBy: currentUser?.gamertag || authUser?.email || 'Player',
+      proofUrl,
     };
+
     setMatches((prev) => [newMatch, ...prev]);
-    setSubProofName('');
+    setSubProofFile(null);
     setActiveTab('dashboard');
+
+    if (supabase) {
+      await supabase.from('matches').insert({
+        id: newMatch.id,
+        league_id: newMatch.leagueId,
+        home_id: newMatch.homeId,
+        away_id: newMatch.awayId,
+        home_score: newMatch.homeScore,
+        away_score: newMatch.awayScore,
+        gw: newMatch.gw,
+        date: newMatch.date,
+        status: newMatch.status,
+        submitted_by: newMatch.submittedBy,
+        proof_url: newMatch.proofUrl,
+      });
+    }
+
     if (activeLeague.discordWebhook) {
       const homeName = getMember(subHomeId)?.gamertag || 'Home';
       const awayName = getMember(subAwayId)?.gamertag || 'Away';
       sendDiscordWebhook(
         activeLeague.discordWebhook,
-        `⚽ **${activeLeague.name}** (GW ${newMatch.gw})\n${homeName} **${newMatch.homeScore} - ${newMatch.awayScore}** ${awayName}\nStatus: ${newMatch.status.toUpperCase()} • Submitted by ${newMatch.submittedBy}`
+        `⚽ **${activeLeague.name}** (GW ${newMatch.gw})\n${homeName} **${newMatch.homeScore} - ${newMatch.awayScore}** ${awayName}\nStatus: ${newMatch.status.toUpperCase()}`
       );
     }
     showToast(
       activeLeague.twoPartyVerify
-        ? lang === 'es'
-          ? 'Resultado enviado. Esperando confirmación del rival.'
-          : 'Result submitted. Awaiting opponent confirmation.'
-        : lang === 'es'
-          ? '¡Resultado aprobado y tabla actualizada!'
-          : 'Result approved and table updated!'
+        ? lang === 'es' ? 'Resultado enviado. Esperando confirmación.' : 'Result submitted. Awaiting confirmation.'
+        : lang === 'es' ? '¡Resultado aprobado!' : 'Result approved!'
     );
   };
 
-  const handleConfirmMatch = (matchId, approve) => {
+  const handleConfirmMatch = async (matchId, approve) => {
+    if (!requireAuth('confirm or dispute a match')) return;
     if (approve) {
       setMatches((prev) => prev.map((m) => (m.id === matchId ? { ...m, status: 'approved' } : m)));
-      showToast(lang === 'es' ? 'Partido confirmado y sumado a la tabla.' : 'Match confirmed and added to standings.');
+      if (supabase) await supabase.from('matches').update({ status: 'approved' }).eq('id', matchId);
+      showToast(lang === 'es' ? 'Partido confirmado.' : 'Match confirmed.');
     } else {
       setMatches((prev) => prev.filter((m) => m.id !== matchId));
-      showToast(lang === 'es' ? 'Resultado disputado y removido.' : 'Result disputed and removed.');
+      if (supabase) await supabase.from('matches').delete().eq('id', matchId);
+      showToast(lang === 'es' ? 'Resultado disputado.' : 'Result disputed.');
     }
   };
 
-  const handleRegisterPlayer = (e) => {
+  const handleRegisterPlayer = async (e) => {
     e.preventDefault();
+    if (!requireAuth('register a player')) return;
     const tag = regGamertag.trim();
     if (!tag) return;
     const normalizedPhone = formatE164(regPhone, regCountry);
     if (!isValidE164(normalizedPhone)) {
-      showToast(
-        lang === 'es'
-          ? 'Formato de teléfono inválido. Usa E.164 (ej. +50370000000 o +13015550199).'
-          : 'Invalid phone format. Use E.164 (e.g. +50370000000 or +13015550199).'
-      );
+      showToast(lang === 'es' ? 'Formato de teléfono inválido (E.164).' : 'Invalid phone format (E.164).');
       return;
     }
     const colors = ['#10b981', '#3b82f6', '#8b5cf6', '#f59e0b', '#ec4899', '#06b6d4', '#ef4444'];
     const newId = `m_${Date.now()}`;
     const newPlayer = {
       id: newId,
+      authUid: authUser?.id || null,
       gamertag: tag,
       displayName: regDisplayName.trim() || tag,
       role: 'player',
       color: colors[members.length % colors.length],
       rating: 5.5,
       country: regCountry,
-      email: regEmail.trim(),
+      email: regEmail.trim() || authUser?.email || '',
       phone: normalizedPhone,
       platform: regPlatform,
       platformId: regPlatformId.trim(),
@@ -699,26 +1240,39 @@ export default function App() {
           : l
       )
     );
-    setRegGamertag('');
-    setRegDisplayName('');
-    setRegTeamName('');
-    setRegEmail('');
-    setRegPhone('');
-    setRegPlatform('PlayStation');
-    setRegPlatformId('');
-    setRegDiscord('');
-    setRegTwitch('');
-    setRegIsLive(false);
+
+    if (supabase) {
+      await supabase.from('members').insert({
+        id: newPlayer.id,
+        auth_uid: newPlayer.authUid,
+        gamertag: newPlayer.gamertag,
+        display_name: newPlayer.displayName,
+        role: newPlayer.role,
+        country: newPlayer.country,
+        email: newPlayer.email,
+        phone: newPlayer.phone,
+        platform: newPlayer.platform,
+        platform_id: newPlayer.platformId,
+        discord: newPlayer.discord,
+        twitch: newPlayer.twitch,
+        is_live: newPlayer.isLive,
+        trophies: newPlayer.trophies,
+        rating: newPlayer.rating,
+        color: newPlayer.color,
+      });
+    }
+
     setShowRegisterModal(false);
     setInviteLeagueId(null);
-    showToast(
-      lang === 'es'
-        ? `¡Bienvenido ${tag}! Te uniste a la liga.`
-        : `Welcome ${tag}! You have joined the league.`
-    );
+    showToast(lang === 'es' ? `¡Bienvenido ${tag}!` : `Welcome ${tag}!`);
   };
 
   const openEditProfile = (member) => {
+    if (!requireAuth('edit a profile')) return;
+    if (!isAdmin && currentUser?.id !== member.id) {
+      showToast(lang === 'es' ? 'Solo puedes editar tu propio perfil.' : 'You can only edit your own profile.');
+      return;
+    }
     setEditProfileId(member.id);
     setEditDisplayName(member.displayName || '');
     setEditEmail(member.email || '');
@@ -731,36 +1285,43 @@ export default function App() {
     setEditIsLive(Boolean(member.isLive));
   };
 
-  const handleSaveProfile = (e) => {
+  const handleSaveProfile = async (e) => {
     e.preventDefault();
     if (!editProfileId) return;
     const normalizedPhone = formatE164(editPhone, editCountry);
     if (!isValidE164(normalizedPhone)) {
-      showToast(
-        lang === 'es'
-          ? 'Formato de teléfono inválido. Usa E.164 (ej. +50370000000 o +13015550199).'
-          : 'Invalid phone format. Use E.164 (e.g. +50370000000 or +13015550199).'
-      );
+      showToast(lang === 'es' ? 'Formato de teléfono inválido (E.164).' : 'Invalid phone format (E.164).');
       return;
     }
-    setMembers((prev) =>
-      prev.map((m) =>
-        m.id === editProfileId
-          ? {
-              ...m,
-              displayName: editDisplayName.trim() || m.gamertag,
-              email: editEmail.trim(),
-              phone: normalizedPhone,
-              platform: editPlatform,
-              platformId: editPlatformId.trim(),
-              country: editCountry,
-              discord: editDiscord.trim().replace(/^@/, ''),
-              twitch: editTwitch.trim().replace(/^@/, ''),
-              isLive: editIsLive,
-            }
-          : m
-      )
-    );
+    const updatedFields = {
+      displayName: editDisplayName.trim() || 'Player',
+      email: editEmail.trim(),
+      phone: normalizedPhone,
+      platform: editPlatform,
+      platformId: editPlatformId.trim(),
+      country: editCountry,
+      discord: editDiscord.trim().replace(/^@/, ''),
+      twitch: editTwitch.trim().replace(/^@/, ''),
+      isLive: editIsLive,
+    };
+    setMembers((prev) => prev.map((m) => (m.id === editProfileId ? { ...m, ...updatedFields } : m)));
+    if (supabase) {
+      await supabase
+        .from('members')
+        .update({
+          auth_uid: authUser?.id || null,
+          display_name: updatedFields.displayName,
+          email: updatedFields.email,
+          phone: updatedFields.phone,
+          platform: updatedFields.platform,
+          platform_id: updatedFields.platformId,
+          country: updatedFields.country,
+          discord: updatedFields.discord,
+          twitch: updatedFields.twitch,
+          is_live: updatedFields.isLive,
+        })
+        .eq('id', editProfileId);
+    }
     setEditProfileId(null);
     showToast(lang === 'es' ? '¡Perfil actualizado!' : 'Profile updated!');
   };
@@ -782,7 +1343,6 @@ export default function App() {
 
   return (
     <div className={`min-h-screen flex flex-col md:flex-row transition-colors ${pageBg}`}>
-      {/* TOAST */}
       {toast && (
         <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold shadow-xl flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4" />
@@ -790,7 +1350,7 @@ export default function App() {
         </div>
       )}
 
-      {/* LEFT SIDEBAR */}
+      {/* SIDEBAR */}
       <aside className={`w-full md:w-64 md:min-h-screen border-b md:border-b-0 md:border-r flex flex-col shrink-0 ${surfaceBg}`}>
         <div className="p-5 flex items-center gap-3 border-b border-slate-800/40">
           <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
@@ -832,40 +1392,52 @@ export default function App() {
           })}
         </nav>
 
-        {/* SIDEBAR FOOTER */}
+        {/* AUTH & FOOTER */}
         <div className="hidden md:block mt-auto p-4 border-t border-slate-800/40 space-y-3">
-          <div className="flex items-center gap-3">
-            <div
-              className="w-9 h-9 rounded-full flex items-center justify-center text-white font-bold text-xs shrink-0"
-              style={{ backgroundColor: currentUser.color }}
-            >
-              {currentUser.gamertag.slice(0, 2).toUpperCase()}
+          {authReady && authUser ? (
+            <div className="space-y-2">
+              <div className="flex items-center gap-3">
+                <div
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-white font-bold text-xs shrink-0"
+                  style={{ backgroundColor: currentUser?.color || '#10b981' }}
+                >
+                  {(currentUser?.gamertag || authUser.email || 'U').slice(0, 2).toUpperCase()}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold truncate">{currentUser?.gamertag || authUser.email}</p>
+                  <p className={`text-[11px] flex items-center gap-1 ${mutedText}`}>
+                    <Shield className="w-3 h-3 text-emerald-400" />
+                    {isAdmin ? 'Super Admin' : 'Verified Player'}
+                  </p>
+                </div>
+                {currentUser && (
+                  <button
+                    onClick={() => openEditProfile(currentUser)}
+                    className={`p-1.5 rounded-lg ${isLight ? 'hover:bg-slate-100' : 'hover:bg-slate-800'}`}
+                  >
+                    <Edit3 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+              <button
+                onClick={handleSignOut}
+                className={`w-full flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold border ${
+                  isLight ? 'border-slate-200 hover:bg-slate-100' : 'border-slate-700 hover:bg-slate-800'
+                }`}
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                {lang === 'es' ? 'Cerrar Sesión' : 'Sign Out'}
+              </button>
             </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-bold truncate">{currentUser.gamertag}</p>
-              <p className={`text-[11px] flex items-center gap-1 ${mutedText}`}>
-                <Shield className="w-3 h-3 text-emerald-400" />
-                {currentUser.role === 'admin' ? 'Super Admin' : 'Player'}
-              </p>
-            </div>
+          ) : (
             <button
-              onClick={() => openEditProfile(currentUser)}
-              title={lang === 'es' ? 'Editar perfil' : 'Edit profile'}
-              className={`p-1.5 rounded-lg ${isLight ? 'hover:bg-slate-100' : 'hover:bg-slate-800'}`}
+              onClick={() => { setAuthMode('login'); setAuthError(''); setShowAuthModal(true); }}
+              className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
             >
-              <Edit3 className="w-4 h-4" />
+              <Lock className="w-3.5 h-3.5" />
+              {lang === 'es' ? 'Iniciar Sesión (Jugador / Admin)' : 'Sign In (Player / Admin)'}
             </button>
-          </div>
-
-          <button
-            onClick={() => setShowSwitchUser(true)}
-            className={`w-full flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold border ${
-              isLight ? 'border-slate-200 hover:bg-slate-100' : 'border-slate-700 hover:bg-slate-800'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" />
-            {lang === 'es' ? 'Cambiar / Reclamar Perfil' : 'Switch / Claim Profile'}
-          </button>
+          )}
 
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -890,9 +1462,8 @@ export default function App() {
         </div>
       </aside>
 
-      {/* MAIN CONTENT */}
+      {/* MAIN */}
       <main className="flex-1 min-w-0 p-4 md:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto w-full">
-        {/* TOP HEADER */}
         <header className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 flex-wrap mb-1">
@@ -920,29 +1491,38 @@ export default function App() {
               }`}
             >
               {leagues.map((l) => (
-                <option key={l.id} value={l.id}>
-                  [{l.season}] {l.name}
-                </option>
+                <option key={l.id} value={l.id}>[{l.season}] {l.name}</option>
               ))}
             </select>
+            {!authUser && supabase && (
+              <button
+                onClick={() => { setAuthMode('login'); setAuthError(''); setShowAuthModal(true); }}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black"
+              >
+                <Lock className="w-4 h-4" />
+                {lang === 'es' ? 'Iniciar Sesión' : 'Sign In'}
+              </button>
+            )}
             <button
-              onClick={() => setShowRegisterModal(true)}
+              onClick={() => { if (requireAuth('register a player')) setShowRegisterModal(true); }}
               className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold"
             >
               <UserPlus className="w-4 h-4" />
               {lang === 'es' ? 'Unirse / Registro' : 'Join / Register'}
             </button>
+            {isAdmin && (
+              <button
+                onClick={() => setShowCreateLeague(true)}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold ${
+                  isLight ? 'bg-white border-slate-300 hover:bg-slate-100' : 'bg-slate-800 border-slate-700 hover:bg-slate-700'
+                }`}
+              >
+                <Plus className="w-4 h-4" />
+                {lang === 'es' ? 'Nueva Liga' : 'New League'}
+              </button>
+            )}
             <button
-              onClick={() => setShowCreateLeague(true)}
-              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold ${
-                isLight ? 'bg-white border-slate-300 hover:bg-slate-100' : 'bg-slate-800 border-slate-700 hover:bg-slate-700'
-              }`}
-            >
-              <Plus className="w-4 h-4" />
-              {lang === 'es' ? 'Nueva Liga' : 'New League'}
-            </button>
-            <button
-              onClick={() => setActiveTab('submit')}
+              onClick={() => { if (requireAuth('submit a result')) setActiveTab('submit'); }}
               className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
             >
               <Upload className="w-4 h-4" />
@@ -951,50 +1531,22 @@ export default function App() {
           </div>
         </header>
 
-        {/* DRAFT BANNER */}
-        {activeLeague?.status === 'draft' && (
-          <div className="p-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-sm font-bold text-amber-400">
-                {lang === 'es' ? 'Liga en modo borrador' : 'League is in draft mode'}
-              </p>
-              <p className={`text-xs ${mutedText}`}>
-                {lang === 'es'
-                  ? 'El administrador debe iniciar la liga para que los jugadores puedan subir resultados.'
-                  : 'Admin must start the league before players can submit results.'}
-              </p>
-            </div>
-            <button
-              onClick={() => handleStartLeague(activeLeague.id)}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black"
-            >
-              <Play className="w-4 h-4" />
-              {lang === 'es' ? 'Iniciar Liga' : 'Start League'}
-            </button>
-          </div>
-        )}
-
-        {/* ================= TAB: DASHBOARD ================= */}
+        {/* DASHBOARD */}
         {activeTab === 'dashboard' && (
           <div className="space-y-6">
-            {/* KPI CARDS */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className={`p-5 rounded-2xl border ${surfaceBg}`}>
-                <p className={`text-[11px] font-bold uppercase tracking-wider mb-3 ${mutedText}`}>
-                  {lang === 'es' ? 'Sistema de Puntos' : 'Points System'}
-                </p>
+                <p className={`text-[11px] font-bold uppercase tracking-wider mb-3 ${mutedText}`}>{lang === 'es' ? 'Sistema de Puntos' : 'Points System'}</p>
                 <div className="grid grid-cols-4 gap-2 text-center">
-                  <div><p className="text-2xl font-black text-emerald-400">3</p><p className={`text-[11px] ${mutedText}`}>{lang === 'es' ? 'Vic' : 'Win'}</p></div>
-                  <div><p className="text-2xl font-black text-amber-400">1</p><p className={`text-[11px] ${mutedText}`}>{lang === 'es' ? 'Emp' : 'Draw'}</p></div>
-                  <div><p className="text-2xl font-black">0</p><p className={`text-[11px] ${mutedText}`}>{lang === 'es' ? 'Der' : 'Loss'}</p></div>
+                  <div><p className="text-2xl font-black text-emerald-400">3</p><p className={`text-[11px] ${mutedText}`}>Win</p></div>
+                  <div><p className="text-2xl font-black text-amber-400">1</p><p className={`text-[11px] ${mutedText}`}>Draw</p></div>
+                  <div><p className="text-2xl font-black">0</p><p className={`text-[11px] ${mutedText}`}>Loss</p></div>
                   <div><p className="text-2xl font-black text-rose-400">{activeLeague?.noShowPenalty ? '-1' : '0'}</p><p className={`text-[11px] ${mutedText}`}>No-Show</p></div>
                 </div>
               </div>
 
               <div className={`p-5 rounded-2xl border ${surfaceBg}`}>
-                <p className={`text-[11px] font-bold uppercase tracking-wider mb-3 ${mutedText}`}>
-                  {lang === 'es' ? 'Capacidad de Clubes' : 'Roster Capacity'}
-                </p>
+                <p className={`text-[11px] font-bold uppercase tracking-wider mb-3 ${mutedText}`}>{lang === 'es' ? 'Capacidad de Clubes' : 'Roster Capacity'}</p>
                 <div className="flex items-baseline justify-between mb-2">
                   <p className="text-2xl font-black">
                     {activeLeague?.memberIds.length} <span className={`text-sm font-normal ${mutedText}`}>/ {activeLeague?.maxClubs}</span>
@@ -1005,50 +1557,27 @@ export default function App() {
                 </div>
                 <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
                   <div
-                    className="h-full bg-emerald-500 rounded-full transition-all"
+                    className="h-full bg-emerald-500 rounded-full"
                     style={{ width: `${Math.min(100, ((activeLeague?.memberIds.length || 0) / (activeLeague?.maxClubs || 1)) * 100)}%` }}
                   />
                 </div>
-                <p className={`text-[11px] mt-2 ${mutedText}`}>
-                  {lang === 'es' ? 'Verificación doble:' : 'Both Verify:'} {activeLeague?.twoPartyVerify ? 'ON' : 'OFF'}
-                </p>
               </div>
 
               <div className={`p-5 rounded-2xl border ${surfaceBg}`}>
-                <p className={`text-[11px] font-bold uppercase tracking-wider mb-3 ${mutedText}`}>
-                  {lang === 'es' ? 'Mi Próximo Partido' : 'My Next Fixture'}
-                </p>
+                <p className={`text-[11px] font-bold uppercase tracking-wider mb-3 ${mutedText}`}>{lang === 'es' ? 'Mi Próximo Partido' : 'My Next Fixture'}</p>
                 {myNextFixture ? (
                   <div className="space-y-2">
                     <p className="text-sm font-bold">
-                      {getMember(myNextFixture.homeId)?.gamertag}{' '}
-                      <span className={mutedText}>vs</span>{' '}
-                      {getMember(myNextFixture.awayId)?.gamertag}
+                      {getMember(myNextFixture.homeId)?.gamertag} <span className={mutedText}>vs</span> {getMember(myNextFixture.awayId)?.gamertag}
                     </p>
-                    <p className={`text-[11px] ${mutedText}`}>
-                      GW {myNextFixture.gw} • {myNextFixture.date}
-                    </p>
-                    <button
-                      onClick={() => {
-                        setSubHomeId(myNextFixture.homeId);
-                        setSubAwayId(myNextFixture.awayId);
-                        setSubGw(myNextFixture.gw);
-                        setActiveTab('submit');
-                      }}
-                      className="px-3 py-1 rounded-lg bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white text-xs font-bold transition-colors"
-                    >
-                      {lang === 'es' ? 'Subir Resultado' : 'Submit Score'}
-                    </button>
+                    <p className={`text-[11px] ${mutedText}`}>GW {myNextFixture.gw} • {myNextFixture.date}</p>
                   </div>
                 ) : (
-                  <p className={`text-xs ${mutedText}`}>
-                    {lang === 'es' ? 'No tienes partidos pendientes.' : 'No upcoming fixtures assigned.'}
-                  </p>
+                  <p className={`text-xs ${mutedText}`}>{lang === 'es' ? 'No hay partidos asignados.' : 'No upcoming fixtures assigned.'}</p>
                 )}
               </div>
             </div>
 
-            {/* AWAITING CONFIRMATION */}
             {pendingMatches.length > 0 && (
               <div className="p-4 rounded-2xl border border-amber-500/30 bg-amber-500/5 space-y-3">
                 <p className="text-sm font-bold text-amber-400">
@@ -1058,24 +1587,16 @@ export default function App() {
                   <div key={mt.id} className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${surfaceBg}`}>
                     <div>
                       <p className="font-bold text-sm">
-                        {getMember(mt.homeId)?.gamertag}{' '}
-                        <span className="text-emerald-400 mx-1">{mt.homeScore} - {mt.awayScore}</span>{' '}
-                        {getMember(mt.awayId)?.gamertag}
+                        {getMember(mt.homeId)?.gamertag} <span className="text-emerald-400 mx-1">{mt.homeScore} - {mt.awayScore}</span> {getMember(mt.awayId)?.gamertag}
                       </p>
                       <p className={`text-[11px] ${mutedText}`}>GW {mt.gw} • Submitted by {mt.submittedBy}</p>
                     </div>
                     <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => handleConfirmMatch(mt.id, true)}
-                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
-                      >
-                        <Check className="w-3.5 h-3.5" /> {lang === 'es' ? 'Confirmar' : 'Confirm'}
+                      <button onClick={() => handleConfirmMatch(mt.id, true)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">
+                        <Check className="w-3.5 h-3.5" /> Confirm
                       </button>
-                      <button
-                        onClick={() => handleConfirmMatch(mt.id, false)}
-                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold"
-                      >
-                        <X className="w-3.5 h-3.5" /> {lang === 'es' ? 'Disputar' : 'Dispute'}
+                      <button onClick={() => handleConfirmMatch(mt.id, false)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">
+                        <X className="w-3.5 h-3.5" /> Dispute
                       </button>
                     </div>
                   </div>
@@ -1083,7 +1604,6 @@ export default function App() {
               </div>
             )}
 
-            {/* UPCOMING FIXTURES */}
             <div className={`p-5 rounded-2xl border space-y-4 ${surfaceBg}`}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h3 className="font-bold text-base flex items-center gap-2">
@@ -1093,40 +1613,35 @@ export default function App() {
                 <select
                   value={fixturePlayerFilter}
                   onChange={(e) => setFixturePlayerFilter(e.target.value)}
-                  className={`px-3 py-1.5 rounded-lg border text-xs ${
-                    isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'
-                  }`}
+                  className={`px-3 py-1.5 rounded-lg border text-xs ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
                 >
-                  <option value="all">{lang === 'es' ? 'Todos los jugadores' : 'All Players (Admin Filter)'}</option>
+                  <option value="all">{lang === 'es' ? 'Todos los jugadores' : 'All Players'}</option>
                   {activeLeagueMembers.map((m) => (
                     <option key={m.id} value={m.id}>{m.gamertag}</option>
                   ))}
                 </select>
               </div>
               {filteredFixtures.length === 0 ? (
-                <p className={`text-xs ${mutedText}`}>
-                  {lang === 'es' ? 'No hay partidos programados.' : 'No scheduled fixtures for this filter.'}
-                </p>
+                <p className={`text-xs ${mutedText}`}>{lang === 'es' ? 'No hay partidos programados.' : 'No scheduled fixtures for this filter.'}</p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {filteredFixtures.map((fx) => (
                     <div key={fx.id} className={`p-3.5 rounded-xl border flex items-center justify-between gap-2 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'}`}>
                       <div>
-                        <p className="text-sm font-bold">
-                          {getMember(fx.homeId)?.gamertag} <span className={mutedText}>vs</span> {getMember(fx.awayId)?.gamertag}
-                        </p>
+                        <p className="text-sm font-bold">{getMember(fx.homeId)?.gamertag} <span className={mutedText}>vs</span> {getMember(fx.awayId)?.gamertag}</p>
                         <p className={`text-[11px] ${mutedText}`}>GW {fx.gw} • {fx.date}</p>
                       </div>
                       <button
                         onClick={() => {
+                          if (!requireAuth('submit a score')) return;
                           setSubHomeId(fx.homeId);
                           setSubAwayId(fx.awayId);
                           setSubGw(fx.gw);
                           setActiveTab('submit');
                         }}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white text-xs font-bold transition-colors"
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white text-xs font-bold"
                       >
-                        {lang === 'es' ? 'Subir' : 'Submit'}
+                        Submit
                       </button>
                     </div>
                   ))}
@@ -1134,18 +1649,12 @@ export default function App() {
               )}
             </div>
 
-            {/* STANDINGS LEADERBOARD */}
             <div className={`rounded-2xl border overflow-hidden ${surfaceBg}`}>
               <div className="p-5 border-b border-slate-800/40">
                 <h3 className="font-bold text-base flex items-center gap-2">
                   <Trophy className="w-4 h-4 text-emerald-400" />
                   {lang === 'es' ? 'Tabla de Posiciones' : 'Standings Leaderboard'}
                 </h3>
-                <p className={`text-xs mt-0.5 ${mutedText}`}>
-                  {lang === 'es'
-                    ? `Calculado automáticamente (${standings.length} / ${activeLeague?.maxClubs} clubes) • Haz doble clic en un jugador para ver sus partidos y detalles`
-                    : `Auto-calculated from approved results (${standings.length} / ${activeLeague?.maxClubs} clubs) • Double-click any player for fixtures & details`}
-                </p>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -1170,40 +1679,24 @@ export default function App() {
                       <tr
                         key={row.id}
                         onDoubleClick={() => setInspectPlayerId(row.id)}
-                        title={lang === 'es' ? 'Doble clic para ver detalles y partidos' : 'Double-click to view fixtures & details'}
-                        className={`cursor-pointer select-none transition-colors ${isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'}`}
+                        className={`cursor-pointer select-none ${isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/40'}`}
                       >
                         <td className="py-3 px-4 font-black text-amber-400">{idx + 1}</td>
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-3">
-                            <div
-                              className="w-8 h-8 rounded-full flex items-center justify-center text-white text-[11px] font-bold shrink-0"
-                              style={{ backgroundColor: row.color }}
-                            >
+                            <div className="w-8 h-8 rounded-full flex items-center justify-center text-white text-[11px] font-bold shrink-0" style={{ backgroundColor: row.color }}>
                               {row.gamertag.slice(0, 2).toUpperCase()}
                             </div>
                             <div className="min-w-0">
                               <p className="font-bold flex items-center gap-1.5 flex-wrap">
                                 {row.gamertag} <span>{getFlag(row.country)}</span>
                                 {row.twitch && (
-                                  <a
-                                    href={`https://twitch.tv/${row.twitch}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-400 hover:bg-purple-500/30 text-[9px] font-bold"
-                                  >
+                                  <a href={`https://twitch.tv/${row.twitch}`} target="_blank" rel="noopener noreferrer" className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-400 text-[9px] font-bold">
                                     Twitch
                                   </a>
                                 )}
-                                {row.isLive && (
-                                  <span className="px-1.5 py-0.5 rounded bg-rose-500 text-white text-[9px] font-bold animate-pulse">
-                                    LIVE
-                                  </span>
-                                )}
                               </p>
-                              <p className={`text-[11px] truncate ${mutedText}`}>
-                                {row.teamName ? row.teamName : row.displayName}
-                              </p>
+                              <p className={`text-[11px] truncate ${mutedText}`}>{row.teamName || row.displayName}</p>
                             </div>
                           </div>
                         </td>
@@ -1217,20 +1710,9 @@ export default function App() {
                         <td className="py-3 px-3 text-center text-xs">{row.winPct === '-' ? '-' : `${row.winPct}%`}</td>
                         <td className="py-3 px-3">
                           <div className="flex items-center justify-center gap-1">
-                            {row.form.length === 0 ? (
-                              <span className={mutedText}>-</span>
-                            ) : (
-                              row.form.map((f, i) => (
-                                <span
-                                  key={i}
-                                  className={`w-4 h-4 rounded text-[9px] font-black flex items-center justify-center text-white ${
-                                    f === 'W' ? 'bg-emerald-500' : f === 'D' ? 'bg-amber-500' : 'bg-rose-500'
-                                  }`}
-                                >
-                                  {f}
-                                </span>
-                              ))
-                            )}
+                            {row.form.length === 0 ? <span className={mutedText}>-</span> : row.form.map((f, i) => (
+                              <span key={i} className={`w-4 h-4 rounded text-[9px] font-black flex items-center justify-center text-white ${f === 'W' ? 'bg-emerald-500' : f === 'D' ? 'bg-amber-500' : 'bg-rose-500'}`}>{f}</span>
+                            ))}
                           </div>
                         </td>
                         <td className="py-3 px-4 text-center font-black text-emerald-400">{row.pts}</td>
@@ -1243,329 +1725,139 @@ export default function App() {
           </div>
         )}
 
-        {/* ================= TAB: SUBMIT RESULT ================= */}
+        {/* SUBMIT */}
         {activeTab === 'submit' && (
           <div className={`max-w-2xl p-6 rounded-2xl border space-y-5 ${surfaceBg}`}>
             <div>
               <h3 className="text-lg font-black">{lang === 'es' ? 'Subir Resultado del Partido' : 'Submit Match Result & Proof'}</h3>
-              <p className={`text-xs ${mutedText}`}>
-                {lang === 'es'
-                  ? 'Ingresa el marcador manualmente y adjunta una captura como prueba.'
-                  : 'Enter the final score manually and attach a screenshot as proof.'}
-              </p>
+              <p className={`text-xs ${mutedText}`}>{lang === 'es' ? 'Ingresa el marcador y adjunta una captura.' : 'Enter the final score and upload a screenshot proof.'}</p>
             </div>
             <form onSubmit={handleSubmitMatch} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Jugador Local' : 'Home Player'}</label>
-                  <select
-                    value={subHomeId}
-                    onChange={(e) => setSubHomeId(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-xl border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                  >
-                    {activeLeagueMembers.map((m) => (
-                      <option key={m.id} value={m.id}>{m.gamertag}</option>
-                    ))}
+                  <label className="block text-xs font-bold mb-1">Home Player</label>
+                  <select value={subHomeId} onChange={(e) => setSubHomeId(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
+                    {activeLeagueMembers.map((m) => <option key={m.id} value={m.id}>{m.gamertag}</option>)}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Jugador Visitante' : 'Away Player'}</label>
-                  <select
-                    value={subAwayId}
-                    onChange={(e) => setSubAwayId(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-xl border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                  >
-                    {activeLeagueMembers.map((m) => (
-                      <option key={m.id} value={m.id}>{m.gamertag}</option>
-                    ))}
+                  <label className="block text-xs font-bold mb-1">Away Player</label>
+                  <select value={subAwayId} onChange={(e) => setSubAwayId(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
+                    {activeLeagueMembers.map((m) => <option key={m.id} value={m.id}>{m.gamertag}</option>)}
                   </select>
                 </div>
               </div>
-
               <div className="grid grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Goles Local' : 'Home Score'}</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={subHomeScore}
-                    onChange={(e) => setSubHomeScore(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-xl border text-sm font-bold text-center ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                  />
+                  <label className="block text-xs font-bold mb-1">Home Score</label>
+                  <input type="number" min="0" value={subHomeScore} onChange={(e) => setSubHomeScore(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm font-bold text-center ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Goles Visita' : 'Away Score'}</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={subAwayScore}
-                    onChange={(e) => setSubAwayScore(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-xl border text-sm font-bold text-center ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                  />
+                  <label className="block text-xs font-bold mb-1">Away Score</label>
+                  <input type="number" min="0" value={subAwayScore} onChange={(e) => setSubAwayScore(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm font-bold text-center ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
                 </div>
                 <div>
                   <label className="block text-xs font-bold mb-1">GW</label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={subGw}
-                    onChange={(e) => setSubGw(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-xl border text-sm font-bold text-center ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                  />
+                  <input type="number" min="1" value={subGw} onChange={(e) => setSubGw(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm font-bold text-center ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
                 </div>
               </div>
-
               <div>
-                <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Evidencia / Captura (JPG, PNG, MP4)' : 'Proof Upload (Screenshot / Video)'}</label>
-                <input
-                  type="file"
-                  accept="image/*,video/mp4"
-                  onChange={(e) => setSubProofName(e.target.files?.[0]?.name || '')}
-                  className="w-full text-xs"
-                />
-                {subProofName && <p className="text-xs text-emerald-400 mt-1">Attached: {subProofName}</p>}
+                <label className="block text-xs font-bold mb-1">Proof Screenshot</label>
+                <input type="file" accept="image/*,video/mp4" onChange={(e) => setSubProofFile(e.target.files?.[0] || null)} className="w-full text-xs" />
               </div>
-
-              <button
-                type="submit"
-                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm"
-              >
+              <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm">
                 {lang === 'es' ? 'Enviar Resultado' : 'Submit Result'}
               </button>
             </form>
           </div>
         )}
 
-        {/* ================= TAB: COMPETITIVE HISTORY & TROPHIES ================= */}
+        {/* HISTORY */}
         {activeTab === 'history' && (
           <div className="space-y-6">
             <div className={`p-5 rounded-2xl border ${surfaceBg}`}>
               <h3 className="font-black text-lg flex items-center gap-2 mb-4">
                 <Award className="w-5 h-5 text-emerald-400" />
-                {lang === 'es'
-                  ? `Líderes de Premios en Vivo — ${activeLeague?.name}`
-                  : `Live Awards Showcase — ${activeLeague?.name}`}
+                {lang === 'es' ? 'Líderes de Premios en Vivo' : 'Live Awards Showcase'}
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                 {liveAwards.map((aw) => (
-                  <div
-                    key={aw.en}
-                    className={`p-4 rounded-xl border text-center ${
-                      isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'
-                    }`}
-                  >
+                  <div key={aw.en} className={`p-4 rounded-xl border text-center ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'}`}>
                     <p className="text-2xl mb-1">{aw.icon}</p>
-                    <p className="font-bold text-xs uppercase tracking-wider text-amber-400">
-                      {lang === 'es' ? aw.es : aw.en}
-                    </p>
+                    <p className="font-bold text-xs uppercase tracking-wider text-amber-400">{lang === 'es' ? aw.es : aw.en}</p>
                     <p className="font-black text-sm mt-1.5 truncate">{aw.winner}</p>
                     <p className={`text-[11px] font-semibold mt-0.5 ${mutedText}`}>{aw.stat}</p>
                   </div>
                 ))}
               </div>
             </div>
-
-            <div className={`p-5 rounded-2xl border ${surfaceBg}`}>
-              <h3 className="font-black text-lg flex items-center gap-2 mb-4">
-                <Trophy className="w-5 h-5 text-amber-400" />
-                {lang === 'es' ? 'Trofeos y Estadísticas de Carrera' : 'Trophies & Individual Career Stats'}
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {[...members]
-                  .sort((a, b) => (b.trophies || 0) - (a.trophies || 0) || (careerStatsMap[b.id]?.gf || 0) - (careerStatsMap[a.id]?.gf || 0))
-                  .slice(0, 9)
-                  .map((m) => {
-                    const cs = careerStatsMap[m.id] || { p: 0, w: 0, gf: 0 };
-                    return (
-                      <div key={m.id} className={`p-4 rounded-xl border ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'}`}>
-                        <div className="flex items-center justify-between gap-2 mb-2">
-                          <span className="font-bold text-sm flex items-center gap-1.5">
-                            {m.gamertag} {getFlag(m.country)}
-                          </span>
-                          <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 text-[11px] font-bold">
-                            🏆 {m.trophies || 0}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                          <div><p className="font-black">{cs.p}</p><p className={`text-[10px] ${mutedText}`}>GP</p></div>
-                          <div><p className="font-black text-emerald-400">{cs.w}</p><p className={`text-[10px] ${mutedText}`}>W</p></div>
-                          <div><p className="font-black text-blue-400">{cs.gf}</p><p className={`text-[10px] ${mutedText}`}>GF</p></div>
-                        </div>
-                      </div>
-                    );
-                  })}
-              </div>
-            </div>
           </div>
         )}
 
-        {/* ================= TAB: MEMBERS & PROFILES ================= */}
+        {/* MEMBERS */}
         {activeTab === 'members' && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-black">
-                {lang === 'es' ? `Miembros Registrados (${members.length})` : `Registered Members (${members.length})`}
-              </h3>
-              <button
-                onClick={() => setShowRegisterModal(true)}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold"
-              >
-                <UserPlus className="w-4 h-4" />
-                {lang === 'es' ? 'Registrar Jugador' : 'Register Player'}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {members.map((m) => {
-                const cs = careerStatsMap[m.id] || { p: 0, w: 0, gf: 0 };
-                return (
-                  <div key={m.id} className={`p-4 rounded-2xl border space-y-3 ${surfaceBg}`}>
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className="w-10 h-10 rounded-full flex items-center justify-center text-white font-bold text-xs shrink-0"
-                          style={{ backgroundColor: m.color }}
-                        >
-                          {m.gamertag.slice(0, 2).toUpperCase()}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="font-bold text-sm truncate flex items-center gap-1.5">
-                            {m.gamertag} {getFlag(m.country)}
-                            {m.trophies > 0 && (
-                              <span className="text-[10px] text-amber-400 font-bold">🏆 {m.trophies}</span>
-                            )}
-                          </p>
-                          <p className={`text-[11px] truncate ${mutedText}`}>{m.displayName}</p>
-                        </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {members.map((m) => {
+              const cs = careerStatsMap[m.id] || { p: 0, w: 0, gf: 0 };
+              const canEdit = isAdmin || (authUser && currentUser?.id === m.id);
+              return (
+                <div key={m.id} className={`p-4 rounded-2xl border space-y-3 ${surfaceBg}`}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-full flex items-center justify-center text-white font-bold text-xs shrink-0" style={{ backgroundColor: m.color }}>
+                        {m.gamertag.slice(0, 2).toUpperCase()}
                       </div>
-                      <button
-                        onClick={() => openEditProfile(m)}
-                        className={`p-1.5 rounded-lg ${isLight ? 'hover:bg-slate-100' : 'hover:bg-slate-800'}`}
-                        title={lang === 'es' ? 'Editar perfil' : 'Edit profile'}
-                      >
+                      <div className="min-w-0">
+                        <p className="font-bold text-sm truncate flex items-center gap-1.5">{m.gamertag} {getFlag(m.country)}</p>
+                        <p className={`text-[11px] truncate ${mutedText}`}>{m.displayName}</p>
+                      </div>
+                    </div>
+                    {canEdit && (
+                      <button onClick={() => openEditProfile(m)} className={`p-1.5 rounded-lg ${isLight ? 'hover:bg-slate-100' : 'hover:bg-slate-800'}`}>
                         <Edit3 className="w-3.5 h-3.5" />
                       </button>
-                    </div>
-
-                    <div className={`text-[11px] space-y-1 pt-2 border-t border-slate-800/40 ${mutedText}`}>
-                      <p className="truncate">
-                        <strong className={isLight ? 'text-slate-700' : 'text-slate-300'}>{m.platform || 'Platform'}:</strong>{' '}
-                        {m.platformId || (lang === 'es' ? 'No agregado' : 'Not set')}
-                      </p>
-                      <p className="truncate">
-                        <strong className={isLight ? 'text-slate-700' : 'text-slate-300'}>Email:</strong>{' '}
-                        {m.email || (lang === 'es' ? 'No agregado' : 'Not set')}
-                      </p>
-                      <p className="truncate">
-                        <strong className={isLight ? 'text-slate-700' : 'text-slate-300'}>{lang === 'es' ? 'Teléfono' : 'Phone'}:</strong>{' '}
-                        {m.phone || (lang === 'es' ? 'No agregado' : 'Not set')}
-                      </p>
-                      <p className="truncate">
-                        <strong className={isLight ? 'text-slate-700' : 'text-slate-300'}>Discord:</strong>{' '}
-                        {m.discord ? (
-                          <span className="text-indigo-400 font-semibold">@{m.discord}</span>
-                        ) : (
-                          <span>{lang === 'es' ? 'No agregado' : 'Not set'}</span>
-                        )}
-                      </p>
-                      <p className="truncate flex items-center gap-1.5">
-                        <strong className={isLight ? 'text-slate-700' : 'text-slate-300'}>Twitch:</strong>{' '}
-                        {m.twitch ? (
-                          <a
-                            href={`https://twitch.tv/${m.twitch}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-purple-400 hover:underline font-semibold inline-flex items-center gap-1"
-                          >
-                            twitch.tv/{m.twitch} <ExternalLink className="w-2.5 h-2.5" />
-                          </a>
-                        ) : (
-                          <span>{lang === 'es' ? 'No agregado' : 'Not set'}</span>
-                        )}
-                        {m.isLive && (
-                          <span className="px-1.5 py-0.5 rounded bg-rose-500 text-white text-[9px] font-bold animate-pulse">
-                            LIVE
-                          </span>
-                        )}
-                      </p>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-2 text-center text-[11px] pt-2 border-t border-slate-800/40">
-                      <div><p className="font-black">{cs.p}</p><p className={mutedText}>GP</p></div>
-                      <div><p className="font-black text-emerald-400">{cs.w}</p><p className={mutedText}>Wins</p></div>
-                      <div><p className="font-black text-blue-400">{m.rating}</p><p className={mutedText}>Rating</p></div>
-                    </div>
+                    )}
                   </div>
-                );
-              })}
-            </div>
+                  <div className="grid grid-cols-3 gap-2 text-center text-[11px] pt-2 border-t border-slate-800/40">
+                    <div><p className="font-black">{cs.p}</p><p className={mutedText}>GP</p></div>
+                    <div><p className="font-black text-emerald-400">{cs.w}</p><p className={mutedText}>Wins</p></div>
+                    <div><p className="font-black text-blue-400">{m.rating}</p><p className={mutedText}>Rating</p></div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
 
-        {/* ================= TAB: HOW IT WORKS ================= */}
+        {/* HOW IT WORKS */}
         {activeTab === 'how' && (
           <div className="space-y-6">
             <div className={`p-6 rounded-2xl border space-y-4 ${surfaceBg}`}>
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-lg font-black">{lang === 'es' ? 'Cómo Funciona / Reglamento Oficial' : 'How It Works / Official Rules'}</h3>
-                {!isEditingRules ? (
-                  <button
-                    onClick={() => {
-                      setRulesDraft(rules[lang]);
-                      setIsEditingRules(true);
-                    }}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    {lang === 'es' ? 'Editar Reglamento' : 'Edit Rules'}
+                <h3 className="text-lg font-black">{lang === 'es' ? 'Reglamento Oficial' : 'Official Rules'}</h3>
+                {isAdmin && !isEditingRules && (
+                  <button onClick={() => { setRulesDraft(rules[lang]); setIsEditingRules(true); }} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">
+                    <Edit3 className="w-3.5 h-3.5" /> Edit Rules
                   </button>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => {
-                        setRules((prev) => ({ ...prev, [lang]: rulesDraft }));
-                        setIsEditingRules(false);
-                        showToast(lang === 'es' ? 'Reglamento publicado.' : 'Rules published!');
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
-                    >
-                      {lang === 'es' ? 'Publicar' : 'Publish'}
-                    </button>
-                    <button
-                      onClick={() => setIsEditingRules(false)}
-                      className="px-3 py-1.5 rounded-lg bg-slate-700 text-white text-xs font-bold"
-                    >
-                      {lang === 'es' ? 'Cancelar' : 'Cancel'}
-                    </button>
+                )}
+                {isEditingRules && (
+                  <div className="flex gap-2">
+                    <button onClick={() => { setRules((p) => ({ ...p, [lang]: rulesDraft })); setIsEditingRules(false); }} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Publish</button>
+                    <button onClick={() => setIsEditingRules(false)} className="px-3 py-1.5 rounded-lg bg-slate-700 text-white text-xs font-bold">Cancel</button>
                   </div>
                 )}
               </div>
-
               {isEditingRules ? (
-                <textarea
-                  value={rulesDraft}
-                  onChange={(e) => setRulesDraft(e.target.value)}
-                  rows={10}
-                  className={`w-full p-3 rounded-xl border text-sm font-mono ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                />
+                <textarea value={rulesDraft} onChange={(e) => setRulesDraft(e.target.value)} rows={10} className={`w-full p-3 rounded-xl border text-sm font-mono ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
               ) : (
-                <pre className={`whitespace-pre-wrap font-sans text-sm leading-relaxed ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
-                  {rules[lang]}
-                </pre>
+                <pre className={`whitespace-pre-wrap font-sans text-sm leading-relaxed ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>{rules[lang]}</pre>
               )}
             </div>
-
-            <div className={`p-6 rounded-2xl border space-y-4 ${surfaceBg}`}>
-              <h3 className="text-lg font-black flex items-center gap-2">
-                <Award className="w-5 h-5 text-amber-400" />
-                {lang === 'es' ? 'Catálogo Oficial de Premios y Trofeos FC 27' : 'Official FC 27 Awards & Trophies'}
-              </h3>
+            <div className={`p-6 rounded-2xl border ${surfaceBg}`}>
+              <h3 className="text-lg font-black mb-4">Official FC 27 Awards</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 {AWARDS_LIST.map((aw) => (
-                  <div
-                    key={aw.en}
-                    className={`p-4 rounded-xl border ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'}`}
-                  >
+                  <div key={aw.en} className={`p-4 rounded-xl border ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'}`}>
                     <p className="text-2xl mb-1">{aw.icon}</p>
                     <p className="font-bold text-sm">{lang === 'es' ? aw.es : aw.en}</p>
                     <p className={`text-xs mt-1 ${mutedText}`}>{lang === 'es' ? aw.descEs : aw.descEn}</p>
@@ -1576,141 +1868,71 @@ export default function App() {
           </div>
         )}
 
-        {/* ================= TAB: MY LEAGUES ================= */}
+        {/* MY LEAGUES */}
         {activeTab === 'leagues' && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-lg font-black">{lang === 'es' ? 'Mis Ligas' : 'My Leagues'}</h3>
-              <div className="flex flex-wrap items-center gap-2">
-                {confirmResetStats ? (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-bold text-rose-400">
-                      {lang === 'es' ? '¿Reiniciar todo a 0?' : 'Reset all to 0?'}
-                    </span>
-                    <button
-                      onClick={handleResetAllCounters}
-                      className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold"
-                    >
-                      {lang === 'es' ? 'Sí' : 'Yes'}
+              {isAdmin && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {confirmResetStats ? (
+                    <div className="flex items-center gap-1.5">
+                      <button onClick={handleResetAllCounters} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">Confirm Reset</button>
+                      <button onClick={() => setConfirmResetStats(false)} className="px-3 py-1.5 rounded-lg bg-slate-700 text-white text-xs font-bold">No</button>
+                    </div>
+                  ) : (
+                    <button onClick={() => setConfirmResetStats(true)} className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-500/40 text-rose-400 text-xs font-bold">
+                      <Trash2 className="w-3.5 h-3.5" /> Reset Tournament (0)
                     </button>
-                    <button
-                      onClick={() => setConfirmResetStats(false)}
-                      className="px-3 py-1.5 rounded-lg bg-slate-700 text-white text-xs font-bold"
-                    >
-                      {lang === 'es' ? 'No' : 'No'}
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    onClick={() => setConfirmResetStats(true)}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-500/40 text-rose-400 hover:bg-rose-500/10 text-xs font-bold"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    {lang === 'es' ? 'Reiniciar Torneo (0)' : 'Reset Tournament (0)'}
+                  )}
+                  <button onClick={() => setShowCreateLeague(true)} className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">
+                    <Plus className="w-4 h-4" /> Create New League
                   </button>
-                )}
-                <button
-                  onClick={() => setShowCreateLeague(true)}
-                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
-                >
-                  <Plus className="w-4 h-4" />
-                  {lang === 'es' ? 'Crear Nueva Liga' : 'Create New League'}
-                </button>
-              </div>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {leagues.map((lg) => (
-                <div
-                  key={lg.id}
-                  className={`p-5 rounded-2xl border space-y-4 ${
-                    lg.id === activeLeagueId ? 'border-emerald-500/60' : ''
-                  } ${surfaceBg}`}
-                >
+                <div key={lg.id} className={`p-5 rounded-2xl border space-y-4 ${lg.id === activeLeagueId ? 'border-emerald-500/60' : ''} ${surfaceBg}`}>
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="flex items-center gap-2 mb-1">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          lg.status === 'active' ? 'bg-blue-500/15 text-blue-400' : 'bg-amber-500/15 text-amber-400'
-                        }`}>
-                          {lg.status === 'active' ? (lang === 'es' ? 'ACTIVA' : 'ACTIVE') : (lang === 'es' ? 'BORRADOR' : 'DRAFT')}
-                        </span>
-                        <span className={`text-xs ${mutedText}`}>{lg.season}</span>
-                      </div>
                       <h4 className="font-black text-lg">{lg.name}</h4>
-                      <p className={`text-xs ${mutedText}`}>
-                        {lg.memberIds.length} / {lg.maxClubs} {lang === 'es' ? 'Clubes' : 'Clubs'} • No-Show: {lg.noShowPenalty ? '-1 pt' : '0 pt'}
-                      </p>
+                      <p className={`text-xs ${mutedText}`}>{lg.memberIds.length} / {lg.maxClubs} Clubs • {lg.status.toUpperCase()}</p>
                     </div>
                     {lg.id !== activeLeagueId && (
-                      <button
-                        onClick={() => {
-                          setActiveLeagueId(lg.id);
-                          setActiveTab('dashboard');
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white text-xs font-bold"
-                      >
-                        {lang === 'es' ? 'Abrir' : 'Switch'}
+                      <button onClick={() => { setActiveLeagueId(lg.id); setActiveTab('dashboard'); }} className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 text-xs font-bold">
+                        Switch
                       </button>
                     )}
                   </div>
-
                   <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-800/40">
-                    {lg.status === 'draft' && (
-                      <button
-                        onClick={() => handleStartLeague(lg.id)}
-                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold"
-                      >
-                        <Play className="w-3.5 h-3.5" />
-                        {lang === 'es' ? 'Iniciar Liga' : 'Start League'}
+                    {isAdmin && lg.status === 'draft' && (
+                      <button onClick={() => handleStartLeague(lg.id)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold">
+                        <Play className="w-3.5 h-3.5" /> Start League
                       </button>
                     )}
-                    <button
-                      onClick={() => setManageLeagueId(lg.id)}
-                      className={`flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold border ${
-                        isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-700 hover:bg-slate-800'
-                      }`}
-                    >
-                      <Users className="w-3.5 h-3.5" />
-                      {lang === 'es' ? 'Gestionar Roster' : 'Manage Players'}
-                    </button>
-                    <button
-                      onClick={() => handleGenerateFixtures(lg.id)}
-                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white text-xs font-bold"
-                    >
-                      <Calendar className="w-3.5 h-3.5" />
-                      {lang === 'es' ? 'Generar Partidos' : 'Generate Fixtures'}
-                    </button>
-                    <button
-                      onClick={() => setInviteLeagueId(lg.id)}
-                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600/20 text-blue-400 hover:bg-blue-600 hover:text-white text-xs font-bold"
-                    >
-                      <QrCode className="w-3.5 h-3.5" />
-                      {lang === 'es' ? 'Invitar / QR' : 'Invite / QR'}
-                    </button>
-                    {confirmDeleteLeagueId === lg.id ? (
-                      <div className="flex items-center gap-1.5 ml-auto">
-                        <button
-                          onClick={() => handleDeleteLeague(lg.id)}
-                          className="px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold"
-                        >
-                          {lang === 'es' ? 'Confirmar' : 'Confirm'}
-                        </button>
-                        <button
-                          onClick={() => setConfirmDeleteLeagueId(null)}
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-700 text-white text-xs font-bold"
-                        >
-                          {lang === 'es' ? 'No' : 'No'}
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        onClick={() => setConfirmDeleteLeagueId(lg.id)}
-                        className="ml-auto flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 text-xs font-bold"
-                        title={lang === 'es' ? 'Eliminar liga' : 'Delete league'}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
+                    {isAdmin && (
+                      <button onClick={() => setManageLeagueId(lg.id)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-700 text-xs font-bold">
+                        <Users className="w-3.5 h-3.5" /> Manage Roster
                       </button>
+                    )}
+                    {isAdmin && (
+                      <button onClick={() => handleGenerateFixtures(lg.id)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 text-xs font-bold">
+                        <Calendar className="w-3.5 h-3.5" /> Generate Fixtures
+                      </button>
+                    )}
+                    <button onClick={() => setInviteLeagueId(lg.id)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600/20 text-blue-400 text-xs font-bold">
+                      <QrCode className="w-3.5 h-3.5" /> Invite / QR
+                    </button>
+                    {isAdmin && (
+                      confirmDeleteLeagueId === lg.id ? (
+                        <button onClick={() => handleDeleteLeague(lg.id)} className="ml-auto px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">Confirm Delete</button>
+                      ) : (
+                        <button onClick={() => setConfirmDeleteLeagueId(lg.id)} className="ml-auto px-2.5 py-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 text-xs font-bold">
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )
                     )}
                   </div>
                 </div>
@@ -1720,380 +1942,115 @@ export default function App() {
         )}
       </main>
 
-      {/* ================= MODAL: SWITCH / CLAIM EXISTING PROFILE ================= */}
-      {showSwitchUser && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setShowSwitchUser(false)}>
-          <div onClick={(e) => e.stopPropagation()} className={`w-full max-w-md max-h-[85vh] overflow-y-auto p-6 rounded-2xl border space-y-4 ${surfaceBg}`}>
+      {/* REAL SUPABASE AUTH MODAL */}
+      {showAuthModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setShowAuthModal(false)}>
+          <form onClick={(e) => e.stopPropagation()} onSubmit={handleAuthSubmit} className={`w-full max-w-md p-6 rounded-2xl border space-y-4 ${surfaceBg}`}>
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-black">
-                {lang === 'es' ? 'Iniciar Sesión / Reclamar Perfil' : 'Login / Claim Existing Profile'}
+                {authMode === 'login' ? (lang === 'es' ? 'Iniciar Sesión' : 'Sign In') : (lang === 'es' ? 'Crear Cuenta' : 'Create Account')}
               </h3>
-              <button onClick={() => setShowSwitchUser(false)} className="p-1.5 rounded-lg hover:bg-slate-800">
-                <X className="w-5 h-5" />
-              </button>
+              <button type="button" onClick={() => setShowAuthModal(false)} className="p-1.5 rounded-lg hover:bg-slate-800"><X className="w-5 h-5" /></button>
             </div>
-            <p className={`text-xs ${mutedText}`}>
-              {lang === 'es'
-                ? 'Selecciona tu gamertag (ej. Brioso) para entrar a tu perfil ya creado, completar tu correo/plataforma y subir resultados.'
-                : 'Select your pre-created gamertag (e.g. Brioso) to link your email/platform ID, log in, and upload match screenshots.'}
-            </p>
+            {authError && <p className="text-xs font-semibold text-rose-400 bg-rose-500/10 p-2.5 rounded-lg">{authError}</p>}
+            {authMode === 'signup' && (
+              <div>
+                <label className="block text-xs font-semibold mb-1">Gamertag (matches roster if claiming)</label>
+                <input required type="text" value={authGamertag} onChange={(e) => setAuthGamertag(e.target.value)} placeholder="e.g. Brioso" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+              </div>
+            )}
+            <div>
+              <label className="block text-xs font-semibold mb-1">Email</label>
+              <input required type="email" value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder="mrmerino@ligaslv.com" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Password</label>
+              <input required type="password" minLength={6} value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            </div>
+            <button disabled={authLoading} type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm disabled:opacity-50">
+              {authLoading ? '...' : authMode === 'login' ? 'Sign In' : 'Sign Up'}
+            </button>
+            <button type="button" onClick={() => { setAuthMode(authMode === 'login' ? 'signup' : 'login'); setAuthError(''); }} className={`w-full text-xs font-semibold ${mutedText} hover:underline`}>
+              {authMode === 'login' ? 'Need an account? Sign up' : 'Already have an account? Sign in'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* INSPECT PLAYER MODAL */}
+      {inspectedPlayer && inspectedRow && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setInspectPlayerId(null)}>
+          <div onClick={(e) => e.stopPropagation()} className={`w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 rounded-2xl border space-y-4 ${surfaceBg}`}>
+            <div className="flex items-center justify-between">
+              <h3 className="text-xl font-black flex items-center gap-2">{inspectedPlayer.gamertag} {getFlag(inspectedPlayer.country)}</h3>
+              <button onClick={() => setInspectPlayerId(null)} className="p-1.5 rounded-lg hover:bg-slate-800"><X className="w-5 h-5" /></button>
+            </div>
+            <div className="grid grid-cols-4 gap-2 text-center text-xs">
+              <div className="p-2 rounded-xl border border-slate-800"><p className="font-black">{inspectedRow.p}</p><p className={mutedText}>P</p></div>
+              <div className="p-2 rounded-xl border border-slate-800"><p className="font-black text-emerald-400">{inspectedRow.w}</p><p className={mutedText}>W</p></div>
+              <div className="p-2 rounded-xl border border-slate-800"><p className="font-black">{inspectedRow.gd}</p><p className={mutedText}>GD</p></div>
+              <div className="p-2 rounded-xl border border-slate-800"><p className="font-black text-emerald-400">{inspectedRow.pts}</p><p className={mutedText}>PTS</p></div>
+            </div>
             <div className="space-y-2">
-              {members.map((m) => (
-                <button
-                  key={m.id}
-                  onClick={() => {
-                    setCurrentUserId(m.id);
-                    setShowSwitchUser(false);
-                    openEditProfile(m);
-                    showToast(
-                      lang === 'es'
-                        ? `Sesión iniciada como ${m.gamertag}`
-                        : `Logged in as ${m.gamertag}`
-                    );
-                  }}
-                  className={`w-full p-3 rounded-xl border flex items-center justify-between gap-2 text-left transition-colors ${
-                    m.id === currentUserId
-                      ? 'border-emerald-500 bg-emerald-500/10'
-                      : isLight
-                        ? 'border-slate-200 hover:bg-slate-50'
-                        : 'border-slate-800 hover:bg-slate-800/60'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className="w-8 h-8 rounded-full flex items-center justify-center text-white text-[11px] font-bold shrink-0"
-                      style={{ backgroundColor: m.color }}
-                    >
-                      {m.gamertag.slice(0, 2).toUpperCase()}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="font-bold text-sm truncate">
-                        {m.gamertag} {getFlag(m.country)}
-                      </p>
-                      <p className={`text-[11px] truncate ${mutedText}`}>
-                        {m.email || (lang === 'es' ? 'Sin correo vinculado aún' : 'No email linked yet')}
-                      </p>
-                    </div>
-                  </div>
-                  <span className="text-[11px] font-bold text-emerald-400">
-                    {m.id === currentUserId ? (lang === 'es' ? 'Activo' : 'Active') : (lang === 'es' ? 'Entrar' : 'Claim')}
-                  </span>
-                </button>
+              <h4 className="font-bold text-sm">Remaining Fixtures ({inspectedFixtures.length})</h4>
+              {inspectedFixtures.map((fx) => (
+                <div key={fx.id} className="p-3 rounded-xl border border-slate-800 text-xs flex justify-between">
+                  <span>{getMember(fx.homeId)?.gamertag} vs {getMember(fx.awayId)?.gamertag}</span>
+                  <span className={mutedText}>GW {fx.gw}</span>
+                </div>
+              ))}
+            </div>
+            <div className="space-y-2">
+              <h4 className="font-bold text-sm">Match History ({inspectedMatches.length})</h4>
+              {inspectedMatches.map((mt) => (
+                <div key={mt.id} className="p-3 rounded-xl border border-slate-800 text-xs flex justify-between">
+                  <span>{getMember(mt.homeId)?.gamertag} {mt.homeScore} - {mt.awayScore} {getMember(mt.awayId)?.gamertag}</span>
+                  <span className="uppercase text-emerald-400 font-bold">{mt.status}</span>
+                </div>
               ))}
             </div>
           </div>
         </div>
       )}
 
-      {/* ================= MODAL: INSPECT PLAYER DETAILS & FIXTURES ================= */}
-      {inspectedPlayer && inspectedRow && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setInspectPlayerId(null)}>
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 rounded-2xl border space-y-5 ${surfaceBg}`}
-          >
-            {/* Header */}
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div
-                  className="w-12 h-12 rounded-full flex items-center justify-center text-white font-black text-sm shrink-0"
-                  style={{ backgroundColor: inspectedPlayer.color }}
-                >
-                  {inspectedPlayer.gamertag.slice(0, 2).toUpperCase()}
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-xl font-black flex items-center gap-2 flex-wrap">
-                    {inspectedPlayer.gamertag} <span>{getFlag(inspectedPlayer.country)}</span>
-                    {inspectedPlayer.trophies > 0 && (
-                      <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 text-xs font-bold">
-                        🏆 {inspectedPlayer.trophies}
-                      </span>
-                    )}
-                  </h3>
-                  <p className={`text-xs ${mutedText}`}>
-                    {inspectedRow.teamName ? `${inspectedRow.teamName} • ` : ''}{inspectedPlayer.displayName} • {activeLeague?.name}
-                  </p>
-                </div>
-              </div>
-              <button onClick={() => setInspectPlayerId(null)} className="p-1.5 rounded-lg hover:bg-slate-800">
-                <X className="w-5 h-5" />
-              </button>
+      {/* CREATE LEAGUE MODAL */}
+      {showCreateLeague && isAdmin && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <form onSubmit={handleCreateLeague} className={`w-full max-w-lg p-6 rounded-2xl border space-y-4 ${surfaceBg}`}>
+            <h3 className="text-lg font-black">Create New League</h3>
+            <input required type="text" value={newLeagueName} onChange={(e) => setNewLeagueName(e.target.value)} placeholder="League Name" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            <div className="grid grid-cols-2 gap-3">
+              <input type="text" value={newLeagueSeason} onChange={(e) => setNewLeagueSeason(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+              <input type="number" min="2" max="32" value={newLeagueMaxClubs} onChange={(e) => setNewLeagueMaxClubs(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
             </div>
-
-            {/* Social & Platform Info */}
-            <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs p-3 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
-              <p className="truncate">
-                <strong className={mutedText}>{inspectedPlayer.platform || 'Platform'}:</strong>{' '}
-                {inspectedPlayer.platformId || '-'}
-              </p>
-              <p className="truncate">
-                <strong className={mutedText}>{lang === 'es' ? 'Teléfono' : 'Phone'}:</strong>{' '}
-                {inspectedPlayer.phone || '-'}
-              </p>
-              <p className="truncate">
-                <strong className={mutedText}>Discord:</strong>{' '}
-                {inspectedPlayer.discord ? <span className="text-indigo-400 font-semibold">@{inspectedPlayer.discord}</span> : '-'}
-              </p>
-              <p className="truncate">
-                <strong className={mutedText}>Twitch:</strong>{' '}
-                {inspectedPlayer.twitch ? (
-                  <a
-                    href={`https://twitch.tv/${inspectedPlayer.twitch}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-purple-400 hover:underline font-semibold"
-                  >
-                    twitch.tv/{inspectedPlayer.twitch}
-                  </a>
-                ) : '-'}
-              </p>
-            </div>
-
-            {/* League Stats Grid */}
-            <div className="grid grid-cols-4 sm:grid-cols-8 gap-2 text-center">
-              <div className={`p-2 rounded-xl border ${isLight ? 'border-slate-200' : 'border-slate-800'}`}><p className="font-black text-amber-400">#{standings.findIndex((r) => r.id === inspectedPlayer.id) + 1}</p><p className={`text-[10px] ${mutedText}`}>POS</p></div>
-              <div className={`p-2 rounded-xl border ${isLight ? 'border-slate-200' : 'border-slate-800'}`}><p className="font-black">{inspectedRow.p}</p><p className={`text-[10px] ${mutedText}`}>P</p></div>
-              <div className={`p-2 rounded-xl border ${isLight ? 'border-slate-200' : 'border-slate-800'}`}><p className="font-black text-emerald-400">{inspectedRow.w}</p><p className={`text-[10px] ${mutedText}`}>W</p></div>
-              <div className={`p-2 rounded-xl border ${isLight ? 'border-slate-200' : 'border-slate-800'}`}><p className="font-black">{inspectedRow.d}</p><p className={`text-[10px] ${mutedText}`}>D</p></div>
-              <div className={`p-2 rounded-xl border ${isLight ? 'border-slate-200' : 'border-slate-800'}`}><p className="font-black text-rose-400">{inspectedRow.l}</p><p className={`text-[10px] ${mutedText}`}>L</p></div>
-              <div className={`p-2 rounded-xl border ${isLight ? 'border-slate-200' : 'border-slate-800'}`}><p className="font-black">{inspectedRow.gf}:{inspectedRow.ga}</p><p className={`text-[10px] ${mutedText}`}>G</p></div>
-              <div className={`p-2 rounded-xl border ${isLight ? 'border-slate-200' : 'border-slate-800'}`}><p className="font-black">{inspectedRow.gd > 0 ? `+${inspectedRow.gd}` : inspectedRow.gd}</p><p className={`text-[10px] ${mutedText}`}>GD</p></div>
-              <div className={`p-2 rounded-xl border ${isLight ? 'border-slate-200' : 'border-slate-800'}`}><p className="font-black text-emerald-400">{inspectedRow.pts}</p><p className={`text-[10px] ${mutedText}`}>PTS</p></div>
-            </div>
-
-            {/* Upcoming Fixtures */}
-            <div className="space-y-2">
-              <h4 className="font-bold text-sm flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-emerald-400" />
-                {lang === 'es'
-                  ? `Partidos Pendientes (${inspectedFixtures.length})`
-                  : `Remaining Fixtures (${inspectedFixtures.length})`}
-              </h4>
-              {inspectedFixtures.length === 0 ? (
-                <p className={`text-xs ${mutedText}`}>
-                  {lang === 'es' ? 'No tiene partidos pendientes en esta liga.' : 'No remaining fixtures scheduled in this league.'}
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {inspectedFixtures.map((fx) => (
-                    <div key={fx.id} className={`p-3 rounded-xl border flex items-center justify-between gap-2 text-xs ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
-                      <div>
-                        <p className="font-bold">
-                          {getMember(fx.homeId)?.gamertag} <span className={mutedText}>vs</span> {getMember(fx.awayId)?.gamertag}
-                        </p>
-                        <p className={`text-[11px] ${mutedText}`}>GW {fx.gw} • {fx.date}</p>
-                      </div>
-                      <button
-                        onClick={() => {
-                          setSubHomeId(fx.homeId);
-                          setSubAwayId(fx.awayId);
-                          setSubGw(fx.gw);
-                          setInspectPlayerId(null);
-                          setActiveTab('submit');
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white font-bold"
-                      >
-                        {lang === 'es' ? 'Subir' : 'Submit'}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Completed / Recent Matches */}
-            <div className="space-y-2">
-              <h4 className="font-bold text-sm flex items-center gap-2">
-                <Trophy className="w-4 h-4 text-amber-400" />
-                {lang === 'es'
-                  ? `Resultados en la Liga (${inspectedMatches.length})`
-                  : `League Match History (${inspectedMatches.length})`}
-              </h4>
-              {inspectedMatches.length === 0 ? (
-                <p className={`text-xs ${mutedText}`}>
-                  {lang === 'es' ? 'Aún no ha jugado partidos en esta liga.' : 'No matches played yet in this league.'}
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {inspectedMatches.map((mt) => (
-                    <div key={mt.id} className={`p-3 rounded-xl border flex items-center justify-between gap-2 text-xs ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
-                      <p className="font-bold">
-                        {getMember(mt.homeId)?.gamertag}{' '}
-                        <span className="text-emerald-400 mx-1">{mt.homeScore} - {mt.awayScore}</span>{' '}
-                        {getMember(mt.awayId)?.gamertag}
-                      </p>
-                      <div className="flex items-center gap-2">
-                        <span className={`text-[11px] ${mutedText}`}>GW {mt.gw}</span>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                          mt.status === 'approved' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400'
-                        }`}>
-                          {mt.status}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ================= MODAL: CREATE LEAGUE ================= */}
-      {showCreateLeague && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <form onSubmit={handleCreateLeague} className={`w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 rounded-2xl border space-y-4 ${surfaceBg}`}>
-            <h3 className="text-lg font-black">{lang === 'es' ? 'Crear Nueva Liga' : 'Create New League'}</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Nombre de Liga' : 'League Name'}</label>
-                <input
-                  required
-                  type="text"
-                  value={newLeagueName}
-                  onChange={(e) => setNewLeagueName(e.target.value)}
-                  placeholder="Liga Primavera 2027"
-                  className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Temporada' : 'Season'}</label>
-                <input
-                  type="text"
-                  value={newLeagueSeason}
-                  onChange={(e) => setNewLeagueSeason(e.target.value)}
-                  className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Máximo de Clubes' : 'Max Clubs'}</label>
-              <input
-                type="number"
-                min="2"
-                max="32"
-                value={newLeagueMaxClubs}
-                onChange={(e) => setNewLeagueMaxClubs(e.target.value)}
-                className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-              />
-            </div>
-            <div className="flex flex-col gap-2 text-xs font-semibold">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={newLeagueNoShow} onChange={(e) => setNewLeagueNoShow(e.target.checked)} />
-                {lang === 'es' ? 'Penalización -1 pt por No-Show' : 'Deduct -1 pt for No-Show'}
-              </label>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={newLeagueVerify} onChange={(e) => setNewLeagueVerify(e.target.checked)} />
-                {lang === 'es' ? 'Requiere verificación del rival' : 'Require Two-Party Verification'}
-              </label>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Discord Webhook URL ({lang === 'es' ? 'Opcional' : 'Optional'})</label>
-              <input
-                type="url"
-                value={newLeagueWebhook}
-                onChange={(e) => setNewLeagueWebhook(e.target.value)}
-                placeholder="https://discord.com/api/webhooks/..."
-                className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-              />
-            </div>
-            <div>
-              <p className="text-xs font-bold mb-2">
-                {lang === 'es' ? `Seleccionar Jugadores (${newLeagueSelectedIds.length}/${newLeagueMaxClubs})` : `Select Players (${newLeagueSelectedIds.length}/${newLeagueMaxClubs})`}
-              </p>
-              <div className="grid grid-cols-2 gap-1.5 max-h-40 overflow-y-auto p-2 rounded-xl border border-slate-800">
-                {members.map((m) => {
-                  const checked = newLeagueSelectedIds.includes(m.id);
-                  return (
-                    <label key={m.id} className="flex items-center gap-2 text-xs cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => {
-                          if (checked) {
-                            setNewLeagueSelectedIds((prev) => prev.filter((id) => id !== m.id));
-                          } else if (newLeagueSelectedIds.length < Number(newLeagueMaxClubs)) {
-                            setNewLeagueSelectedIds((prev) => [...prev, m.id]);
-                          }
-                        }}
-                      />
-                      <span className="truncate">{m.gamertag}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setShowCreateLeague(false)} className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold">
-                {lang === 'es' ? 'Cancelar' : 'Cancel'}
-              </button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold">
-                {lang === 'es' ? 'Crear Liga' : 'Create League'}
-              </button>
+            <input type="url" value={newLeagueWebhook} onChange={(e) => setNewLeagueWebhook(e.target.value)} placeholder="Discord Webhook URL (Optional)" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowCreateLeague(false)} className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold">Cancel</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold">Create</button>
             </div>
           </form>
         </div>
       )}
 
-      {/* ================= MODAL: MANAGE LEAGUE ================= */}
-      {managedLeague && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+      {/* MANAGE LEAGUE MODAL */}
+      {managedLeague && isAdmin && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div className={`w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 rounded-2xl border space-y-4 ${surfaceBg}`}>
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-black">{managedLeague.name} — {lang === 'es' ? 'Gestionar Roster' : 'Manage Roster'}</h3>
+              <h3 className="text-lg font-black">{managedLeague.name} — Roster</h3>
               <button onClick={() => setManageLeagueId(null)} className="p-1.5 rounded-lg hover:bg-slate-800"><X className="w-5 h-5" /></button>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <div>
-                <label className="block font-semibold mb-1">{lang === 'es' ? 'Máximo de Equipos' : 'Max Clubs'}</label>
-                <input
-                  type="number"
-                  min={managedLeague.memberIds.length}
-                  max="32"
-                  value={managedLeague.maxClubs}
-                  onChange={(e) => handleUpdateMaxClubs(managedLeague.id, e.target.value)}
-                  className={`w-full px-3 py-1.5 rounded-lg border ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                />
-              </div>
-              <label className="flex items-center gap-2 font-semibold cursor-pointer pt-5">
-                <input type="checkbox" checked={managedLeague.noShowPenalty} onChange={() => handleToggleLeagueOption(managedLeague.id, 'noShowPenalty')} />
-                No-Show (-1 pt)
-              </label>
-              <label className="flex items-center gap-2 font-semibold cursor-pointer pt-5">
-                <input type="checkbox" checked={managedLeague.twoPartyVerify} onChange={() => handleToggleLeagueOption(managedLeague.id, 'twoPartyVerify')} />
-                Two-Party Verify
-              </label>
-            </div>
-
-            <div className="text-xs">
-              <label className="block font-semibold mb-1">Discord Webhook URL</label>
-              <input
-                type="url"
-                value={managedLeague.discordWebhook || ''}
-                onChange={(e) => handleUpdateLeagueWebhook(managedLeague.id, e.target.value)}
-                placeholder="https://discord.com/api/webhooks/..."
-                className={`w-full px-3 py-1.5 rounded-lg border ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-              />
-            </div>
-
-            <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+            <div className="space-y-2">
               {members.map((m) => {
                 const active = managedLeague.memberIds.includes(m.id);
                 return (
-                  <div key={m.id} className={`p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
+                  <div key={m.id} className="p-2.5 rounded-xl border border-slate-800 flex items-center justify-between gap-2">
                     <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
                       <input type="checkbox" checked={active} onChange={() => handleTogglePlayerInLeague(managedLeague.id, m.id)} />
-                      {m.gamertag} {getFlag(m.country)}
+                      {m.gamertag}
                     </label>
                     {active && (
-                      <input
-                        type="text"
-                        placeholder={lang === 'es' ? 'Equipo (ej. Real Madrid)' : 'Club (e.g. Real Madrid)'}
-                        value={managedLeague.teamNames?.[m.id] || ''}
-                        onChange={(e) => handleUpdateTeamName(managedLeague.id, m.id, e.target.value)}
-                        className={`px-2.5 py-1 rounded-lg border text-xs w-44 ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                      />
+                      <input type="text" placeholder="Club name" value={managedLeague.teamNames?.[m.id] || ''} onChange={(e) => handleUpdateTeamName(managedLeague.id, m.id, e.target.value)} className={`px-2.5 py-1 rounded-lg border text-xs w-44 ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
                     )}
                   </div>
                 );
@@ -2103,168 +2060,48 @@ export default function App() {
         </div>
       )}
 
-      {/* ================= MODAL: INVITE & QR ================= */}
+      {/* INVITE MODAL */}
       {inviteLeague && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div className={`w-full max-w-sm p-6 rounded-2xl border space-y-4 text-center ${surfaceBg}`}>
-            <h3 className="text-lg font-black">{lang === 'es' ? 'Invitar Jugadores' : 'Invite Players'}</h3>
-            <p className={`text-xs ${mutedText}`}>{inviteLeague.name}</p>
-            <img
-              src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(`${window.location.origin}/?join=${inviteLeague.id}`)}`}
-              alt="QR Code"
-              className="mx-auto rounded-xl border border-slate-700 bg-white p-2"
-            />
-            <div className="flex flex-col gap-2">
-              <button
-                onClick={() => copyInviteLink(inviteLeague.id)}
-                className="flex items-center justify-center gap-1.5 w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold"
-              >
-                <Copy className="w-4 h-4" />
-                {lang === 'es' ? 'Copiar Enlace de Invitación' : 'Copy Invite Link'}
-              </button>
-              <button
-                onClick={() => setShowRegisterModal(true)}
-                className="w-full py-2 rounded-xl bg-blue-600 text-white text-xs font-bold"
-              >
-                {lang === 'es' ? 'Abrir Formulario de Registro' : 'Open Registration Form'}
-              </button>
-              <button
-                onClick={() => setInviteLeagueId(null)}
-                className="w-full py-2 rounded-xl bg-slate-700 text-white text-xs font-bold"
-              >
-                {lang === 'es' ? 'Cerrar' : 'Close'}
-              </button>
-            </div>
+            <h3 className="text-lg font-black">Invite Players</h3>
+            <img src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(`${window.location.origin}/?join=${inviteLeague.id}`)}`} alt="QR" className="mx-auto rounded-xl bg-white p-2" />
+            <button onClick={() => copyInviteLink(inviteLeague.id)} className="flex items-center justify-center gap-1.5 w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">
+              <Copy className="w-4 h-4" /> Copy Invite Link
+            </button>
+            <button onClick={() => setInviteLeagueId(null)} className="w-full py-2 rounded-xl bg-slate-700 text-white text-xs font-bold">Close</button>
           </div>
         </div>
       )}
 
-      {/* ================= MODAL: REGISTER PLAYER ================= */}
+      {/* REGISTER MODAL */}
       {showRegisterModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <form onSubmit={handleRegisterPlayer} className={`w-full max-w-md max-h-[90vh] overflow-y-auto p-6 rounded-2xl border space-y-3 ${surfaceBg}`}>
-            <h3 className="text-lg font-black">{lang === 'es' ? 'Registro de Jugador' : 'Player Registration'}</h3>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Gamertag *</label>
-                <input required type="text" value={regGamertag} onChange={(e) => setRegGamertag(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Nombre' : 'Display Name'}</label>
-                <input type="text" value={regDisplayName} onChange={(e) => setRegDisplayName(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Email</label>
-              <input type="email" value={regEmail} onChange={(e) => setRegEmail(e.target.value)} placeholder="player@email.com" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Número de Teléfono (E.164 / WhatsApp)' : 'Phone Number (E.164 / WhatsApp)'}</label>
-              <input type="tel" value={regPhone} onChange={(e) => setRegPhone(e.target.value)} onBlur={() => setRegPhone(formatE164(regPhone, regCountry))} placeholder="+50370000000 / +13015550199" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'País' : 'Country'}</label>
-                <select value={regCountry} onChange={(e) => setRegCountry(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
-                  <option value="SV">🇸🇻 El Salvador</option>
-                  <option value="US">🇺🇸 USA</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Equipo / Club' : 'Club / Team'}</label>
-                <input type="text" value={regTeamName} onChange={(e) => setRegTeamName(e.target.value)} placeholder="e.g. Real Madrid" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Discord Username</label>
-              <input type="text" value={regDiscord} onChange={(e) => setRegDiscord(e.target.value)} placeholder="e.g. mrmerino" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div className="grid grid-cols-2 gap-3 items-end">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Twitch Username</label>
-                <input type="text" value={regTwitch} onChange={(e) => setRegTwitch(e.target.value)} placeholder="e.g. mrmerino_sv" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
-              <label className="flex items-center gap-2 text-xs font-semibold pb-2 cursor-pointer">
-                <input type="checkbox" checked={regIsLive} onChange={(e) => setRegIsLive(e.target.checked)} />
-                {lang === 'es' ? 'En vivo ahora' : 'LIVE now'}
-              </label>
-            </div>
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <form onSubmit={handleRegisterPlayer} className={`w-full max-w-md p-6 rounded-2xl border space-y-3 ${surfaceBg}`}>
+            <h3 className="text-lg font-black">Player Registration</h3>
+            <input required type="text" value={regGamertag} onChange={(e) => setRegGamertag(e.target.value)} placeholder="Gamertag *" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            <input type="text" value={regDisplayName} onChange={(e) => setRegDisplayName(e.target.value)} placeholder="Display Name" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            <input type="email" value={regEmail} onChange={(e) => setRegEmail(e.target.value)} placeholder="Email" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            <input type="tel" value={regPhone} onChange={(e) => setRegPhone(e.target.value)} placeholder="+50370000000" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
             <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => { setShowRegisterModal(false); setInviteLeagueId(null); }}
-                className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold"
-              >
-                {lang === 'es' ? 'Cancelar' : 'Cancel'}
-              </button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold">
-                {lang === 'es' ? 'Registrarse' : 'Register'}
-              </button>
+              <button type="button" onClick={() => setShowRegisterModal(false)} className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold">Cancel</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold">Register</button>
             </div>
           </form>
         </div>
       )}
 
-      {/* ================= MODAL: EDIT PROFILE ================= */}
+      {/* EDIT PROFILE MODAL */}
       {editProfileId && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <form onSubmit={handleSaveProfile} className={`w-full max-w-md max-h-[90vh] overflow-y-auto p-6 rounded-2xl border space-y-3 ${surfaceBg}`}>
-            <h3 className="text-lg font-black">{lang === 'es' ? 'Editar Perfil' : 'Edit Profile'}</h3>
-            <div>
-              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Nombre' : 'Display Name'}</label>
-              <input type="text" value={editDisplayName} onChange={(e) => setEditDisplayName(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Email</label>
-              <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="player@email.com" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Número de Teléfono (E.164 / WhatsApp)' : 'Phone Number (E.164 / WhatsApp)'}</label>
-              <input type="tel" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} onBlur={() => setEditPhone(formatE164(editPhone, editCountry))} placeholder="+50370000000 / +13015550199" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Plataforma' : 'Platform'}</label>
-                <select value={editPlatform} onChange={(e) => setEditPlatform(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
-                  <option value="PlayStation">PlayStation</option>
-                  <option value="Xbox">Xbox</option>
-                  <option value="PC">PC</option>
-                  <option value="Nintendo Switch">Nintendo Switch</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Platform User ID</label>
-                <input type="text" value={editPlatformId} onChange={(e) => setEditPlatformId(e.target.value)} placeholder="PSN / Xbox / EA ID" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'País' : 'Country'}</label>
-              <select value={editCountry} onChange={(e) => setEditCountry(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
-                <option value="SV">🇸🇻 El Salvador</option>
-                <option value="US">🇺🇸 USA</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Discord Username</label>
-              <input type="text" value={editDiscord} onChange={(e) => setEditDiscord(e.target.value)} placeholder="e.g. mrmerino" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            </div>
-            <div className="grid grid-cols-2 gap-3 items-end">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Twitch Username</label>
-                <input type="text" value={editTwitch} onChange={(e) => setEditTwitch(e.target.value)} placeholder="e.g. mrmerino_sv" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              </div>
-              <label className="flex items-center gap-2 text-xs font-semibold pb-2 cursor-pointer">
-                <input type="checkbox" checked={editIsLive} onChange={(e) => setEditIsLive(e.target.checked)} />
-                {lang === 'es' ? 'En vivo ahora' : 'LIVE now'}
-              </label>
-            </div>
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <form onSubmit={handleSaveProfile} className={`w-full max-w-md p-6 rounded-2xl border space-y-3 ${surfaceBg}`}>
+            <h3 className="text-lg font-black">Edit Profile</h3>
+            <input type="text" value={editDisplayName} onChange={(e) => setEditDisplayName(e.target.value)} placeholder="Display Name" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="Email" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            <input type="tel" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder="+50370000000" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setEditProfileId(null)} className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold">
-                {lang === 'es' ? 'Cancelar' : 'Cancel'}
-              </button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold">
-                {lang === 'es' ? 'Guardar' : 'Save'}
-              </button>
+              <button type="button" onClick={() => setEditProfileId(null)} className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold">Cancel</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold">Save</button>
             </div>
           </form>
         </div>
