@@ -331,7 +331,8 @@ const getSupabaseClient = () => {
 const supabase = getSupabaseClient();
 
 const INITIAL_MEMBERS = [
-  { id: 'm1', gamertag: 'MrMerino', displayName: 'MrMerino (Admin)', role: 'admin', color: '#10b981', rating: 8.6, country: 'US', email: 'mrmerino@ligaslv.com', phone: '', platform: 'PlayStation', platformId: 'MrMerino_SV', discord: 'MrMerino', twitch: 'mrmerino_sv', isLive: false, trophies: 0 },
+  { id: 'm0', gamertag: 'SuperAdmin', displayName: 'Super Admin', role: 'admin', color: '#10b981', rating: 0.0, country: 'US', email: 'mrmerino@ligaslv.com', phone: '', platform: 'PC', platformId: 'SuperAdmin', discord: '', twitch: '', isLive: false, trophies: 0 },
+  { id: 'm1', gamertag: 'MrMerino', displayName: 'MrMerino (Admin)', role: 'admin', color: '#10b981', rating: 8.6, country: 'US', email: 'melvin.merino@gmail.com', phone: '', platform: 'PlayStation', platformId: 'MrMerino_SV', discord: 'MrMerino', twitch: 'mrmerino_sv', isLive: false, trophies: 0 },
   { id: 'm2', gamertag: 'Chachideras12', displayName: 'Chachi', role: 'player', color: '#3b82f6', rating: 8.1, country: 'US', email: '', phone: '', platform: 'PlayStation', platformId: 'Chachideras12', discord: '', twitch: 'chachideras12', isLive: false, trophies: 0 },
   { id: 'm3', gamertag: 'Menjivar_103', displayName: 'Alberto Menjivar', role: 'player', color: '#8b5cf6', rating: 7.4, country: 'SV', email: '', phone: '', platform: 'Xbox', platformId: 'Menjivar103', discord: '', twitch: '', isLive: false, trophies: 0 },
   { id: 'm4', gamertag: 'whizkaluf0', displayName: 'Stanley Majano', role: 'player', color: '#ec4899', rating: 7.5, country: 'SV', email: '', phone: '', platform: 'PlayStation', platformId: 'whizkaluf0', discord: '', twitch: 'whizkaluf0', isLive: false, trophies: 0 },
@@ -482,7 +483,7 @@ export default function App() {
     const byEmail = members.find((m) => (m.email || '').toLowerCase() === emailLower);
     if (byEmail) return byEmail;
     if (emailLower === 'mrmerino@ligaslv.com') {
-      return members.find((m) => m.id === 'm1') || null;
+      return members.find((m) => m.id === 'm0') || null;
     }
     return null;
   }, [authUser, members]);
