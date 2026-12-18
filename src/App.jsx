@@ -560,6 +560,7 @@ export default function App() {
   const [newLeagueVerify, setNewLeagueVerify] = useState(true);
   const [newLeagueWebhook, setNewLeagueWebhook] = useState('');
   const [newLeagueSelectedIds, setNewLeagueSelectedIds] = useState(['m1']);
+  const [newLeagueLocationFilter, setNewLeagueLocationFilter] = useState('all');
 
   // Manage League modal
   const [manageLeagueId, setManageLeagueId] = useState(null);
@@ -1639,6 +1640,46 @@ export default function App() {
         {/* DASHBOARD */}
         {activeTab === 'dashboard' && (
           <div className="space-y-6">
+            {isAdmin && activeLeague && (
+              <div className={`p-4 rounded-2xl border flex flex-wrap items-center gap-2 ${surfaceBg}`}>
+                <span className={`text-[11px] font-bold uppercase tracking-wider mr-2 ${mutedText}`}>
+                  {lang === 'es' ? 'Controles Admin:' : 'Admin Controls:'}
+                </span>
+                {activeLeague.status === 'draft' && (
+                  <button
+                    onClick={() => handleStartLeague(activeLeague.id)}
+                    className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    {lang === 'es' ? 'Iniciar Liga' : 'Start League'}
+                  </button>
+                )}
+                <button
+                  onClick={() => setManageLeagueId(activeLeague.id)}
+                  className={`flex items-center gap-1 px-3 py-1.5 rounded-lg border text-xs font-bold ${
+                    isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-700 hover:bg-slate-800'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  {lang === 'es' ? 'Gestionar Roster' : 'Manage Roster'}
+                </button>
+                <button
+                  onClick={() => handleGenerateFixtures(activeLeague.id)}
+                  className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white text-xs font-bold"
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  {lang === 'es' ? 'Generar Partidos' : 'Generate Fixtures'}
+                </button>
+                <button
+                  onClick={() => setInviteLeagueId(activeLeague.id)}
+                  className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600/20 text-blue-400 hover:bg-blue-600 hover:text-white text-xs font-bold"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  {lang === 'es' ? 'Invitar / QR' : 'Invite / QR'}
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className={`p-5 rounded-2xl border ${surfaceBg}`}>
                 <p className={`text-[11px] font-bold uppercase tracking-wider mb-3 ${mutedText}`}>{lang === 'es' ? 'Sistema de Puntos' : 'Points System'}</p>
@@ -2126,17 +2167,114 @@ export default function App() {
       {/* CREATE LEAGUE MODAL */}
       {showCreateLeague && isAdmin && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <form onSubmit={handleCreateLeague} className={`w-full max-w-lg p-6 rounded-2xl border space-y-4 ${surfaceBg}`}>
-            <h3 className="text-lg font-black">Create New League</h3>
-            <input required type="text" value={newLeagueName} onChange={(e) => setNewLeagueName(e.target.value)} placeholder="League Name" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-            <div className="grid grid-cols-2 gap-3">
-              <input type="text" value={newLeagueSeason} onChange={(e) => setNewLeagueSeason(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-              <input type="number" min="2" max="32" value={newLeagueMaxClubs} onChange={(e) => setNewLeagueMaxClubs(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+          <form onSubmit={handleCreateLeague} className={`w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 rounded-2xl border space-y-4 ${surfaceBg}`}>
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-black">{lang === 'es' ? 'Crear Nueva Liga' : 'Create New League'}</h3>
+              <button type="button" onClick={() => setShowCreateLeague(false)} className="p-1.5 rounded-lg hover:bg-slate-800"><X className="w-5 h-5" /></button>
             </div>
-            <input type="url" value={newLeagueWebhook} onChange={(e) => setNewLeagueWebhook(e.target.value)} placeholder="Discord Webhook URL (Optional)" className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            <div>
+              <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Nombre de la Liga' : 'League Name'}</label>
+              <input required type="text" value={newLeagueName} onChange={(e) => setNewLeagueName(e.target.value)} placeholder={lang === 'es' ? 'Nombre de la Liga' : 'League Name'} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Temporada' : 'Season'}</label>
+                <input type="text" value={newLeagueSeason} onChange={(e) => setNewLeagueSeason(e.target.value)} placeholder={lang === 'es' ? 'Temporada' : 'Season'} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">{lang === 'es' ? 'Máximo de Clubes' : 'Max Clubs'}</label>
+                <input type="number" min="2" max="32" value={newLeagueMaxClubs} onChange={(e) => setNewLeagueMaxClubs(e.target.value)} className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+              </div>
+            </div>
+            <div className="p-3 rounded-xl border border-slate-800/70 space-y-2 text-xs font-semibold">
+              <p className={`text-[11px] uppercase tracking-wider font-bold ${mutedText}`}>
+                {lang === 'es' ? 'Reglas y Opciones de Liga' : 'League Rules & Options'}
+              </p>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={newLeagueNoShow} onChange={(e) => setNewLeagueNoShow(e.target.checked)} />
+                {lang === 'es' ? 'Penalización -1 pt por No-Show' : 'Deduct -1 pt for No-Show'}
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={newLeagueVerify} onChange={(e) => setNewLeagueVerify(e.target.checked)} />
+                {lang === 'es' ? 'Requiere verificación del rival' : 'Require Two-Party Verification'}
+              </label>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Discord Webhook URL ({lang === 'es' ? 'Opcional' : 'Optional'})</label>
+              <input type="url" value={newLeagueWebhook} onChange={(e) => setNewLeagueWebhook(e.target.value)} placeholder="https://discord.com/api/webhooks/..." className={`w-full px-3 py-2 rounded-lg border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
+            </div>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold">
+                  {lang === 'es'
+                    ? `Seleccionar Jugadores (${newLeagueSelectedIds.length}/${newLeagueMaxClubs})`
+                    : `Select Players (${newLeagueSelectedIds.length}/${newLeagueMaxClubs})`}
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={newLeagueLocationFilter}
+                    onChange={(e) => setNewLeagueLocationFilter(e.target.value)}
+                    aria-label={lang === 'es' ? 'Filtrar por ubicación' : 'Filter by location'}
+                    className={`px-2 py-1 rounded-lg border text-[11px] font-semibold ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
+                  >
+                    <option value="all">{lang === 'es' ? 'Todos (SV / US)' : 'All Locations'}</option>
+                    <option value="SV">🇸🇻 El Salvador (SV)</option>
+                    <option value="US">🇺🇸 USA (US)</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const filteredIds = members
+                        .filter((m) => newLeagueLocationFilter === 'all' || m.country === newLeagueLocationFilter)
+                        .map((m) => m.id);
+                      const cap = Number(newLeagueMaxClubs) || 10;
+                      setNewLeagueSelectedIds((prev) => {
+                        const merged = Array.from(new Set([...prev, ...filteredIds]));
+                        return merged.slice(0, cap);
+                      });
+                    }}
+                    className="px-2 py-1 rounded-lg bg-emerald-600/20 text-emerald-400 text-[11px] font-bold hover:bg-emerald-600 hover:text-white"
+                  >
+                    {lang === 'es' ? 'Seleccionar' : 'Select'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewLeagueSelectedIds(currentUser?.id ? [currentUser.id] : [])}
+                    className="px-2 py-1 rounded-lg bg-slate-700 text-white text-[11px] font-bold"
+                  >
+                    {lang === 'es' ? 'Limpiar' : 'Clear'}
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto p-2 rounded-xl border border-slate-800">
+                {members
+                  .filter((m) => newLeagueLocationFilter === 'all' || m.country === newLeagueLocationFilter)
+                  .map((m) => {
+                    const checked = newLeagueSelectedIds.includes(m.id);
+                    return (
+                      <label key={m.id} className="flex items-center gap-2 text-xs cursor-pointer py-0.5">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            if (checked) {
+                              setNewLeagueSelectedIds((prev) => prev.filter((id) => id !== m.id));
+                            } else if (newLeagueSelectedIds.length < Number(newLeagueMaxClubs)) {
+                              setNewLeagueSelectedIds((prev) => [...prev, m.id]);
+                            }
+                          }}
+                        />
+                        <span className="truncate flex items-center gap-1">
+                          {getFlag(m.country)} {m.gamertag}
+                        </span>
+                      </label>
+                    );
+                  })}
+              </div>
+            </div>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setShowCreateLeague(false)} className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold">Cancel</button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold">Create</button>
+              <button type="button" onClick={() => setShowCreateLeague(false)} className="px-4 py-2 rounded-lg bg-slate-700 text-white text-xs font-bold">{lang === 'es' ? 'Cancelar' : 'Cancel'}</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold">{lang === 'es' ? 'Crear' : 'Create'}</button>
             </div>
           </form>
         </div>
