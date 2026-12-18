@@ -18,6 +18,8 @@ export function SubmitResultView({
   mutedText,
   unplayedFixtures,
   currentUser,
+  isAdmin = false,
+  fixtureLocked = false,
   getMember,
   subHomeId,
   subAwayId,
@@ -44,16 +46,28 @@ export function SubmitResultView({
   const homeClub = league.teamNames?.[subHomeId] || '';
   const awayClub = league.teamNames?.[subAwayId] || '';
 
+  const currentFixtureKey = `${subGw}:${subHomeId}:${subAwayId}`;
+  const activeFixture = unplayedFixtures.find(
+    (fx) => `${fx.gw}:${fx.homeId}:${fx.awayId}` === currentFixtureKey
+  );
+
   const myUnplayedFixtures = currentUser
     ? unplayedFixtures.filter(
         (fx) => fx.homeId === currentUser.id || fx.awayId === currentUser.id
       )
     : unplayedFixtures;
 
-  const selectableFixtures =
-    myUnplayedFixtures.length > 0 ? myUnplayedFixtures : unplayedFixtures;
+  const baseSelectableFixtures = isAdmin
+    ? unplayedFixtures
+    : myUnplayedFixtures.length > 0
+      ? myUnplayedFixtures
+      : unplayedFixtures;
 
-  const currentFixtureKey = `${subGw}:${subHomeId}:${subAwayId}`;
+  const selectableFixtures =
+    activeFixture &&
+    !baseSelectableFixtures.some((fx) => fx.id === activeFixture.id)
+      ? [activeFixture, ...baseSelectableFixtures]
+      : baseSelectableFixtures;
 
   const homePointsPreview =
     Number(subHomeScore) > Number(subAwayScore)
@@ -94,8 +108,8 @@ export function SubmitResultView({
         </button>
       </div>
 
-      {/* Match selector so user always targets the exact scheduled fixture */}
-      {selectableFixtures.length > 0 && (
+      {/* Match selector only shown when opening the general Submit tab (hidden when opened from a specific fixture) */}
+      {!fixtureLocked && selectableFixtures.length > 0 && (
         <div>
           <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
             {lang === 'es' ? 'Partido Programado' : 'Select Pending Fixture'}
@@ -134,6 +148,7 @@ export function SubmitResultView({
         >
           <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400">
             {league.game} • {lang === 'es' ? `Jornada ${subGw}` : `Matchday ${subGw}`}
+            {activeFixture?.date ? ` • ${activeFixture.date}` : ''}
           </span>
           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-5 w-full pt-1">
             {/* Home Column */}

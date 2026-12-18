@@ -100,6 +100,7 @@ export default function App() {
   const [fixturePlayerFilter, setFixturePlayerFilter] = useState('all');
 
   // Submit form state (locked to selected fixture)
+  const [subFixtureLocked, setSubFixtureLocked] = useState(false);
   const [subHomeId, setSubHomeId] = useState('m1');
   const [subAwayId, setSubAwayId] = useState('m20');
   const [subGw, setSubGw] = useState(1);
@@ -902,7 +903,34 @@ export default function App() {
     setSubProofLink('');
     setSubUploadIp('');
     setSubUploadTimestamp('');
+    setSubFixtureLocked(true);
     setActiveTab('submit');
+  };
+
+  const handleSelectTab = (tab) => {
+    if (tab === 'submit') {
+      setSubFixtureLocked(false);
+      const myPending = currentUser
+        ? unplayedFixtures.filter(
+            (fx) => fx.homeId === currentUser.id || fx.awayId === currentUser.id
+          )
+        : unplayedFixtures;
+      const pool = isAdmin
+        ? unplayedFixtures
+        : myPending.length > 0
+          ? myPending
+          : unplayedFixtures;
+      const matchesCurrent = pool.some(
+        (fx) =>
+          Number(fx.gw) === Number(subGw) &&
+          fx.homeId === subHomeId &&
+          fx.awayId === subAwayId
+      );
+      if (!matchesCurrent && pool[0]) {
+        applyFixtureSelection(pool[0]);
+      }
+    }
+    setActiveTab(tab);
   };
 
   const prepareScreenshotForOcr = (dataUrl) =>
@@ -1316,7 +1344,7 @@ export default function App() {
         isLight={isLight}
         mutedText={mutedText}
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={handleSelectTab}
         isAdmin={isAdmin}
         isRegisteredUser={isRegisteredUser}
         currentUser={currentUser}
@@ -1874,6 +1902,8 @@ export default function App() {
                 mutedText={mutedText}
                 unplayedFixtures={unplayedFixtures}
                 currentUser={currentUser}
+                isAdmin={isAdmin}
+                fixtureLocked={subFixtureLocked}
                 getMember={getMember}
                 subHomeId={subHomeId}
                 subAwayId={subAwayId}
@@ -1893,7 +1923,10 @@ export default function App() {
                 onProofFileChange={handleProofFileChange}
                 onAutoDetectOCR={handleAutoDetectOCR}
                 onSubmitMatch={handleSubmitMatch}
-                onBack={() => setActiveTab('dashboard')}
+                onBack={() => {
+                  setSubFixtureLocked(false);
+                  setActiveTab('dashboard');
+                }}
               />
             ) : (
               <div className={`max-w-lg mx-auto p-6 rounded-2xl border text-center space-y-4 ${surfaceBg}`}>
