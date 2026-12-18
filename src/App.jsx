@@ -424,18 +424,7 @@ const AWARDS_LIST = [
   { icon: '🤝', en: 'Fair Play Award', es: 'Juego Limpio', descEn: 'Zero disputes & zero no-shows', descEs: 'Cero disputas y cero inasistencias' },
 ];
 
-const getFlag = (country) => {
-  const code = country === 'US' ? 'us' : 'sv';
-  const label = country === 'US' ? 'USA' : 'El Salvador';
-  return (
-    <img
-      src={`https://flagcdn.com/w40/${code}.png`}
-      alt={label}
-      title={label}
-      className="inline-block w-4 h-3 rounded-[2px] object-cover align-middle shrink-0"
-    />
-  );
-};
+const getFlag = (country) => (country === 'US' ? '🇺🇸' : '🇸🇻');
 
 const loadState = (key, fallback) => {
   try {
@@ -605,7 +594,7 @@ export default function App() {
   const [subAwayScore, setSubAwayScore] = useState(0);
   const [subGw, setSubGw] = useState(1);
   const [subProofFile, setSubProofFile] = useState(null);
-
+  const [subProofLink, setSubProofLink] = useState('');
   const showToast = (msg) => {
     setToast(msg);
     setTimeout(() => setToast(''), 3200);
@@ -741,6 +730,18 @@ export default function App() {
     currentUser?.role === 'admin' && (!supabase || authUser)
   );
 
+  // Active league derived early so the fixture filter effect can reference it safely
+  const activeLeague = leagues.find((l) => l.id === activeLeagueId) || leagues[0];
+
+  // Default Upcoming Fixtures filter to the logged-in player (reset to 'all' on sign-out)
+  useEffect(() => {
+    if (currentUser?.id && activeLeague?.memberIds?.includes(currentUser.id)) {
+      setFixturePlayerFilter(currentUser.id);
+    } else if (!authUser) {
+      setFixturePlayerFilter('all');
+    }
+  }, [currentUser?.id, authUser, activeLeague?.id]);
+
   const requireAuth = (actionName) => {
     if (!supabase) return true;
     if (!authUser) {
@@ -872,7 +873,6 @@ export default function App() {
   const mutedText = isLight ? 'text-slate-500' : 'text-slate-400';
 
   const getMember = (id) => members.find((m) => m.id === id);
-  const activeLeague = leagues.find((l) => l.id === activeLeagueId) || leagues[0];
   const managedLeague = leagues.find((l) => l.id === manageLeagueId) || null;
   const inviteLeague = leagues.find((l) => l.id === inviteLeagueId) || null;
   const inspectedPlayer = inspectPlayerId ? getMember(inspectPlayerId) : null;
@@ -1220,7 +1220,36 @@ export default function App() {
       return;
     }
 
-    let proofUrl = '';
+    // Prevent submitting the same match twice (pending or approved, either home/away order)
+    const gwNum = Number(subGw) || 1;
+    const duplicate = matches.find(
+      (m) =>
+        m.leagueId === activeLeague.id &&
+        Number(m.gw) === gwNum &&
+        ((m.homeId === subHomeId && m.awayId === subAwayId) ||
+          (m.homeId === subAwayId && m.awayId === subHomeId))
+    );
+    if (duplicate) {
+      showToast(
+        lang === 'es'
+          ? `Este partido (GW ${gwNum}) ya fue enviado (${duplicate.status.toUpperCase()}).`
+          : `This match (GW ${gwNum}) has already been submitted (${duplicate.status.toUpperCase()}).`
+      );
+      return;
+    }
+
+    // Require at least a photo/video upload OR a stream/video link as proof
+    const trimmedLink = subProofLink.trim();
+    if (!subProofFile && !trimmedLink) {
+      showToast(
+        lang === 'es'
+          ? 'Se requiere evidencia: sube una foto/video o agrega un enlace de stream.'
+          : 'Proof is required: upload a photo/video or provide a stream video link.'
+      );
+      return;
+    }
+
+    let proofUrl = trimmedLink;
     if (supabase && subProofFile) {
       const filePath = `${activeLeague.id}/${Date.now()}_${subProofFile.name}`;
       const { error: upErr } = await supabase.storage
@@ -1228,7 +1257,7 @@ export default function App() {
         .upload(filePath, subProofFile, { upsert: false });
       if (!upErr) {
         const { data: pub } = supabase.storage.from('match-proofs').getPublicUrl(filePath);
-        proofUrl = pub?.publicUrl || '';
+        proofUrl = pub?.publicUrl || trimmedLink;
       }
     }
 
@@ -1239,7 +1268,7 @@ export default function App() {
       awayId: subAwayId,
       homeScore: Number(subHomeScore),
       awayScore: Number(subAwayScore),
-      gw: Number(subGw) || 1,
+      gw: gwNum,
       date: new Date().toISOString().slice(0, 10),
       status: activeLeague.twoPartyVerify ? 'pending' : 'approved',
       submittedBy: currentUser?.gamertag || authUser?.email || 'Player',
@@ -1248,6 +1277,7 @@ export default function App() {
 
     setMatches((prev) => [newMatch, ...prev]);
     setSubProofFile(null);
+    setSubProofLink('');
     setActiveTab('dashboard');
 
     if (supabase) {
@@ -1795,26 +1825,47 @@ export default function App() {
                 <p className={`text-xs ${mutedText}`}>{lang === 'es' ? 'No hay partidos programados.' : 'No scheduled fixtures for this filter.'}</p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {filteredFixtures.map((fx) => (
-                    <div key={fx.id} className={`p-3.5 rounded-xl border flex items-center justify-between gap-2 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'}`}>
-                      <div>
-                        <p className="text-sm font-bold">{getMember(fx.homeId)?.gamertag} <span className={mutedText}>vs</span> {getMember(fx.awayId)?.gamertag}</p>
-                        <p className={`text-[11px] ${mutedText}`}>GW {fx.gw} • {fx.date}</p>
+                  {filteredFixtures.map((fx) => {
+                    const submittedMatch = matches.find(
+                      (m) =>
+                        m.leagueId === activeLeague?.id &&
+                        Number(m.gw) === Number(fx.gw) &&
+                        ((m.homeId === fx.homeId && m.awayId === fx.awayId) ||
+                          (m.homeId === fx.awayId && m.awayId === fx.homeId))
+                    );
+                    return (
+                      <div key={fx.id} className={`p-3.5 rounded-xl border flex items-center justify-between gap-2 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'}`}>
+                        <div>
+                          <p className="text-sm font-bold">{getMember(fx.homeId)?.gamertag} <span className={mutedText}>vs</span> {getMember(fx.awayId)?.gamertag}</p>
+                          <p className={`text-[11px] ${mutedText}`}>{lang === 'es' ? `Jornada ${fx.gw}` : `Matchday ${fx.gw}`} • {fx.date}</p>
+                        </div>
+                        {submittedMatch ? (
+                          <span className={`px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase ${
+                            submittedMatch.status === 'approved'
+                              ? 'bg-emerald-500/15 text-emerald-400'
+                              : 'bg-amber-500/15 text-amber-400'
+                          }`}>
+                            {submittedMatch.status === 'approved'
+                              ? `${submittedMatch.homeScore}-${submittedMatch.awayScore}`
+                              : (lang === 'es' ? 'Pendiente' : 'Pending')}
+                          </span>
+                        ) : (
+                          <button
+                            onClick={() => {
+                              if (!requireAuth('submit a score')) return;
+                              setSubHomeId(fx.homeId);
+                              setSubAwayId(fx.awayId);
+                              setSubGw(fx.gw);
+                              setActiveTab('submit');
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white text-xs font-bold"
+                          >
+                            {lang === 'es' ? 'Enviar' : 'Submit'}
+                          </button>
+                        )}
                       </div>
-                      <button
-                        onClick={() => {
-                          if (!requireAuth('submit a score')) return;
-                          setSubHomeId(fx.homeId);
-                          setSubAwayId(fx.awayId);
-                          setSubGw(fx.gw);
-                          setActiveTab('submit');
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white text-xs font-bold"
-                      >
-                        Submit
-                      </button>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1900,18 +1951,22 @@ export default function App() {
           <div className={`max-w-2xl p-6 rounded-2xl border space-y-5 ${surfaceBg}`}>
             <div>
               <h3 className="text-lg font-black">{lang === 'es' ? 'Subir Resultado del Partido' : 'Submit Match Result & Proof'}</h3>
-              <p className={`text-xs ${mutedText}`}>{lang === 'es' ? 'Ingresa el marcador y adjunta una captura.' : 'Enter the final score and upload a screenshot proof.'}</p>
+              <p className={`text-xs ${mutedText}`}>
+                {lang === 'es'
+                  ? 'Ingresa el marcador final y adjunta una foto, video o enlace de transmisión como evidencia.'
+                  : 'Enter the final score and provide a photo, video, or stream link as proof.'}
+              </p>
             </div>
             <form onSubmit={handleSubmitMatch} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold mb-1">Home Player</label>
+                  <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Jugador Local' : 'Home Player'}</label>
                   <select value={subHomeId} onChange={(e) => setSubHomeId(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
                     {activeLeagueMembers.map((m) => <option key={m.id} value={m.id}>{m.gamertag}</option>)}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">Away Player</label>
+                  <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Jugador Visitante' : 'Away Player'}</label>
                   <select value={subAwayId} onChange={(e) => setSubAwayId(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
                     {activeLeagueMembers.map((m) => <option key={m.id} value={m.id}>{m.gamertag}</option>)}
                   </select>
@@ -1919,21 +1974,52 @@ export default function App() {
               </div>
               <div className="grid grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-bold mb-1">Home Score</label>
+                  <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Goles Local' : 'Home Score'}</label>
                   <input type="number" min="0" value={subHomeScore} onChange={(e) => setSubHomeScore(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm font-bold text-center ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">Away Score</label>
+                  <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Goles Visitante' : 'Away Score'}</label>
                   <input type="number" min="0" value={subAwayScore} onChange={(e) => setSubAwayScore(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm font-bold text-center ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">GW</label>
+                  <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Jornada (GW)' : 'Matchday (GW)'}</label>
                   <input type="number" min="1" value={subGw} onChange={(e) => setSubGw(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm font-bold text-center ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
                 </div>
               </div>
-              <div>
-                <label className="block text-xs font-bold mb-1">Proof Screenshot</label>
-                <input type="file" accept="image/*,video/mp4" onChange={(e) => setSubProofFile(e.target.files?.[0] || null)} className="w-full text-xs" />
+              <div className={`p-4 rounded-xl border border-dashed space-y-3 ${isLight ? 'border-slate-300 bg-slate-50' : 'border-rose-500/40 bg-rose-500/5'}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold flex items-center gap-1.5">
+                    <Upload className="w-3.5 h-3.5 text-rose-400" />
+                    {lang === 'es' ? 'Evidencia del Partido (Foto / Video)' : 'Proof Upload (Photo / Video)'}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-400 text-[10px] font-bold uppercase">
+                    {lang === 'es' ? 'Requerido' : 'Required'}
+                  </span>
+                </div>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,video/mp4"
+                  onChange={(e) => setSubProofFile(e.target.files?.[0] || null)}
+                  className="w-full text-xs"
+                />
+                <p className={`text-[11px] ${mutedText}`}>
+                  {lang === 'es'
+                    ? 'Soporta JPG, PNG, WebP o MP4.'
+                    : 'Supports JPG, PNG, WebP, or MP4.'}
+                  {subProofFile ? ` • ${subProofFile.name}` : ''}
+                </p>
+                <div className="pt-2 border-t border-slate-800/40">
+                  <label className="block text-xs font-bold mb-1">
+                    {lang === 'es' ? 'O pega un enlace de video / stream (Twitch, YouTube, Clip)' : 'Or paste a stream / video link (Twitch, YouTube, Clip)'}
+                  </label>
+                  <input
+                    type="url"
+                    value={subProofLink}
+                    onChange={(e) => setSubProofLink(e.target.value)}
+                    placeholder="https://www.twitch.tv/videos/... or https://youtu.be/..."
+                    className={`w-full px-3 py-2 rounded-xl border text-xs ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
+                  />
+                </div>
               </div>
               <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm">
                 {lang === 'es' ? 'Enviar Resultado' : 'Submit Result'}
