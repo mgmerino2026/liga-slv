@@ -1710,7 +1710,23 @@ export default function App() {
               </button>
             )}
             <button
-              onClick={() => { if (requireAuth('submit a result')) setActiveTab('submit'); }}
+              onClick={() => {
+                if (!requireAuth('submit a result')) return;
+                const nextFx = myNextFixture || unplayedFixtures[0] || null;
+                if (nextFx) {
+                  setSubHomeId(nextFx.homeId);
+                  setSubAwayId(nextFx.awayId);
+                  setSubGw(nextFx.gw);
+                  setSubHomeScore(0);
+                  setSubAwayScore(0);
+                  setSubProofFile(null);
+                  setSubProofLink('');
+                  setSubLockedFromFixture(true);
+                } else {
+                  setSubLockedFromFixture(false);
+                }
+                setActiveTab('submit');
+              }}
               className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
             >
               <Upload className="w-4 h-4" />
@@ -2096,60 +2112,45 @@ export default function App() {
                     : 'Enter the final score and provide a photo, video, or stream link as proof.'}
                 </p>
               </div>
-              {subLockedFromFixture && (
-                <button
-                  type="button"
-                  onClick={() => { setSubLockedFromFixture(false); setActiveTab('dashboard'); }}
-                  className={`px-3 py-1.5 rounded-lg border text-xs font-bold shrink-0 ${isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-700 hover:bg-slate-800'}`}
-                >
-                  {lang === 'es' ? 'Cambiar Partido' : 'Back to Fixtures'}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => { setSubLockedFromFixture(false); setActiveTab('dashboard'); }}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-bold shrink-0 ${isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-700 hover:bg-slate-800'}`}
+              >
+                {lang === 'es' ? 'Volver a Partidos' : 'Back to Fixtures'}
+              </button>
             </div>
-            <form onSubmit={handleSubmitMatch} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Jugador Local' : 'Home Player'}</label>
-                  <select
-                    disabled={subLockedFromFixture}
-                    value={subHomeId}
-                    onChange={(e) => setSubHomeId(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-xl border text-sm disabled:opacity-60 disabled:cursor-not-allowed ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                  >
-                    {activeLeagueMembers.map((m) => <option key={m.id} value={m.id}>{m.gamertag}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Jugador Visitante' : 'Away Player'}</label>
-                  <select
-                    disabled={subLockedFromFixture}
-                    value={subAwayId}
-                    onChange={(e) => setSubAwayId(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-xl border text-sm disabled:opacity-60 disabled:cursor-not-allowed ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                  >
-                    {activeLeagueMembers.map((m) => <option key={m.id} value={m.id}>{m.gamertag}</option>)}
-                  </select>
-                </div>
+            {unplayedFixtures.length === 0 ? (
+              <div className={`p-5 rounded-xl border text-center text-sm ${isLight ? 'border-slate-200 bg-slate-50 text-slate-600' : 'border-slate-800 bg-slate-950/60 text-slate-400'}`}>
+                {lang === 'es'
+                  ? 'No hay partidos pendientes por enviar en esta liga.'
+                  : 'There are no unplayed fixtures left to submit in this league.'}
               </div>
-              <div className="grid grid-cols-3 gap-4">
+            ) : (
+            <form onSubmit={handleSubmitMatch} className="space-y-4">
+              {/* Locked Fixture Summary (Home, Away, Matchday cannot be manually edited) */}
+              <div className={`p-4 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-950/60'}`}>
+                <div className="text-sm font-black">
+                  <span>{getMember(subHomeId)?.gamertag || 'Home'}</span>
+                  <span className={`mx-2 font-semibold ${mutedText}`}>vs</span>
+                  <span>{getMember(subAwayId)?.gamertag || 'Away'}</span>
+                </div>
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-400 text-xs font-bold">
+                  {lang === 'es' ? `Jornada ${subGw}` : `Matchday ${subGw}`}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Goles Local' : 'Home Score'}</label>
+                  <label className="block text-xs font-bold mb-1">
+                    {lang === 'es' ? `Goles ${getMember(subHomeId)?.gamertag || 'Local'}` : `${getMember(subHomeId)?.gamertag || 'Home'} Score`}
+                  </label>
                   <input type="number" min="0" value={subHomeScore} onChange={(e) => setSubHomeScore(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm font-bold text-center ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Goles Visitante' : 'Away Score'}</label>
+                  <label className="block text-xs font-bold mb-1">
+                    {lang === 'es' ? `Goles ${getMember(subAwayId)?.gamertag || 'Visitante'}` : `${getMember(subAwayId)?.gamertag || 'Away'} Score`}
+                  </label>
                   <input type="number" min="0" value={subAwayScore} onChange={(e) => setSubAwayScore(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm font-bold text-center ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`} />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">{lang === 'es' ? 'Jornada (GW)' : 'Matchday (GW)'}</label>
-                  <input
-                    disabled={subLockedFromFixture}
-                    type="number"
-                    min="1"
-                    value={subGw}
-                    onChange={(e) => setSubGw(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-xl border text-sm font-bold text-center disabled:opacity-60 disabled:cursor-not-allowed ${isLight ? 'bg-white border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                  />
                 </div>
               </div>
 
@@ -2187,6 +2188,7 @@ export default function App() {
                 {lang === 'es' ? 'Enviar Resultado' : 'Submit Result'}
               </button>
             </form>
+            )}
           </div>
         )}
       </main>
