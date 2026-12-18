@@ -1355,7 +1355,6 @@ export default function App() {
     setMembers((prev) => prev.map((m) => (m.id === editProfileId ? { ...m, ...updatedFields } : m)));
     if (supabase) {
       const dbUpdate = {
-        auth_uid: authUser?.id || null,
         display_name: updatedFields.displayName,
         email: updatedFields.email,
         phone: updatedFields.phone,
