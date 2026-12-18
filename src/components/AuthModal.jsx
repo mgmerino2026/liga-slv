@@ -11,37 +11,6 @@ import {
 } from 'lucide-react';
 import Flag from './Flag';
 
-function GoogleMark({ className = 'w-4 h-4' }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-      <path
-        fill="#4285F4"
-        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64Z"
-      />
-      <path
-        fill="#34A853"
-        d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3a7.18 7.18 0 0 1-10.69-3.77H1.4v3.09A12 12 0 0 0 12 24Z"
-      />
-      <path
-        fill="#FBBC05"
-        d="M5.39 14.32a7.2 7.2 0 0 1 0-4.64V6.59H1.4a12 12 0 0 0 0 10.82l3.99-3.09Z"
-      />
-      <path
-        fill="#EA4335"
-        d="M12 4.75c1.76 0 3.35.61 4.6 1.8l3.45-3.45C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.4 6.59l3.99 3.09A7.18 7.18 0 0 1 12 4.75Z"
-      />
-    </svg>
-  );
-}
-
-function DiscordMark({ className = 'w-4 h-4' }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
-      <path d="M20.32 4.37a19.8 19.8 0 0 0-4.89-1.52.07.07 0 0 0-.08.04c-.21.38-.45.87-.61 1.25a18.3 18.3 0 0 0-5.48 0c-.17-.39-.41-.87-.62-1.25a.08.08 0 0 0-.08-.04A19.7 19.7 0 0 0 3.67 4.37a.07.07 0 0 0-.03.03C.53 9.05-.32 13.58.1 18.06a.08.08 0 0 0 .03.06 19.9 19.9 0 0 0 5.99 3.03.08.08 0 0 0 .08-.03c.46-.63.87-1.3 1.22-2a.08.08 0 0 0-.04-.11 13.1 13.1 0 0 1-1.87-.89.08.08 0 0 1-.01-.13c.13-.09.25-.19.37-.29a.08.08 0 0 1 .08-.01c3.93 1.79 8.18 1.79 12.06 0a.08.08 0 0 1 .08.01c.12.1.25.2.37.29a.08.08 0 0 1-.01.13c-.6.35-1.22.65-1.87.9a.08.08 0 0 0-.04.1c.36.7.77 1.37 1.22 2a.08.08 0 0 0 .08.03 19.8 19.8 0 0 0 6-3.03.08.08 0 0 0 .03-.06c.5-5.18-.84-9.68-3.55-13.66a.06.06 0 0 0-.03-.03ZM8.02 15.33c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.96 2.42-2.16 2.42Zm7.97 0c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.95 2.42-2.16 2.42Z" />
-    </svg>
-  );
-}
-
 export function AuthModal({
   open,
   lang,
@@ -52,7 +21,6 @@ export function AuthModal({
   onSignIn,
   onSignUp,
   onMagicLink,
-  onOAuthSignIn,
   onClose,
 }) {
   const [mode, setMode] = useState('signin'); // 'signin' | 'signup' | 'magic'
@@ -60,7 +28,6 @@ export function AuthModal({
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [oauthLoading, setOauthLoading] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
 
@@ -71,7 +38,7 @@ export function AuthModal({
     setPassword('');
     setConfirmPassword('');
     if (claimMember) {
-      setMode('signup');
+      setMode('magic');
       if (claimMember.email) {
         setEmail(claimMember.email);
       }
@@ -81,21 +48,6 @@ export function AuthModal({
   }, [open, claimMember]);
 
   if (!open) return null;
-
-  const handleOAuth = async (provider) => {
-    if (!onOAuthSignIn) return;
-    setOauthLoading(provider);
-    setErrorMsg('');
-    setInfoMsg('');
-    try {
-      const err = await onOAuthSignIn(provider);
-      if (err) {
-        setErrorMsg(err);
-      }
-    } finally {
-      setOauthLoading('');
-    }
-  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -268,62 +220,12 @@ export function AuthModal({
                     ? `Reservado para ${claimMember.email}. Inicia sesión con ese correo para vincular tu perfil.`
                     : `Reserved for ${claimMember.email}. Sign in with that email to link this profile.`
                   : lang === 'es'
-                    ? 'Usa Google, Discord, un enlace mágico o crea una contraseña para vincular tu cuenta a este jugador.'
-                    : 'Use Google, Discord, a magic email link, or create a password to link your account to this player.'}
+                    ? 'Usa un enlace mágico o crea una cuenta con correo y contraseña para vincular tu perfil.'
+                    : 'Use a Magic Link or create an Email & Password account to link your player profile.'}
               </p>
             </div>
           </div>
         )}
-
-        {/* OAuth Quick Buttons (Google / Gmail & Discord) */}
-        {onOAuthSignIn && (
-          <div className="space-y-2">
-            <button
-              type="button"
-              disabled={Boolean(oauthLoading) || submitting}
-              onClick={() => handleOAuth('google')}
-              className={`w-full py-2.5 px-4 rounded-xl border text-xs font-bold flex items-center justify-center gap-2.5 transition-colors disabled:opacity-50 ${
-                isLight
-                  ? 'bg-white hover:bg-slate-50 border-slate-300 text-slate-900'
-                  : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-100'
-              }`}
-            >
-              <GoogleMark className="w-4 h-4 shrink-0" />
-              {oauthLoading === 'google'
-                ? lang === 'es'
-                  ? 'Conectando con Google...'
-                  : 'Connecting to Google...'
-                : lang === 'es'
-                  ? 'Continuar con Google (Gmail)'
-                  : 'Continue with Google (Gmail)'}
-            </button>
-
-            <button
-              type="button"
-              disabled={Boolean(oauthLoading) || submitting}
-              onClick={() => handleOAuth('discord')}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#5865F2] hover:bg-[#4752C4] text-white text-xs font-bold flex items-center justify-center gap-2.5 transition-colors disabled:opacity-50"
-            >
-              <DiscordMark className="w-4 h-4 shrink-0" />
-              {oauthLoading === 'discord'
-                ? lang === 'es'
-                  ? 'Conectando con Discord...'
-                  : 'Connecting to Discord...'
-                : lang === 'es'
-                  ? 'Continuar con Discord'
-                  : 'Continue with Discord'}
-            </button>
-          </div>
-        )}
-
-        {/* Divider */}
-        <div className="flex items-center gap-3">
-          <div className={`h-px flex-1 ${isLight ? 'bg-slate-200' : 'bg-slate-800'}`} />
-          <span className={`text-[10px] font-bold uppercase tracking-wider ${mutedText}`}>
-            {lang === 'es' ? 'o con correo' : 'or with email'}
-          </span>
-          <div className={`h-px flex-1 ${isLight ? 'bg-slate-200' : 'bg-slate-800'}`} />
-        </div>
 
         {/* Mode Switcher: Sign In / Create Account / Magic Link */}
         <div
@@ -466,7 +368,7 @@ export function AuthModal({
             </button>
             <button
               type="submit"
-              disabled={submitting || Boolean(oauthLoading)}
+              disabled={submitting}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold"
             >
               {mode === 'signup' ? (

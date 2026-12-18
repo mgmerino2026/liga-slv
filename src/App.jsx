@@ -59,7 +59,6 @@ import {
   saveLeagueSettings,
   signInWithSupabaseEmail,
   signInWithSupabaseMagicLink,
-  signInWithSupabaseOAuth,
   signOutSupabase,
   signUpWithSupabaseEmail,
   submitMatchResult,
@@ -777,18 +776,6 @@ export default function App() {
       return { error: formatSupabaseError(error, lang) };
     }
     return { ok: true };
-  };
-
-  const handleSupabaseOAuth = async (provider) => {
-    if (pendingClaimRef.current) {
-      writePendingClaimId(pendingClaimRef.current);
-    }
-    const redirectTo = buildAuthRedirectUrl(pendingClaimRef.current);
-    const { error } = await signInWithSupabaseOAuth(provider, { redirectTo });
-    if (error) {
-      return formatSupabaseError(error, lang);
-    }
-    return '';
   };
 
   const handleSignOut = async () => {
@@ -2942,7 +2929,6 @@ export default function App() {
         onSignIn={handleSupabaseSignIn}
         onSignUp={handleSupabaseSignUp}
         onMagicLink={handleSupabaseMagicLink}
-        onOAuthSignIn={handleSupabaseOAuth}
         onClose={() => {
           setShowAuthModal(false);
         }}

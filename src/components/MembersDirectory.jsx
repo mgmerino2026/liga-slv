@@ -841,8 +841,8 @@ export function MembersDirectory({
 
                 <p className={`text-[10px] leading-snug ${mutedText}`}>
                   {lang === 'es'
-                    ? 'Si agregas el correo del jugador (Gmail o Discord), su cuenta se vinculará automáticamente cuando inicie sesión o abra su enlace de reclamo.'
-                    : 'Adding the player’s email (Gmail or Discord email) reserves this profile for them and auto-links their account as soon as they sign in or open their claim link.'}
+                    ? 'Si agregas el correo del jugador, su cuenta se vinculará automáticamente cuando inicie sesión con su correo o enlace mágico.'
+                    : 'Adding the player’s email reserves this profile for them and auto-links their account as soon as they sign in with Email or a Magic Link.'}
                 </p>
 
                 {isAdmin && !editingMember.isNew && (
@@ -868,8 +868,8 @@ export function MembersDirectory({
                           const claimUrl = buildClaimLink(editingMember.id);
                           const msg =
                             lang === 'es'
-                              ? `¡Hola ${editingMember.gamertag}! Usa este enlace para reclamar tu perfil en ${leagueName} con Google, Discord o tu correo: ${claimUrl}`
-                              : `Hey ${editingMember.gamertag}! Tap this link to claim your ${leagueName} profile using Google, Discord, or Email: ${claimUrl}`;
+                              ? `¡Hola ${editingMember.gamertag}! Usa este enlace para reclamar tu perfil en ${leagueName} con tu correo o enlace mágico: ${claimUrl}`
+                              : `Hey ${editingMember.gamertag}! Tap this link to claim your ${leagueName} profile using your Email or a Magic Link: ${claimUrl}`;
                           const waUrl = buildWhatsAppUrl(normalizeE164Phone(draft.phone), msg);
                           if (!waUrl) return null;
                           return (

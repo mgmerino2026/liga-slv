@@ -1587,8 +1587,8 @@ export function AdminControls({
                   <div className="space-y-2">
                     <p className={`text-xs font-bold ${mutedText}`}>
                       {lang === 'es'
-                        ? 'Enlaces directos para reclamar perfil (el jugador inicia sesión con Google, Discord o correo):'
-                        : 'Direct player claim links (player signs in with Google, Discord, or Email to link their profile):'}
+                        ? 'Enlaces directos para reclamar perfil (el jugador inicia sesión con su correo o enlace mágico):'
+                        : 'Direct player claim links (player signs in with Email or a Magic Link to link their profile):'}
                     </p>
                     {members.filter((m) => m.id !== 'm0').map((m) => {
                       const claimUrl = `${shareOrigin}/?join=${modalLeague.id}&claim=${m.id}`;
