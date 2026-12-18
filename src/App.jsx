@@ -790,6 +790,8 @@ export default function App() {
           );
         }
       }
+    } catch (err) {
+      setAuthError(err?.message || 'Unexpected authentication error. Check browser console.');
     } finally {
       setAuthLoading(false);
     }
@@ -1959,6 +1961,11 @@ export default function App() {
               </h3>
               <button type="button" onClick={() => setShowAuthModal(false)} className="p-1.5 rounded-lg hover:bg-slate-800"><X className="w-5 h-5" /></button>
             </div>
+            <p className={`text-[11px] font-bold px-2.5 py-1.5 rounded-lg ${supabase ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'}`}>
+              {supabase
+                ? 'Supabase: Connected'
+                : 'Supabase: NOT Connected (Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY)'}
+            </p>
             {authError && <p className="text-xs font-semibold text-rose-400 bg-rose-500/10 p-2.5 rounded-lg">{authError}</p>}
             {authMode === 'signup' && (
               <div>
