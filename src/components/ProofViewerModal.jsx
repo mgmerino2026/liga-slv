@@ -13,7 +13,9 @@ import {
   X,
 } from 'lucide-react';
 import Flag from './Flag';
+import WhatsAppIcon from './WhatsAppIcon';
 import { detectLocalTimezone, formatDateTimeInTimezone } from '../lib/timezones';
+import { buildMatchResultWhatsAppText, buildWhatsAppShareUrl } from '../lib/whatsapp';
 
 function extractYouTubeId(rawUrl) {
   try {
@@ -75,6 +77,48 @@ export function ProofViewerModal({
 
   const homeMember = getMember(match.homeId);
   const awayMember = getMember(match.awayId);
+
+  const shareMessage = buildMatchResultWhatsAppText({
+    leagueName: leagueName || 'Liga Salvadoreña',
+    gw: match.gw,
+    homePlayer: homeMember?.gamertag || match.homeId,
+    awayPlayer: awayMember?.gamertag || match.awayId,
+    homeScore: match.homeScore,
+    awayScore: match.awayScore,
+    date: match.date || '',
+    proofUrl: isHttpLink ? url : '',
+    lang,
+  });
+  const whatsAppShareUrl = buildWhatsAppShareUrl(shareMessage);
+
+  const handleShareToWhatsApp = async (e) => {
+    // On mobile browsers that support sharing image files natively, attach the match screenshot too
+    if (
+      isImage &&
+      url.startsWith('data:image/') &&
+      typeof navigator !== 'undefined' &&
+      typeof navigator.share === 'function' &&
+      typeof navigator.canShare === 'function'
+    ) {
+      try {
+        const res = await fetch(url);
+        const blob = await res.blob();
+        const ext = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : 'jpg';
+        const file = new File([blob], `match-gw${match.gw || 1}.${ext}`, {
+          type: blob.type || 'image/jpeg',
+        });
+        if (navigator.canShare({ files: [file] })) {
+          e.preventDefault();
+          await navigator.share({
+            text: shareMessage,
+            files: [file],
+          });
+        }
+      } catch {
+        // Fall through to standard WhatsApp link if user cancels or browser blocks
+      }
+    }
+  };
 
   const currentIndex = Array.isArray(matchList)
     ? matchList.findIndex((item) => item.id === match.id)
@@ -254,6 +298,16 @@ export function ProofViewerModal({
         {/* Footer Actions */}
         <div className="px-5 py-3.5 border-t border-slate-800/40 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={whatsAppShareUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={handleShareToWhatsApp}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-slate-950 text-xs font-extrabold transition-colors"
+            >
+              <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
+              {lang === 'es' ? 'Compartir en WhatsApp' : 'Share to WhatsApp'}
+            </a>
             {isHttpLink && (
               <a
                 href={url}

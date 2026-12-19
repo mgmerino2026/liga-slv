@@ -7,6 +7,7 @@ import {
   MapPin,
   Repeat,
   Search,
+  Send,
   Shield,
   Sparkles,
   Table2,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import Flag from './Flag';
 import { INITIAL_LEAGUE } from '../data/seed';
+import { sendDiscordTestMessage } from '../lib/discord';
 import { formatLeagueFormatSummary } from '../lib/stats';
 import {
   createLeagueRecord,
@@ -236,6 +238,7 @@ export function AdminControls({
   const [confirmDeleteLeagueId, setConfirmDeleteLeagueId] = useState(null);
   const [modalLeagueId, setModalLeagueId] = useState(null);
   const [settingsDraft, setSettingsDraft] = useState(null);
+  const [testingDiscord, setTestingDiscord] = useState(false);
 
   // Create New League Form State
   const [newLeagueName, setNewLeagueName] = useState('');
@@ -1062,15 +1065,72 @@ export function AdminControls({
                 isLight={isLight}
                 mutedText={mutedText}
               />
-              <div>
-                <label className={`block font-bold mb-1 ${mutedText}`}>Discord Webhook URL</label>
-                <input
-                  type="url"
-                  placeholder="https://discord.com/api/webhooks/..."
-                  value={activeDraft.discordWebhook || ''}
-                  onChange={(e) => setSettingsDraft((prev) => ({ ...(prev || activeDraft), discordWebhook: e.target.value }))}
-                  className={`w-full px-3 py-2 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                />
+              <div className="space-y-1.5">
+                <label className={`block font-bold ${mutedText}`}>Discord Webhook URL</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="url"
+                    placeholder="https://discord.com/api/webhooks/..."
+                    value={activeDraft.discordWebhook || ''}
+                    onChange={(e) => setSettingsDraft((prev) => ({ ...(prev || activeDraft), discordWebhook: e.target.value }))}
+                    className={`flex-1 min-w-0 px-3 py-2 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'}`}
+                  />
+                  <button
+                    type="button"
+                    disabled={testingDiscord || !String(activeDraft.discordWebhook || '').trim()}
+                    onClick={async () => {
+                      const check = sanitizeDiscordWebhook(activeDraft.discordWebhook);
+                      if (!check.valid || !check.value) {
+                        showToast(
+                          lang === 'es'
+                            ? 'URL de Discord Webhook inválida (usa https://discord.com/api/webhooks/...).'
+                            : 'Invalid Discord Webhook URL (use https://discord.com/api/webhooks/...).'
+                        );
+                        return;
+                      }
+                      setTestingDiscord(true);
+                      try {
+                        const res = await sendDiscordTestMessage({
+                          webhookUrl: check.value,
+                          leagueName: activeDraft.name || modalLeague.name,
+                          season: activeDraft.season || modalLeague.season,
+                          lang,
+                        });
+                        if (res.ok) {
+                          showToast(
+                            lang === 'es'
+                              ? '¡Mensaje de prueba enviado a Discord!'
+                              : 'Test message posted to Discord!'
+                          );
+                        } else {
+                          showToast(
+                            res.error ||
+                              (lang === 'es'
+                                ? 'No se pudo enviar la prueba a Discord.'
+                                : 'Could not send test to Discord.')
+                          );
+                        }
+                      } finally {
+                        setTestingDiscord(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-[11px] font-bold whitespace-nowrap transition-colors"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {testingDiscord
+                      ? lang === 'es'
+                        ? 'Probando...'
+                        : 'Testing...'
+                      : lang === 'es'
+                        ? 'Probar'
+                        : 'Test'}
+                  </button>
+                </div>
+                <p className={`text-[10px] leading-relaxed ${mutedText}`}>
+                  {lang === 'es'
+                    ? 'Cada partido y captura que suban los jugadores se publicará automáticamente en este canal de Discord con el ganador y perdedor.'
+                    : 'Every uploaded game and screenshot will automatically post to this Discord channel with who won and lost.'}
+                </p>
               </div>
               <div className="flex flex-col gap-2 pt-1">
                 <label className="flex items-center gap-2 font-bold cursor-pointer">

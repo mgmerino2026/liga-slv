@@ -84,6 +84,7 @@ import {
   persistTheme,
   readSavedTheme,
 } from './lib/themes';
+import { notifyDiscordMatchResult } from './lib/discord';
 
 const AI_OCR_OVERRIDES_KEY = 'liga_slv_ai_ocr_overrides';
 
@@ -1967,6 +1968,35 @@ export default function App() {
         setMatches((prev) =>
           prev.map((mt) => (mt.id === newMatch2.id ? { ...mt, ...data2 } : mt))
         );
+      }
+    }
+
+    // Fire-and-forget Discord webhook broadcast with uploaded picture & winner/loser
+    if (league?.discordWebhook) {
+      const dispatchToDiscord = (mt) => {
+        const homeMember = getMember(mt.homeId);
+        const awayMember = getMember(mt.awayId);
+        void notifyDiscordMatchResult({
+          webhookUrl: league.discordWebhook,
+          leagueName: league.name,
+          season: league.season,
+          gw: mt.gw,
+          homePlayer: homeMember?.gamertag || mt.homeId,
+          awayPlayer: awayMember?.gamertag || mt.awayId,
+          homeClub: league.teamNames?.[mt.homeId] || '',
+          awayClub: league.teamNames?.[mt.awayId] || '',
+          homeScore: mt.homeScore,
+          awayScore: mt.awayScore,
+          status: mt.status,
+          submittedBy: mt.submittedBy,
+          proofUrl: mt.proofUrl,
+          date: mt.date,
+          lang,
+        });
+      };
+      dispatchToDiscord(newMatch);
+      if (newMatch2) {
+        dispatchToDiscord(newMatch2);
       }
     }
 

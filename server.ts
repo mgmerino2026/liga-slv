@@ -11,6 +11,7 @@ dotenv.config();
 import { analyzeMatchScreenshot } from './server/geminiOcr.js';
 import { extractClientIp } from './server/clientIp.js';
 import { getEaTeamSquad, getEaTeamsCatalog } from './server/eaTeams.js';
+import { postMatchToDiscord } from './server/discordWebhook.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -45,6 +46,12 @@ async function startServer() {
       awayClub,
       game,
     });
+    res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/discord-notify', async (req, res) => {
+    const result = await postMatchToDiscord(req.body || {});
+    res.setHeader('Cache-Control', 'no-store');
     res.status(result.status).json(result.body);
   });
 

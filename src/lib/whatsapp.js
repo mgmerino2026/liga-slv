@@ -33,3 +33,53 @@ export function buildLeagueWhatsAppMessage({
     ? `¡Hola${namePart}! Te escribo desde ${leagueName}.`
     : `Hey${namePart}! Messaging you from ${leagueName}.`;
 }
+
+export function buildWhatsAppShareUrl(text = '') {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return 'https://wa.me/';
+  return `https://wa.me/?text=${encodeURIComponent(trimmed)}`;
+}
+
+export function buildMatchResultWhatsAppText({
+  leagueName = 'Liga Salvadoreña',
+  gw = 1,
+  homePlayer = 'Home',
+  awayPlayer = 'Away',
+  homeScore = 0,
+  awayScore = 0,
+  date = '',
+  proofUrl = '',
+  lang = 'es',
+} = {}) {
+  const hs = Number(homeScore) || 0;
+  const as = Number(awayScore) || 0;
+  const isEs = lang === 'es';
+
+  let outcomeLine;
+  if (hs > as) {
+    outcomeLine = isEs
+      ? `🏆 Ganador: ${homePlayer} | ❌ Perdedor: ${awayPlayer}`
+      : `🏆 Winner: ${homePlayer} | ❌ Loser: ${awayPlayer}`;
+  } else if (as > hs) {
+    outcomeLine = isEs
+      ? `🏆 Ganador: ${awayPlayer} | ❌ Perdedor: ${homePlayer}`
+      : `🏆 Winner: ${awayPlayer} | ❌ Loser: ${homePlayer}`;
+  } else {
+    outcomeLine = isEs ? `🤝 Empate` : `🤝 Draw`;
+  }
+
+  const lines = [
+    `⚽ *${leagueName}* (${isEs ? `Jornada ${gw}` : `Matchday ${gw}`}${date ? ` · ${date}` : ''})`,
+    `*${homePlayer} ${hs} - ${as} ${awayPlayer}*`,
+    outcomeLine,
+  ];
+
+  const safeHttpLink = /^https?:\/\//i.test(String(proofUrl || '').trim())
+    ? String(proofUrl).trim()
+    : '';
+  if (safeHttpLink) {
+    lines.push(`${isEs ? '📸 Prueba:' : '📸 Proof:'} ${safeHttpLink}`);
+  }
+
+  return lines.join('\n');
+}

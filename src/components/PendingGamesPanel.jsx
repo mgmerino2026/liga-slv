@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -9,6 +9,7 @@ import {
   Clock,
   ExternalLink,
   Pencil,
+  Search,
   Shield,
   Upload,
   X,
@@ -58,6 +59,7 @@ export function PendingGamesPanel({
   onOpenScheduleFixture,
 }) {
   const [scope, setScope] = useState('mine');
+  const [searchQuery, setSearchQuery] = useState('');
   const [panelCollapsed, setPanelCollapsed] = useState(false);
   const [collapsedSections, setCollapsedSections] = useState({
     confirm: false,
@@ -69,6 +71,40 @@ export function PendingGamesPanel({
   const toggleSection = (key) => {
     setCollapsedSections((prev) => ({ ...prev, [key]: !prev[key] }));
   };
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const queryTokens = useMemo(
+    () => normalizedQuery.split(/\s+/).filter(Boolean),
+    [normalizedQuery]
+  );
+
+  const matchesSearch = useCallback(
+    (item) => {
+      if (queryTokens.length === 0) return true;
+      const home = getMember(item.homeId);
+      const away = getMember(item.awayId);
+      const haystack = [
+        home?.gamertag,
+        home?.displayName,
+        home?.firstName,
+        home?.lastName,
+        away?.gamertag,
+        away?.displayName,
+        away?.firstName,
+        away?.lastName,
+        item.submittedBy,
+        item.date,
+        item.gw != null
+          ? `gw${item.gw} gw ${item.gw} j${item.gw} jornada ${item.gw} matchday ${item.gw}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return queryTokens.every((token) => haystack.includes(token));
+    },
+    [queryTokens, getMember]
+  );
 
   const myPendingMatches = useMemo(() => {
     if (!currentUser) return [];
@@ -94,8 +130,32 @@ export function PendingGamesPanel({
     return myPendingMatches.filter((mt) => mt.submittedBy === currentUser.gamertag);
   }, [myPendingMatches, currentUser]);
 
+  const filteredNeedsMyConfirmation = useMemo(
+    () => needsMyConfirmation.filter(matchesSearch),
+    [needsMyConfirmation, matchesSearch]
+  );
+
+  const filteredSubmittedByMe = useMemo(
+    () => submittedByMe.filter(matchesSearch),
+    [submittedByMe, matchesSearch]
+  );
+
+  const filteredMyUnplayedFixtures = useMemo(
+    () => myUnplayedFixtures.filter(matchesSearch),
+    [myUnplayedFixtures, matchesSearch]
+  );
+
+  const filteredAllPendingMatches = useMemo(
+    () => pendingMatches.filter(matchesSearch),
+    [pendingMatches, matchesSearch]
+  );
+
   const showAllLeague = scope === 'all';
   const totalMyPending = myPendingMatches.length + myUnplayedFixtures.length;
+  const filteredMyTotal =
+    filteredNeedsMyConfirmation.length +
+    filteredSubmittedByMe.length +
+    filteredMyUnplayedFixtures.length;
 
   if (!isRegisteredUser || !currentUser) {
     return null;
@@ -198,17 +258,57 @@ export function PendingGamesPanel({
         </div>
       </div>
 
+      {!panelCollapsed && (
+        <div className="relative">
+          <Search
+            className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${mutedText}`}
+          />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={
+              lang === 'es'
+                ? 'Buscar rival, jugador o jornada (ej. gamertag, J5)...'
+                : 'Search opponent, player, or matchday (e.g. gamertag, GW 5)...'
+            }
+            aria-label={
+              lang === 'es' ? 'Buscar partidos pendientes' : 'Search pending games'
+            }
+            className={`w-full pl-9 pr-20 py-2 rounded-xl border text-xs font-medium transition-colors ${
+              isLight
+                ? 'bg-white border-amber-300/80 text-slate-900 placeholder:text-slate-400 focus:border-amber-500'
+                : 'bg-slate-950/70 border-amber-500/25 text-slate-100 placeholder:text-slate-500 focus:border-amber-400/60'
+            } focus:outline-none`}
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className={`absolute right-2 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold transition-colors ${
+                isLight
+                  ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+              }`}
+            >
+              <X className="w-3 h-3" />
+              {lang === 'es' ? 'Limpiar' : 'Clear'}
+            </button>
+          )}
+        </div>
+      )}
+
       {!panelCollapsed &&
         (!showAllLeague ? (
           <div className="space-y-4">
             {/* 1. Matches awaiting the signed-in player's confirmation */}
-            {needsMyConfirmation.length > 0 && (
+            {filteredNeedsMyConfirmation.length > 0 && (
               <div className="space-y-2">
                 <CollapsibleSectionHeader
                   title={
                     lang === 'es'
-                      ? `Requiere tu confirmación (${needsMyConfirmation.length})`
-                      : `Awaiting Your Confirmation (${needsMyConfirmation.length})`
+                      ? `Requiere tu confirmación (${filteredNeedsMyConfirmation.length})`
+                      : `Awaiting Your Confirmation (${filteredNeedsMyConfirmation.length})`
                   }
                   collapsed={collapsedSections.confirm}
                   onToggle={() => toggleSection('confirm')}
@@ -216,7 +316,7 @@ export function PendingGamesPanel({
                   isLight={isLight}
                 />
                 {!collapsedSections.confirm &&
-                  needsMyConfirmation.map((mt) => (
+                  filteredNeedsMyConfirmation.map((mt) => (
                     <div
                       key={mt.id}
                       className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${surfaceBg}`}
@@ -300,13 +400,13 @@ export function PendingGamesPanel({
             )}
 
             {/* 2. Matches submitted by this player waiting on their opponent */}
-            {submittedByMe.length > 0 && (
+            {filteredSubmittedByMe.length > 0 && (
               <div className="space-y-2">
                 <CollapsibleSectionHeader
                   title={
                     lang === 'es'
-                      ? `Enviados por ti — Esperando rival (${submittedByMe.length})`
-                      : `Submitted by You — Awaiting Opponent (${submittedByMe.length})`
+                      ? `Enviados por ti — Esperando rival (${filteredSubmittedByMe.length})`
+                      : `Submitted by You — Awaiting Opponent (${filteredSubmittedByMe.length})`
                   }
                   collapsed={collapsedSections.waiting}
                   onToggle={() => toggleSection('waiting')}
@@ -314,7 +414,7 @@ export function PendingGamesPanel({
                   isLight={isLight}
                 />
                 {!collapsedSections.waiting &&
-                  submittedByMe.map((mt) => (
+                  filteredSubmittedByMe.map((mt) => (
                     <div
                       key={mt.id}
                       className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${surfaceBg}`}
@@ -381,13 +481,13 @@ export function PendingGamesPanel({
             )}
 
             {/* 3. Unplayed scheduled fixtures pending for this user's account */}
-            {myUnplayedFixtures.length > 0 && (
+            {filteredMyUnplayedFixtures.length > 0 && (
               <div className="space-y-2">
                 <CollapsibleSectionHeader
                   title={
                     lang === 'es'
-                      ? `Tus partidos pendientes por jugar (${myUnplayedFixtures.length})`
-                      : `Your Upcoming Games to Play (${myUnplayedFixtures.length})`
+                      ? `Tus partidos pendientes por jugar (${filteredMyUnplayedFixtures.length})`
+                      : `Your Upcoming Games to Play (${filteredMyUnplayedFixtures.length})`
                   }
                   collapsed={collapsedSections.unplayed}
                   onToggle={() => toggleSection('unplayed')}
@@ -396,7 +496,7 @@ export function PendingGamesPanel({
                 />
                 {!collapsedSections.unplayed && (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                    {myUnplayedFixtures.map((fx) => (
+                    {filteredMyUnplayedFixtures.map((fx) => (
                       <div
                         key={fx.id}
                         className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${surfaceBg}`}
@@ -463,12 +563,30 @@ export function PendingGamesPanel({
               </div>
             )}
 
-            {totalMyPending === 0 && (
+            {totalMyPending === 0 ? (
               <p className={`text-xs ${mutedText}`}>
                 {lang === 'es'
                   ? 'No tienes partidos ni confirmaciones pendientes en esta liga.'
                   : 'You have no pending games or confirmations in this league.'}
               </p>
+            ) : (
+              filteredMyTotal === 0 &&
+              normalizedQuery && (
+                <div className={`py-4 text-center space-y-2 text-xs ${mutedText}`}>
+                  <p>
+                    {lang === 'es'
+                      ? `No se encontraron partidos pendientes que coincidan con "${searchQuery.trim()}".`
+                      : `No pending games matching "${searchQuery.trim()}".`}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="px-3 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 text-[11px] font-bold transition-colors"
+                  >
+                    {lang === 'es' ? 'Mostrar todos' : 'Clear search'}
+                  </button>
+                </div>
+              )
             )}
           </div>
         ) : (
@@ -479,13 +597,28 @@ export function PendingGamesPanel({
                   ? 'No hay resultados esperando confirmación en la liga.'
                   : 'No submitted matches awaiting confirmation across the league.'}
               </p>
+            ) : filteredAllPendingMatches.length === 0 && normalizedQuery ? (
+              <div className={`py-4 text-center space-y-2 text-xs ${mutedText}`}>
+                <p>
+                  {lang === 'es'
+                    ? `No se encontraron resultados pendientes para "${searchQuery.trim()}".`
+                    : `No pending league results matching "${searchQuery.trim()}".`}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="px-3 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 text-[11px] font-bold transition-colors"
+                >
+                  {lang === 'es' ? 'Mostrar todos' : 'Clear search'}
+                </button>
+              </div>
             ) : (
               <>
                 <CollapsibleSectionHeader
                   title={
                     lang === 'es'
-                      ? `Resultados pendientes de toda la liga (${pendingMatches.length})`
-                      : `All Pending League Results (${pendingMatches.length})`
+                      ? `Resultados pendientes de toda la liga (${filteredAllPendingMatches.length})`
+                      : `All Pending League Results (${filteredAllPendingMatches.length})`
                   }
                   collapsed={collapsedSections.allLeague}
                   onToggle={() => toggleSection('allLeague')}
@@ -493,7 +626,7 @@ export function PendingGamesPanel({
                   isLight={isLight}
                 />
                 {!collapsedSections.allLeague &&
-                  pendingMatches.map((mt) => {
+                  filteredAllPendingMatches.map((mt) => {
                     const isInvolved =
                       currentUser &&
                       (mt.homeId === currentUser.id || mt.awayId === currentUser.id);
