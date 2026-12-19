@@ -57,6 +57,7 @@ import {
   formatSupabaseError,
   getActiveAuthUser,
   isSupabaseConfigured,
+  restoreLeagueMatches,
   sanitizeProofUrl,
   saveLeagueFixtures,
   saveLeagueRoster,
@@ -1312,7 +1313,9 @@ export default function App() {
     const { error } = await saveLeagueRoster(
       league.id,
       league.memberIds,
-      mergedTeamNames
+      mergedTeamNames,
+      league.maxClubs,
+      league.removedPlayers
     );
     if (error) {
       setLeagues(previousLeagues);
@@ -1452,15 +1455,16 @@ export default function App() {
       setGeneratingFixtures(true);
       try {
         const currentFixtures = fixturesRef.current || [];
+        const currentMatches = matchesRef.current || [];
         const { validFixtures: cleanExistingFixtures } = normalizeLeagueFixtures(
           targetLeague,
           currentFixtures,
-          matches
+          currentMatches
         );
         const newFixtures = generateLeagueFixtures(
           targetLeague,
           cleanExistingFixtures,
-          matches,
+          currentMatches,
           members
         );
 
@@ -1469,7 +1473,7 @@ export default function App() {
             if (targetLeague.format === 'bracket') {
               const br = computeTournamentBracket(
                 targetLeague,
-                matches,
+                currentMatches,
                 cleanExistingFixtures,
                 members
               );
@@ -1643,6 +1647,299 @@ export default function App() {
       () => {}
     );
     return queued;
+  };
+
+  const handleRemovePlayerFromLeague = async (targetLeague, memberId) => {
+    if (!isAdmin || !targetLeague?.id || !memberId) {
+      return { ok: false };
+    }
+
+    const removedIdStr = String(memberId);
+    const runTask = async () => {
+      const nextMemberIds = (targetLeague.memberIds || []).filter(
+        (id) => String(id) !== removedIdStr
+      );
+      const nextMaxClubs = Math.min(
+        64,
+        Math.max(Number(targetLeague.maxClubs) || 20, nextMemberIds.length)
+      );
+
+      const memberObj = membersRef.current.find((m) => String(m.id) === removedIdStr);
+      const matchesToArchive = (matchesRef.current || []).filter(
+        (mt) =>
+          mt.leagueId === targetLeague.id &&
+          (String(mt.homeId) === removedIdStr || String(mt.awayId) === removedIdStr)
+      );
+      const fixturesToRemove = (fixturesRef.current || []).filter(
+        (fx) =>
+          fx.leagueId === targetLeague.id &&
+          (String(fx.homeId) === removedIdStr || String(fx.awayId) === removedIdStr)
+      );
+
+      const archiveEntry = {
+        id: `rm-${targetLeague.id}-${removedIdStr}-${Date.now()}`,
+        memberId: removedIdStr,
+        gamertag: memberObj?.gamertag || removedIdStr,
+        displayName: memberObj?.displayName || '',
+        country: memberObj?.country || 'SV',
+        avatarUrl: memberObj?.avatarUrl || '',
+        teamName: targetLeague.teamNames?.[removedIdStr] || '',
+        removedAt: new Date().toISOString(),
+        removedBy: currentUser?.gamertag || 'Admin',
+        clearedFixturesCount: fixturesToRemove.length,
+        matches: matchesToArchive,
+      };
+
+      const existingArchive = Array.isArray(targetLeague.removedPlayers)
+        ? targetLeague.removedPlayers
+        : [];
+      const nextRemovedPlayers = [archiveEntry, ...existingArchive];
+
+      const { error: rosterError } = await saveLeagueRoster(
+        targetLeague.id,
+        nextMemberIds,
+        targetLeague.teamNames,
+        nextMaxClubs,
+        nextRemovedPlayers
+      );
+      if (rosterError) {
+        showToast(formatSupabaseError(rosterError, lang));
+        return { ok: false, error: rosterError };
+      }
+
+      setLeagues((prev) =>
+        prev.map((lg) =>
+          lg.id === targetLeague.id
+            ? {
+                ...lg,
+                memberIds: nextMemberIds,
+                maxClubs: nextMaxClubs,
+                removedPlayers: nextRemovedPlayers,
+              }
+            : lg
+        )
+      );
+
+      let removedFixturesCount = 0;
+      let nulledMatchesCount = 0;
+
+      if (targetLeague.status !== 'completed') {
+        const fixtureIds = fixturesToRemove.map((fx) => fx.id);
+        if (fixtureIds.length > 0) {
+          const { error: fxError } = await deleteFixturesByIds(fixtureIds);
+          if (!fxError) {
+            const fxSet = new Set(fixtureIds);
+            fixturesRef.current = (fixturesRef.current || []).filter((fx) => !fxSet.has(fx.id));
+            setFixtures((prev) => prev.filter((fx) => !fxSet.has(fx.id)));
+            removedFixturesCount = fixtureIds.length;
+          }
+        }
+
+        const matchIds = matchesToArchive.map((mt) => mt.id);
+        if (matchIds.length > 0) {
+          const { error: mtError } = await deleteMatchesByIds(matchIds);
+          if (!mtError) {
+            const mtSet = new Set(matchIds);
+            matchesRef.current = (matchesRef.current || []).filter((mt) => !mtSet.has(mt.id));
+            setMatches((prev) => prev.filter((mt) => !mtSet.has(mt.id)));
+            nulledMatchesCount = matchIds.length;
+          }
+        }
+      }
+
+      const playerLabel = archiveEntry.gamertag;
+      if (nulledMatchesCount > 0) {
+        showToast(
+          lang === 'es'
+            ? `${playerLabel} eliminado: ${nulledMatchesCount} partidos anulados y archivados en Gestionar Ligas (${removedFixturesCount} pendientes limpiados).`
+            : `Removed ${playerLabel}: ${nulledMatchesCount} played games nulled & archived under Manage Leagues (${removedFixturesCount} pending cleared).`
+        );
+      } else {
+        showToast(
+          lang === 'es'
+            ? `${playerLabel} eliminado (${removedFixturesCount} pendientes limpiados). Guardado en Gestionar Ligas para recuperación.`
+            : `Removed ${playerLabel} (${removedFixturesCount} pending cleared). Archived under Manage Leagues for recovery.`
+        );
+      }
+      return { ok: true, removedFixturesCount, nulledMatchesCount };
+    };
+
+    const queued = fixtureQueueRef.current.then(runTask, runTask);
+    fixtureQueueRef.current = queued.then(
+      () => {},
+      () => {}
+    );
+    return queued;
+  };
+
+  const handleRecoverRemovedPlayer = async (targetLeague, archiveEntry) => {
+    if (!isAdmin || !targetLeague?.id || !archiveEntry?.memberId) {
+      return { ok: false };
+    }
+
+    const memberIdStr = String(archiveEntry.memberId);
+    const runTask = async () => {
+      const existingMemberIds = Array.isArray(targetLeague.memberIds)
+        ? targetLeague.memberIds.map(String)
+        : [];
+      const nextMemberIds = existingMemberIds.includes(memberIdStr)
+        ? existingMemberIds
+        : [...existingMemberIds, memberIdStr];
+      const nextMaxClubs = Math.min(
+        64,
+        Math.max(Number(targetLeague.maxClubs) || 20, nextMemberIds.length)
+      );
+      const nextTeamNames = { ...targetLeague.teamNames };
+      if (archiveEntry.teamName && !nextTeamNames[memberIdStr]) {
+        nextTeamNames[memberIdStr] = archiveEntry.teamName;
+      }
+      const nextRemovedPlayers = (targetLeague.removedPlayers || []).filter(
+        (entry) => entry.id !== archiveEntry.id
+      );
+
+      const { error: rosterError } = await saveLeagueRoster(
+        targetLeague.id,
+        nextMemberIds,
+        nextTeamNames,
+        nextMaxClubs,
+        nextRemovedPlayers
+      );
+      if (rosterError) {
+        showToast(formatSupabaseError(rosterError, lang));
+        return { ok: false, error: rosterError };
+      }
+
+      const updatedLeague = {
+        ...targetLeague,
+        memberIds: nextMemberIds,
+        maxClubs: nextMaxClubs,
+        teamNames: nextTeamNames,
+        removedPlayers: nextRemovedPlayers,
+      };
+      setLeagues((prev) =>
+        prev.map((lg) => (lg.id === targetLeague.id ? updatedLeague : lg))
+      );
+
+      // Restore all archived matches whose opponent is also active in this league
+      const activeRosterSet = new Set(nextMemberIds);
+      const archivedMatches = Array.isArray(archiveEntry.matches) ? archiveEntry.matches : [];
+      const matchesToRestore = archivedMatches
+        .filter(
+          (mt) =>
+            activeRosterSet.has(String(mt.homeId)) && activeRosterSet.has(String(mt.awayId))
+        )
+        .map((mt) => ({ ...mt, leagueId: targetLeague.id }));
+
+      let restoredMatchesCount = 0;
+      if (matchesToRestore.length > 0) {
+        const { data, error: restoreError } = await restoreLeagueMatches(matchesToRestore);
+        if (restoreError) {
+          showToast(formatSupabaseError(restoreError, lang));
+          return { ok: false, error: restoreError };
+        }
+        const savedRestored = Array.isArray(data) && data.length > 0 ? data : matchesToRestore;
+        const mergeMatchesById = (baseList) => {
+          const seen = new Set(baseList.map((m) => m.id));
+          const toAdd = savedRestored.filter((m) => !seen.has(m.id));
+          return toAdd.length > 0 ? [...toAdd, ...baseList] : baseList;
+        };
+        const nextMatches = mergeMatchesById(matchesRef.current || []);
+        restoredMatchesCount = nextMatches.length - (matchesRef.current || []).length;
+        matchesRef.current = nextMatches;
+        setMatches((prev) => mergeMatchesById(prev));
+      }
+
+      // Regenerate any remaining unplayed pending fixtures for the recovered player
+      let regeneratedFixturesCount = 0;
+      if (
+        updatedLeague.status !== 'completed' &&
+        updatedLeague.format !== 'bracket' &&
+        nextMemberIds.length >= 2
+      ) {
+        const currentFixtures = fixturesRef.current || [];
+        const currentMatches = matchesRef.current || [];
+        const { validFixtures: cleanExistingFixtures } = normalizeLeagueFixtures(
+          updatedLeague,
+          currentFixtures,
+          currentMatches
+        );
+        const newFixtures = generateLeagueFixtures(
+          updatedLeague,
+          cleanExistingFixtures,
+          currentMatches,
+          membersRef.current
+        );
+        if (newFixtures.length > 0) {
+          const { data: fxData, error: fxError } = await saveLeagueFixtures(newFixtures);
+          if (!fxError) {
+            const savedFx = Array.isArray(fxData) && fxData.length > 0 ? fxData : newFixtures;
+            const mergeFxById = (baseList) => {
+              const seen = new Set(baseList.map((f) => f.id));
+              const toAdd = savedFx.filter((f) => !seen.has(f.id));
+              return toAdd.length > 0 ? [...baseList, ...toAdd] : baseList;
+            };
+            const nextFx = mergeFxById(currentFixtures);
+            regeneratedFixturesCount = nextFx.length - currentFixtures.length;
+            fixturesRef.current = nextFx;
+            setFixtures((prev) => mergeFxById(prev));
+          }
+        }
+      }
+
+      const playerLabel = archiveEntry.gamertag || memberIdStr;
+      showToast(
+        restoredMatchesCount > 0
+          ? lang === 'es'
+            ? `¡${playerLabel} recuperado! Se restauraron ${restoredMatchesCount} partidos con fotos y ${regeneratedFixturesCount} pendientes.`
+            : `Recovered ${playerLabel}! Restored ${restoredMatchesCount} games & pictures and synced ${regeneratedFixturesCount} pending fixtures.`
+          : lang === 'es'
+            ? `¡${playerLabel} recuperado en la liga (${regeneratedFixturesCount} partidos pendientes generados)!`
+            : `Recovered ${playerLabel} back to the tournament (${regeneratedFixturesCount} pending games synced)!`
+      );
+      return { ok: true, restoredMatchesCount, regeneratedFixturesCount };
+    };
+
+    const queued = fixtureQueueRef.current.then(runTask, runTask);
+    fixtureQueueRef.current = queued.then(
+      () => {},
+      () => {}
+    );
+    return queued;
+  };
+
+  const handlePurgeRemovedPlayerArchive = async (targetLeague, archiveEntryId) => {
+    if (!isAdmin || !targetLeague?.id || !archiveEntryId) {
+      return { ok: false };
+    }
+    const previousLeagues = leagues;
+    const nextRemovedPlayers = (targetLeague.removedPlayers || []).filter(
+      (entry) => entry.id !== archiveEntryId
+    );
+    setLeagues((prev) =>
+      prev.map((lg) =>
+        lg.id === targetLeague.id
+          ? { ...lg, removedPlayers: nextRemovedPlayers }
+          : lg
+      )
+    );
+    const { error } = await saveLeagueRoster(
+      targetLeague.id,
+      targetLeague.memberIds,
+      targetLeague.teamNames,
+      targetLeague.maxClubs,
+      nextRemovedPlayers
+    );
+    if (error) {
+      setLeagues(previousLeagues);
+      showToast(formatSupabaseError(error, lang));
+      return { ok: false, error };
+    }
+    showToast(
+      lang === 'es'
+        ? 'Registro archivado eliminado permanentemente.'
+        : 'Archived player record permanently deleted.'
+    );
+    return { ok: true };
   };
 
   const handleCleanupOrphanedData = async (
@@ -2540,9 +2837,15 @@ export default function App() {
               setLeagues={setLeagues}
               setActiveLeagueId={setActiveLeagueId}
               members={members}
+              matches={matches}
+              fixtures={fixtures}
               setMatches={setMatches}
               onGenerateFixtures={handleGenerateFixtures}
               onRemoveMemberFixtures={handleRemoveMemberFixtures}
+              onRemovePlayerFromLeague={handleRemovePlayerFromLeague}
+              onRecoverRemovedPlayer={handleRecoverRemovedPlayer}
+              onPurgeRemovedPlayerArchive={handlePurgeRemovedPlayerArchive}
+              onViewProof={(mt, list) => openProofViewer(mt, list || [mt])}
               generatingFixtures={generatingFixtures}
               duplicateFixtureCount={duplicateFixtureIds.length}
               cleaningDuplicates={cleaningDuplicates}

@@ -1,16 +1,21 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
+  ArchiveRestore,
   Calendar,
   CheckCircle2,
   GitBranch,
+  Image as ImageIcon,
   Link as LinkIcon,
   MapPin,
   Repeat,
+  RotateCcw,
   Search,
   Send,
   Shield,
   Sparkles,
   Table2,
+  Trash2,
   Trophy,
   Users,
   X,
@@ -216,9 +221,15 @@ export function AdminControls({
   setLeagues,
   setActiveLeagueId,
   members,
+  matches = [],
+  fixtures = [],
   setMatches,
   onGenerateFixtures,
   onRemoveMemberFixtures,
+  onRemovePlayerFromLeague,
+  onRecoverRemovedPlayer,
+  onPurgeRemovedPlayerArchive,
+  onViewProof,
   generatingFixtures = false,
   duplicateFixtureCount = 0,
   cleaningDuplicates = false,
@@ -239,6 +250,10 @@ export function AdminControls({
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [showCreateLeagueModal, setShowCreateLeagueModal] = useState(false);
   const [confirmDeleteLeagueId, setConfirmDeleteLeagueId] = useState(null);
+  const [pendingRemovePlayer, setPendingRemovePlayer] = useState(null);
+  const [removingPlayer, setRemovingPlayer] = useState(false);
+  const [recoveringArchiveId, setRecoveringArchiveId] = useState(null);
+  const [confirmPurgeArchiveId, setConfirmPurgeArchiveId] = useState(null);
   const [modalLeagueId, setModalLeagueId] = useState(null);
   const [settingsDraft, setSettingsDraft] = useState(null);
   const [testingDiscord, setTestingDiscord] = useState(false);
@@ -388,7 +403,34 @@ export function AdminControls({
   const handleToggleRosterMember = async (memberId, inLeague) => {
     const target = modalLeague;
     const previousLeague = target;
-    if (!inLeague && target.memberIds.length >= 64) {
+
+    // Require explicit warning & confirmation before removing a player from the tournament
+    if (inLeague) {
+      const memberObj = members.find((m) => m.id === memberId);
+      const playedMatches = (matches || []).filter(
+        (mt) =>
+          mt.leagueId === target.id &&
+          (String(mt.homeId) === String(memberId) || String(mt.awayId) === String(memberId))
+      );
+      const pictureCount = playedMatches.filter((mt) => Boolean(mt.proofUrl)).length;
+      const pendingFixturesCount = (fixtures || []).filter(
+        (fx) =>
+          fx.leagueId === target.id &&
+          (String(fx.homeId) === String(memberId) || String(fx.awayId) === String(memberId))
+      ).length;
+
+      setPendingRemovePlayer({
+        league: target,
+        member: memberObj || { id: memberId, gamertag: memberId, displayName: '', country: 'SV' },
+        teamName: target.teamNames?.[memberId] || '',
+        playedMatchesCount: playedMatches.length,
+        pictureCount,
+        pendingFixturesCount,
+      });
+      return;
+    }
+
+    if (target.memberIds.length >= 64) {
       showToast(
         lang === 'es'
           ? 'El máximo permitido por torneo es de 64 jugadores.'
@@ -397,9 +439,7 @@ export function AdminControls({
       return;
     }
 
-    const nextMemberIds = inLeague
-      ? target.memberIds.filter((id) => id !== memberId)
-      : [...target.memberIds, memberId];
+    const nextMemberIds = [...target.memberIds, memberId];
     const nextMaxClubs = Math.min(
       64,
       Math.max(Number(target.maxClubs) || 20, nextMemberIds.length)
@@ -420,7 +460,8 @@ export function AdminControls({
       target.id,
       nextMemberIds,
       target.teamNames,
-      nextMaxClubs
+      nextMaxClubs,
+      target.removedPlayers
     );
     if (error) {
       updateLeagueInList(target.id, previousLeague);
@@ -428,20 +469,50 @@ export function AdminControls({
       return;
     }
 
-    // Automatically sync pending games when adding or removing a player in an open tournament
-    if (updatedLeague.status !== 'completed') {
-      if (inLeague) {
-        await onRemoveMemberFixtures?.(target.id, memberId);
-      } else if (
-        updatedLeague.format !== 'bracket' &&
-        nextMemberIds.length >= 2 &&
-        onGenerateFixtures
-      ) {
-        await onGenerateFixtures(updatedLeague, {
-          silentIfNone: true,
-          autoFromRoster: true,
-        });
+    // Automatically generate pending games when adding a player to an open round-robin tournament
+    if (
+      updatedLeague.status !== 'completed' &&
+      updatedLeague.format !== 'bracket' &&
+      nextMemberIds.length >= 2 &&
+      onGenerateFixtures
+    ) {
+      await onGenerateFixtures(updatedLeague, {
+        silentIfNone: true,
+        autoFromRoster: true,
+      });
+    }
+  };
+
+  const handleConfirmRemovePlayer = async () => {
+    if (!pendingRemovePlayer || removingPlayer) return;
+    setRemovingPlayer(true);
+    try {
+      const target =
+        allLeagues.find((lg) => lg.id === pendingRemovePlayer.league.id) ||
+        pendingRemovePlayer.league;
+      const memberId = pendingRemovePlayer.member.id;
+
+      if (onRemovePlayerFromLeague) {
+        await onRemovePlayerFromLeague(target, memberId);
+      } else {
+        const nextMemberIds = target.memberIds.filter((id) => id !== memberId);
+        updateLeagueInList(target.id, (prev) => ({ ...prev, memberIds: nextMemberIds }));
+        const { error } = await saveLeagueRoster(
+          target.id,
+          nextMemberIds,
+          target.teamNames,
+          target.maxClubs,
+          target.removedPlayers
+        );
+        if (error) {
+          showToast(formatSupabaseError(error, lang));
+        } else {
+          await onRemoveMemberFixtures?.(target.id, memberId);
+        }
       }
+      setPendingRemovePlayer(null);
+    } finally {
+      setRemovingPlayer(false);
     }
   };
 
@@ -461,7 +532,13 @@ export function AdminControls({
       teamNames: nextTeamNames,
     }));
 
-    const { error } = await saveLeagueRoster(target.id, target.memberIds, nextTeamNames);
+    const { error } = await saveLeagueRoster(
+      target.id,
+      target.memberIds,
+      nextTeamNames,
+      target.maxClubs,
+      target.removedPlayers
+    );
     if (error) {
       updateLeagueInList(target.id, previousLeague);
       showToast(formatSupabaseError(error, lang));
@@ -480,7 +557,8 @@ export function AdminControls({
         target.id,
         target.memberIds,
         target.teamNames,
-        nextMaxClubs
+        nextMaxClubs,
+        target.removedPlayers
       );
       if (error) {
         showToast(formatSupabaseError(error, lang));
@@ -1033,6 +1111,295 @@ export function AdminControls({
               );
             })}
           </div>
+
+          {/* Removed Players & Match Pictures Recovery Section */}
+          {(() => {
+            const archivedEntries = allLeagues
+              .flatMap((lg) =>
+                (Array.isArray(lg.removedPlayers) ? lg.removedPlayers : []).map((entry) => ({
+                  league: lg,
+                  entry,
+                }))
+              )
+              .sort(
+                (a, b) =>
+                  new Date(b.entry.removedAt || 0).getTime() -
+                  new Date(a.entry.removedAt || 0).getTime()
+              );
+
+            const getMemberLabel = (id) =>
+              members.find((m) => String(m.id) === String(id))?.gamertag || String(id);
+
+            return (
+              <div className="pt-5 border-t border-slate-800/40 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-black flex items-center gap-2">
+                      <ArchiveRestore className="w-4 h-4 text-amber-400" />
+                      {lang === 'es'
+                        ? `Jugadores Eliminados y Recuperación (${archivedEntries.length})`
+                        : `Removed Players & Recovery (${archivedEntries.length})`}
+                    </h3>
+                    <p className={`text-xs mt-0.5 ${mutedText}`}>
+                      {lang === 'es'
+                        ? 'Las fotos de partidos y resultados de jugadores eliminados se guardan aquí para poder recuperarlos si se borraron por accidente.'
+                        : 'Match pictures and results from removed players are safely stored here so you can inspect and recover anyone deleted by accident.'}
+                    </p>
+                  </div>
+                </div>
+
+                {archivedEntries.length === 0 ? (
+                  <div
+                    className={`p-5 rounded-xl border border-dashed text-center text-xs ${
+                      isLight
+                        ? 'bg-slate-50 border-slate-300 text-slate-500'
+                        : 'bg-slate-950/40 border-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {lang === 'es'
+                      ? 'No hay jugadores eliminados archivados. Cuando elimines a un jugador de un torneo, sus fotos y partidos aparecerán aquí.'
+                      : 'No removed players archived yet. Whenever a player is removed from a tournament, their match pictures and history will appear here for recovery.'}
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {archivedEntries.map(({ league: itemLeague, entry }) => {
+                      const savedMatches = Array.isArray(entry.matches) ? entry.matches : [];
+                      const pictureMatches = savedMatches.filter((mt) => Boolean(mt.proofUrl));
+                      const isRecovering = recoveringArchiveId === entry.id;
+                      const isConfirmingPurge = confirmPurgeArchiveId === entry.id;
+                      const removedDateLabel = entry.removedAt
+                        ? new Date(entry.removedAt).toLocaleString(
+                            lang === 'es' ? 'es-SV' : 'en-US',
+                            { dateStyle: 'medium', timeStyle: 'short' }
+                          )
+                        : '';
+
+                      return (
+                        <div
+                          key={entry.id}
+                          className={`p-4 rounded-2xl border space-y-3.5 ${
+                            isLight
+                              ? 'bg-slate-50 border-slate-200'
+                              : 'bg-slate-950/60 border-slate-800'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="flex items-start gap-3 min-w-0">
+                              {entry.avatarUrl ? (
+                                <img
+                                  src={entry.avatarUrl}
+                                  alt={entry.gamertag}
+                                  className="w-10 h-10 rounded-full object-cover border border-slate-700 shrink-0"
+                                />
+                              ) : (
+                                <div className="w-10 h-10 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 font-black text-sm flex items-center justify-center shrink-0">
+                                  {(entry.gamertag || '?').slice(0, 2).toUpperCase()}
+                                </div>
+                              )}
+                              <div className="min-w-0 space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-sm font-black">{entry.gamertag}</span>
+                                  <Flag country={entry.country} />
+                                  {entry.teamName && (
+                                    <span
+                                      className={`text-xs font-semibold ${
+                                        isLight ? 'text-slate-600' : 'text-slate-300'
+                                      }`}
+                                    >
+                                      • {entry.teamName}
+                                    </span>
+                                  )}
+                                  <span className="px-2 py-0.5 rounded-md border border-amber-500/30 bg-amber-500/10 text-amber-400 text-[10px] font-bold">
+                                    {itemLeague.name} ({itemLeague.season})
+                                  </span>
+                                </div>
+                                <div className={`flex flex-wrap items-center gap-2 text-[11px] ${mutedText}`}>
+                                  <span>
+                                    {lang === 'es' ? 'Eliminado:' : 'Removed:'} {removedDateLabel}
+                                  </span>
+                                  {entry.removedBy && (
+                                    <span>
+                                      • {lang === 'es' ? 'Por' : 'By'} {entry.removedBy}
+                                    </span>
+                                  )}
+                                  <span>•</span>
+                                  <span className="font-semibold text-rose-400">
+                                    {savedMatches.length}{' '}
+                                    {lang === 'es'
+                                      ? savedMatches.length === 1
+                                        ? 'partido anulado'
+                                        : 'partidos anulados'
+                                      : savedMatches.length === 1
+                                        ? 'nulled game'
+                                        : 'nulled games'}
+                                  </span>
+                                  <span>•</span>
+                                  <span className="font-semibold text-blue-400">
+                                    {pictureMatches.length}{' '}
+                                    {lang === 'es'
+                                      ? pictureMatches.length === 1
+                                        ? 'foto guardada'
+                                        : 'fotos guardadas'
+                                      : pictureMatches.length === 1
+                                        ? 'picture saved'
+                                        : 'pictures saved'}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                disabled={isRecovering}
+                                onClick={async () => {
+                                  if (!onRecoverRemovedPlayer) return;
+                                  setRecoveringArchiveId(entry.id);
+                                  try {
+                                    await onRecoverRemovedPlayer(itemLeague, entry);
+                                  } finally {
+                                    setRecoveringArchiveId(null);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold transition-colors"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                {isRecovering
+                                  ? lang === 'es'
+                                    ? 'Recuperando...'
+                                    : 'Recovering...'
+                                  : lang === 'es'
+                                    ? 'Recuperar Jugador'
+                                    : 'Recover Player'}
+                              </button>
+
+                              {!isConfirmingPurge ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmPurgeArchiveId(entry.id)}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border text-xs font-bold transition-colors ${
+                                    isLight
+                                      ? 'border-slate-300 text-slate-600 hover:text-rose-600 hover:border-rose-300'
+                                      : 'border-slate-700 text-slate-400 hover:text-rose-400 hover:border-rose-500/40'
+                                  }`}
+                                  title={
+                                    lang === 'es'
+                                      ? 'Eliminar archivo permanentemente'
+                                      : 'Permanently delete archive'
+                                  }
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              ) : (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await onPurgeRemovedPlayerArchive?.(itemLeague, entry.id);
+                                      setConfirmPurgeArchiveId(null);
+                                    }}
+                                    className="px-2.5 py-2 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-[11px] font-black"
+                                  >
+                                    {lang === 'es' ? 'Borrar Definitivo' : 'Confirm Purge'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmPurgeArchiveId(null)}
+                                    className={`px-2.5 py-2 rounded-xl border text-[11px] font-bold ${
+                                      isLight ? 'border-slate-300' : 'border-slate-700'
+                                    }`}
+                                  >
+                                    {lang === 'es' ? 'Cancelar' : 'Cancel'}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Archived Match Pictures & Scores Grid */}
+                          {savedMatches.length > 0 && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2 border-t border-slate-800/30">
+                              {savedMatches.map((mt) => {
+                                const homeTag = getMemberLabel(mt.homeId);
+                                const awayTag = getMemberLabel(mt.awayId);
+                                return (
+                                  <div
+                                    key={mt.id || `${mt.gw}-${mt.homeId}-${mt.awayId}`}
+                                    className={`rounded-xl border overflow-hidden flex flex-col ${
+                                      isLight
+                                        ? 'bg-white border-slate-200'
+                                        : 'bg-slate-900/70 border-slate-800'
+                                    }`}
+                                  >
+                                    {mt.proofUrl ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => onViewProof?.(mt, savedMatches)}
+                                        className="relative group w-full h-28 bg-black/50 overflow-hidden text-left"
+                                      >
+                                        <img
+                                          src={mt.proofUrl}
+                                          alt={`${homeTag} vs ${awayTag}`}
+                                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                                        />
+                                        <span className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded bg-black/75 text-white text-[10px] font-bold inline-flex items-center gap-1">
+                                          <ImageIcon className="w-3 h-3" />
+                                          {lang === 'es' ? 'Ver Foto' : 'View Picture'}
+                                        </span>
+                                      </button>
+                                    ) : (
+                                      <div
+                                        className={`h-16 flex items-center justify-center text-[11px] font-semibold ${
+                                          isLight
+                                            ? 'bg-slate-100 text-slate-400'
+                                            : 'bg-slate-950/60 text-slate-500'
+                                        }`}
+                                      >
+                                        {lang === 'es' ? 'Sin foto adjunta' : 'No picture attached'}
+                                      </div>
+                                    )}
+                                    <div className="p-2.5 space-y-1 text-xs">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className={`text-[10px] font-bold uppercase ${mutedText}`}>
+                                          {lang === 'es' ? `J${mt.gw}` : `GW ${mt.gw}`} • {mt.date || '—'}
+                                        </span>
+                                        <span
+                                          className={`text-[10px] font-black uppercase ${
+                                            mt.status === 'approved'
+                                              ? 'text-emerald-400'
+                                              : 'text-amber-400'
+                                          }`}
+                                        >
+                                          {mt.status === 'approved'
+                                            ? lang === 'es'
+                                              ? 'Aprobado'
+                                              : 'Approved'
+                                            : lang === 'es'
+                                              ? 'Pendiente'
+                                              : 'Pending'}
+                                        </span>
+                                      </div>
+                                      <div className="flex items-center justify-between gap-2 font-bold">
+                                        <span className="truncate">{homeTag}</span>
+                                        <span className="px-2 py-0.5 rounded bg-slate-800/80 text-white font-mono text-xs shrink-0">
+                                          {mt.homeScore} - {mt.awayScore}
+                                        </span>
+                                        <span className="truncate text-right">{awayTag}</span>
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -1852,6 +2219,152 @@ export function AdminControls({
                 </>
               );
             })()}
+          </div>
+        </div>
+      )}
+      {/* ==================== CONFIRM REMOVE PLAYER WARNING MODAL ==================== */}
+      {pendingRemovePlayer && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => !removingPlayer && setPendingRemovePlayer(null)}
+        >
+          <div
+            className={`w-full max-w-md rounded-2xl border shadow-2xl p-6 space-y-4 ${surfaceBg}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black">
+                    {lang === 'es'
+                      ? '¿Eliminar jugador del torneo?'
+                      : 'Remove Player from Tournament?'}
+                  </h3>
+                  <p className={`text-xs ${mutedText}`}>
+                    {pendingRemovePlayer.league.name} • {pendingRemovePlayer.league.season}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={removingPlayer}
+                onClick={() => setPendingRemovePlayer(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-800 disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div
+              className={`p-3.5 rounded-xl border flex items-center gap-3 ${
+                isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+              }`}
+            >
+              {pendingRemovePlayer.member.avatarUrl ? (
+                <img
+                  src={pendingRemovePlayer.member.avatarUrl}
+                  alt={pendingRemovePlayer.member.gamertag}
+                  className="w-10 h-10 rounded-full object-cover border border-slate-700 shrink-0"
+                />
+              ) : (
+                <div className="w-10 h-10 rounded-full bg-rose-500/15 text-rose-400 font-black text-sm flex items-center justify-center shrink-0">
+                  {(pendingRemovePlayer.member.gamertag || '?').slice(0, 2).toUpperCase()}
+                </div>
+              )}
+              <div className="min-w-0">
+                <p className="text-sm font-black flex items-center gap-1.5 truncate">
+                  {pendingRemovePlayer.member.gamertag}
+                  <Flag country={pendingRemovePlayer.member.country} />
+                </p>
+                <p className={`text-xs truncate ${mutedText}`}>
+                  {pendingRemovePlayer.member.displayName || pendingRemovePlayer.member.id}
+                  {pendingRemovePlayer.teamName ? ` • ${pendingRemovePlayer.teamName}` : ''}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div
+                className={`p-2.5 rounded-xl border ${
+                  isLight ? 'bg-rose-50 border-rose-200' : 'bg-rose-500/10 border-rose-500/25'
+                }`}
+              >
+                <p className="text-lg font-black text-rose-400">
+                  {pendingRemovePlayer.playedMatchesCount}
+                </p>
+                <p className={`text-[10px] font-bold ${mutedText}`}>
+                  {lang === 'es' ? 'Jugados a Anular' : 'Games to Null'}
+                </p>
+              </div>
+              <div
+                className={`p-2.5 rounded-xl border ${
+                  isLight ? 'bg-blue-50 border-blue-200' : 'bg-blue-500/10 border-blue-500/25'
+                }`}
+              >
+                <p className="text-lg font-black text-blue-400">
+                  {pendingRemovePlayer.pictureCount}
+                </p>
+                <p className={`text-[10px] font-bold ${mutedText}`}>
+                  {lang === 'es' ? 'Fotos a Archivar' : 'Pictures Saved'}
+                </p>
+              </div>
+              <div
+                className={`p-2.5 rounded-xl border ${
+                  isLight ? 'bg-amber-50 border-amber-200' : 'bg-amber-500/10 border-amber-500/25'
+                }`}
+              >
+                <p className="text-lg font-black text-amber-400">
+                  {pendingRemovePlayer.pendingFixturesCount}
+                </p>
+                <p className={`text-[10px] font-bold ${mutedText}`}>
+                  {lang === 'es' ? 'Pendientes a Borrar' : 'Pending Cleared'}
+                </p>
+              </div>
+            </div>
+
+            <div
+              className={`p-3 rounded-xl border text-xs leading-relaxed ${
+                isLight
+                  ? 'bg-amber-50 border-amber-200 text-amber-900'
+                  : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+              }`}
+            >
+              {lang === 'es'
+                ? `Advertencia: Al eliminar a ${pendingRemovePlayer.member.gamertag}, todos sus partidos previos se anularán para mantener la tabla justa y sus partidos pendientes se borrarán. Sus resultados y fotos se guardarán en Gestionar Ligas → Jugadores Eliminados para poder recuperarlos si fue un accidente.`
+                : `Warning: Removing ${pendingRemovePlayer.member.gamertag} will null all of their previous results so the standings stay fair for everyone and clear their remaining pending games. Their match pictures and results will be safely archived under Manage Leagues → Removed Players so you can recover them if this was accidental.`}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={removingPlayer}
+                onClick={() => setPendingRemovePlayer(null)}
+                className={`px-4 py-2 rounded-xl border text-xs font-bold transition-colors ${
+                  isLight
+                    ? 'border-slate-300 hover:bg-slate-100'
+                    : 'border-slate-700 hover:bg-slate-800'
+                }`}
+              >
+                {lang === 'es' ? 'Cancelar (Mantener)' : 'Cancel (Keep Player)'}
+              </button>
+              <button
+                type="button"
+                disabled={removingPlayer}
+                onClick={handleConfirmRemovePlayer}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-black transition-colors"
+              >
+                {removingPlayer
+                  ? lang === 'es'
+                    ? 'Eliminando...'
+                    : 'Removing...'
+                  : lang === 'es'
+                    ? 'Sí, Eliminar Jugador'
+                    : 'Yes, Remove Player'}
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -424,13 +424,109 @@ export function mapLeagueFromDb(row) {
     matchLegs: rawMatchLegs === 'home_away' ? 'home_away' : 'single',
     finalLegs: rawFinalLegs === 'home_away' ? 'home_away' : 'single',
     memberIds,
-    teamNames:
-      row.team_names && typeof row.team_names === 'object'
-        ? row.team_names
-        : row.teamNames && typeof row.teamNames === 'object'
-          ? row.teamNames
-          : {},
+    ...(() => {
+      const rawTeamNames =
+        row.team_names && typeof row.team_names === 'object'
+          ? row.team_names
+          : row.teamNames && typeof row.teamNames === 'object'
+            ? row.teamNames
+            : {};
+      const unpacked = unpackTeamNamesAndArchive(
+        rawTeamNames,
+        row.removed_players ?? row.removedPlayers
+      );
+      return {
+        teamNames: unpacked.teamNames,
+        removedPlayers: unpacked.removedPlayers,
+      };
+    })(),
   };
+}
+
+const REMOVED_PLAYERS_META_KEY = '__removed_players__';
+
+export function sanitizeRemovedPlayersList(raw) {
+  let list = raw;
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((entry) => entry && typeof entry === 'object' && entry.memberId)
+    .map((entry, idx) => ({
+      id: String(entry.id || `rm-${entry.memberId}-${idx}`),
+      memberId: String(entry.memberId),
+      gamertag: String(entry.gamertag || '').trim() || String(entry.memberId),
+      displayName: String(entry.displayName || '').trim(),
+      country: String(entry.country || 'SV'),
+      avatarUrl: sanitizeProofUrl(entry.avatarUrl || ''),
+      teamName: String(entry.teamName || '').trim(),
+      removedAt: sanitizeIsoTimestamp(entry.removedAt) || new Date().toISOString(),
+      removedBy: String(entry.removedBy || 'Admin').trim(),
+      clearedFixturesCount: Math.max(0, Number(entry.clearedFixturesCount) || 0),
+      matches: Array.isArray(entry.matches)
+        ? entry.matches
+            .filter((mt) => mt && mt.homeId && mt.awayId)
+            .map((mt) => ({
+              id: String(mt.id || ''),
+              leagueId: String(mt.leagueId || ''),
+              gw: Math.max(1, Number(mt.gw) || 1),
+              date: String(mt.date || ''),
+              homeId: String(mt.homeId),
+              awayId: String(mt.awayId),
+              homeScore: Math.max(0, Number(mt.homeScore) || 0),
+              awayScore: Math.max(0, Number(mt.awayScore) || 0),
+              status: mt.status === 'approved' ? 'approved' : 'pending',
+              submittedBy: String(mt.submittedBy || 'Player'),
+              submittedAt: sanitizeIsoTimestamp(mt.submittedAt) || '',
+              uploadIp: sanitizeIpString(mt.uploadIp || ''),
+              proofUrl: sanitizeProofUrl(mt.proofUrl || ''),
+            }))
+        : [],
+    }));
+}
+
+function unpackTeamNamesAndArchive(rawTeamNames, rawRemovedPlayers) {
+  const cleanTeamNames = {};
+  let embeddedArchive = [];
+  if (rawTeamNames && typeof rawTeamNames === 'object') {
+    for (const [k, v] of Object.entries(rawTeamNames)) {
+      if (k === REMOVED_PLAYERS_META_KEY) {
+        embeddedArchive = sanitizeRemovedPlayersList(v);
+        continue;
+      }
+      if (typeof v === 'string' && v.trim()) {
+        cleanTeamNames[String(k)] = v.trim();
+      }
+    }
+  }
+  const explicitArchive = sanitizeRemovedPlayersList(rawRemovedPlayers);
+  return {
+    teamNames: cleanTeamNames,
+    removedPlayers: explicitArchive.length > 0 ? explicitArchive : embeddedArchive,
+  };
+}
+
+function packTeamNamesWithArchive(teamNames, removedPlayers) {
+  const packed = {};
+  if (teamNames && typeof teamNames === 'object') {
+    for (const [k, v] of Object.entries(teamNames)) {
+      if (k === REMOVED_PLAYERS_META_KEY) continue;
+      const trimmed = String(v || '').trim();
+      if (trimmed) {
+        packed[String(k)] = trimmed;
+      }
+    }
+  }
+  const cleanArchive = sanitizeRemovedPlayersList(removedPlayers);
+  if (cleanArchive.length > 0) {
+    packed[REMOVED_PLAYERS_META_KEY] = cleanArchive;
+  }
+  return packed;
 }
 
 export function mapLeagueToDb(league) {
@@ -454,8 +550,7 @@ export function mapLeagueToDb(league) {
     match_legs: league.matchLegs === 'home_away' ? 'home_away' : 'single',
     final_legs: league.finalLegs === 'home_away' ? 'home_away' : 'single',
     member_ids: memberIds,
-    team_names:
-      league.teamNames && typeof league.teamNames === 'object' ? league.teamNames : {},
+    team_names: packTeamNamesWithArchive(league.teamNames, league.removedPlayers),
   };
 }
 
@@ -895,18 +990,26 @@ export async function createLeagueRecord(league) {
   }
 }
 
-export async function saveLeagueRoster(leagueId, memberIds, teamNames, maxClubs = null) {
+export async function saveLeagueRoster(
+  leagueId,
+  memberIds,
+  teamNames,
+  maxClubs = null,
+  removedPlayers = null
+) {
   const safeMemberIds = Array.isArray(memberIds) ? memberIds.map(String) : [];
   const resolvedMaxClubs =
     maxClubs != null
       ? Math.min(64, Math.max(2, Number(maxClubs) || 20, safeMemberIds.length))
       : null;
+  const cleanRemovedPlayers = sanitizeRemovedPlayersList(removedPlayers);
 
   if (!supabase) {
     return {
       data: {
         memberIds: safeMemberIds,
         teamNames,
+        removedPlayers: cleanRemovedPlayers,
         ...(resolvedMaxClubs != null ? { maxClubs: resolvedMaxClubs } : {}),
       },
       error: null,
@@ -914,12 +1017,7 @@ export async function saveLeagueRoster(leagueId, memberIds, teamNames, maxClubs 
     };
   }
   try {
-    const safeTeamNames =
-      teamNames && typeof teamNames === 'object'
-        ? Object.fromEntries(
-            Object.entries(teamNames).map(([k, v]) => [String(k), String(v || '').trim()])
-          )
-        : {};
+    const safeTeamNames = packTeamNamesWithArchive(teamNames, cleanRemovedPlayers);
 
     const updatePayload = {
       member_ids: safeMemberIds,
@@ -1296,6 +1394,60 @@ export async function deleteMatchesByIds(matchIds) {
     return { deletedIds, error: null, skipped: false };
   } catch (error) {
     return { deletedIds: [], error, skipped: false };
+  }
+}
+
+export async function restoreLeagueMatches(matchesList) {
+  const list = Array.isArray(matchesList) ? matchesList : [];
+  if (list.length === 0) {
+    return { data: [], error: null, skipped: true };
+  }
+  if (!supabase) {
+    return { data: list, error: null, skipped: true };
+  }
+  try {
+    const restored = [];
+    const CHUNK_SIZE = 25;
+    const idType = tableSchemaCache.matches?.idType;
+    for (let i = 0; i < list.length; i += CHUNK_SIZE) {
+      const chunk = list.slice(i, i + CHUNK_SIZE);
+      const payloads = chunk.map((mt) => {
+        const adapted = adaptPayloadToObservedColumns('matches', mapMatchToDb(mt));
+        if (
+          'id' in adapted &&
+          (idType === 'number' || (idType === 'uuid' && !UUID_REGEX.test(String(adapted.id))))
+        ) {
+          delete adapted.id;
+        }
+        return adapted;
+      });
+      const hasIds = payloads.length > 0 && payloads.every((p) => 'id' in p && p.id);
+      const query = hasIds
+        ? supabase
+            .from('matches')
+            .upsert(payloads, { onConflict: 'id', ignoreDuplicates: true })
+            .select()
+        : supabase.from('matches').insert(payloads).select();
+      const { data, error } = await query;
+      if (!error && Array.isArray(data)) {
+        restored.push(...data.map(mapMatchFromDb).filter(Boolean));
+        continue;
+      }
+      for (const mt of chunk) {
+        const payload = mapMatchToDb(mt);
+        const res = await runAdaptiveInsert('matches', payload);
+        if (res.error) {
+          if (String(res.error.code || '') === '23505') {
+            continue;
+          }
+          return { data: restored, error: res.error, skipped: false };
+        }
+        restored.push(res.data ? mapMatchFromDb(res.data) : mt);
+      }
+    }
+    return { data: restored, error: null, skipped: false };
+  } catch (error) {
+    return { data: null, error, skipped: false };
   }
 }
 
