@@ -1038,13 +1038,27 @@ export async function saveLeagueFixtures(fixturesList) {
   try {
     const saved = [];
     const CHUNK_SIZE = 50;
+    const idType = tableSchemaCache.fixtures?.idType;
     for (let i = 0; i < list.length; i += CHUNK_SIZE) {
       const chunk = list.slice(i, i + CHUNK_SIZE);
-      const payloads = chunk.map((fx) => filterPayloadForTable('fixtures', mapFixtureToDb(fx)));
-      const { data, error } = await supabase
-        .from('fixtures')
-        .upsert(payloads, { onConflict: 'id', ignoreDuplicates: true })
-        .select();
+      const payloads = chunk.map((fx) => {
+        const adapted = adaptPayloadToObservedColumns('fixtures', mapFixtureToDb(fx));
+        if (
+          'id' in adapted &&
+          (idType === 'number' || (idType === 'uuid' && !UUID_REGEX.test(String(adapted.id))))
+        ) {
+          delete adapted.id;
+        }
+        return adapted;
+      });
+      const hasIds = payloads.length > 0 && payloads.every((p) => 'id' in p && p.id);
+      const query = hasIds
+        ? supabase
+            .from('fixtures')
+            .upsert(payloads, { onConflict: 'id', ignoreDuplicates: true })
+            .select()
+        : supabase.from('fixtures').insert(payloads).select();
+      const { data, error } = await query;
       if (!error && Array.isArray(data)) {
         saved.push(...data.map(mapFixtureFromDb).filter(Boolean));
         continue;
