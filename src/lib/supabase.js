@@ -402,6 +402,10 @@ export function mapLeagueFromDb(row) {
   const rawFormat = String(row.format ?? 'round_robin').trim().toLowerCase();
   const rawMatchLegs = String(row.match_legs ?? row.matchLegs ?? 'single').trim().toLowerCase();
   const rawFinalLegs = String(row.final_legs ?? row.finalLegs ?? 'single').trim().toLowerCase();
+  const memberIds = Array.isArray(row.member_ids ?? row.memberIds)
+    ? (row.member_ids ?? row.memberIds).map(String)
+    : [];
+  const parsedMaxClubs = Math.min(64, Math.max(2, Number(row.max_clubs ?? row.maxClubs) || 20));
   return {
     id: String(row.id),
     name: String(row.name || ''),
@@ -409,7 +413,7 @@ export function mapLeagueFromDb(row) {
     game: String(row.game || 'EA Sports FC 27'),
     startDate: sanitizeIsoDate(row.start_date ?? row.startDate ?? ''),
     endDate: sanitizeIsoDate(row.end_date ?? row.endDate ?? ''),
-    maxClubs: Math.min(64, Math.max(2, Number(row.max_clubs ?? row.maxClubs) || 20)),
+    maxClubs: Math.min(64, Math.max(parsedMaxClubs, memberIds.length)),
     noShowPenalty: Boolean(row.no_show_penalty ?? row.noShowPenalty ?? true),
     twoPartyVerify: Boolean(row.two_party_verify ?? row.twoPartyVerify ?? true),
     aiScoreOcr: Boolean(row.ai_score_ocr ?? row.aiScoreOcr ?? true),
@@ -419,9 +423,7 @@ export function mapLeagueFromDb(row) {
     format: rawFormat === 'bracket' ? 'bracket' : 'round_robin',
     matchLegs: rawMatchLegs === 'home_away' ? 'home_away' : 'single',
     finalLegs: rawFinalLegs === 'home_away' ? 'home_away' : 'single',
-    memberIds: Array.isArray(row.member_ids ?? row.memberIds)
-      ? (row.member_ids ?? row.memberIds).map(String)
-      : [],
+    memberIds,
     teamNames:
       row.team_names && typeof row.team_names === 'object'
         ? row.team_names
@@ -433,6 +435,7 @@ export function mapLeagueFromDb(row) {
 
 export function mapLeagueToDb(league) {
   const webhookCheck = sanitizeDiscordWebhook(league.discordWebhook);
+  const memberIds = Array.isArray(league.memberIds) ? league.memberIds.map(String) : [];
   return {
     id: String(league.id),
     name: String(league.name || '').trim(),
@@ -440,7 +443,7 @@ export function mapLeagueToDb(league) {
     game: String(league.game || 'EA Sports FC 27').trim(),
     start_date: sanitizeIsoDate(league.startDate),
     end_date: sanitizeIsoDate(league.endDate),
-    max_clubs: Math.min(64, Math.max(2, Number(league.maxClubs) || 20)),
+    max_clubs: Math.min(64, Math.max(2, Number(league.maxClubs) || 20, memberIds.length)),
     no_show_penalty: Boolean(league.noShowPenalty),
     two_party_verify: Boolean(league.twoPartyVerify),
     ai_score_ocr: league.aiScoreOcr !== false,
@@ -450,7 +453,7 @@ export function mapLeagueToDb(league) {
     format: league.format === 'bracket' ? 'bracket' : 'round_robin',
     match_legs: league.matchLegs === 'home_away' ? 'home_away' : 'single',
     final_legs: league.finalLegs === 'home_away' ? 'home_away' : 'single',
-    member_ids: Array.isArray(league.memberIds) ? league.memberIds.map(String) : [],
+    member_ids: memberIds,
     team_names:
       league.teamNames && typeof league.teamNames === 'object' ? league.teamNames : {},
   };
@@ -892,12 +895,25 @@ export async function createLeagueRecord(league) {
   }
 }
 
-export async function saveLeagueRoster(leagueId, memberIds, teamNames) {
+export async function saveLeagueRoster(leagueId, memberIds, teamNames, maxClubs = null) {
+  const safeMemberIds = Array.isArray(memberIds) ? memberIds.map(String) : [];
+  const resolvedMaxClubs =
+    maxClubs != null
+      ? Math.min(64, Math.max(2, Number(maxClubs) || 20, safeMemberIds.length))
+      : null;
+
   if (!supabase) {
-    return { data: { memberIds, teamNames }, error: null, skipped: true };
+    return {
+      data: {
+        memberIds: safeMemberIds,
+        teamNames,
+        ...(resolvedMaxClubs != null ? { maxClubs: resolvedMaxClubs } : {}),
+      },
+      error: null,
+      skipped: true,
+    };
   }
   try {
-    const safeMemberIds = Array.isArray(memberIds) ? memberIds.map(String) : [];
     const safeTeamNames =
       teamNames && typeof teamNames === 'object'
         ? Object.fromEntries(
@@ -905,12 +921,15 @@ export async function saveLeagueRoster(leagueId, memberIds, teamNames) {
           )
         : {};
 
+    const updatePayload = {
+      member_ids: safeMemberIds,
+      team_names: safeTeamNames,
+      ...(resolvedMaxClubs != null ? { max_clubs: resolvedMaxClubs } : {}),
+    };
+
     const { data, error } = await runAdaptiveUpdate(
       'leagues',
-      {
-        member_ids: safeMemberIds,
-        team_names: safeTeamNames,
-      },
+      updatePayload,
       'id',
       String(leagueId)
     );
@@ -1022,7 +1041,10 @@ export async function saveLeagueFixtures(fixturesList) {
     for (let i = 0; i < list.length; i += CHUNK_SIZE) {
       const chunk = list.slice(i, i + CHUNK_SIZE);
       const payloads = chunk.map((fx) => filterPayloadForTable('fixtures', mapFixtureToDb(fx)));
-      const { data, error } = await supabase.from('fixtures').insert(payloads).select();
+      const { data, error } = await supabase
+        .from('fixtures')
+        .upsert(payloads, { onConflict: 'id', ignoreDuplicates: true })
+        .select();
       if (!error && Array.isArray(data)) {
         saved.push(...data.map(mapFixtureFromDb).filter(Boolean));
         continue;
@@ -1032,6 +1054,9 @@ export async function saveLeagueFixtures(fixturesList) {
         const payload = mapFixtureToDb(fx);
         const res = await runAdaptiveInsert('fixtures', payload);
         if (res.error) {
+          if (String(res.error.code || '') === '23505') {
+            continue;
+          }
           return { data: saved, error: res.error, skipped: false };
         }
         saved.push(res.data ? mapFixtureFromDb(res.data) : fx);
@@ -1232,6 +1257,31 @@ export async function deleteMatchResult(matchId) {
     return { data: null, error, skipped: false };
   } catch (error) {
     return { data: null, error, skipped: false };
+  }
+}
+
+export async function deleteMatchesByIds(matchIds) {
+  const ids = [...new Set((matchIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
+  if (ids.length === 0) {
+    return { deletedIds: [], error: null, skipped: true };
+  }
+  if (!supabase) {
+    return { deletedIds: ids, error: null, skipped: true };
+  }
+  try {
+    const deletedIds = [];
+    const CHUNK_SIZE = 100;
+    for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+      const chunk = ids.slice(i, i + CHUNK_SIZE);
+      const { error } = await supabase.from('matches').delete().in('id', chunk);
+      if (error) {
+        return { deletedIds, error, skipped: false };
+      }
+      deletedIds.push(...chunk);
+    }
+    return { deletedIds, error: null, skipped: false };
+  } catch (error) {
+    return { deletedIds: [], error, skipped: false };
   }
 }
 

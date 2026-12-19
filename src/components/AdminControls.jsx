@@ -218,6 +218,7 @@ export function AdminControls({
   members,
   setMatches,
   onGenerateFixtures,
+  onRemoveMemberFixtures,
   generatingFixtures = false,
   duplicateFixtureCount = 0,
   cleaningDuplicates = false,
@@ -387,15 +388,60 @@ export function AdminControls({
   const handleToggleRosterMember = async (memberId, inLeague) => {
     const target = modalLeague;
     const previousLeague = target;
+    if (!inLeague && target.memberIds.length >= 64) {
+      showToast(
+        lang === 'es'
+          ? 'El máximo permitido por torneo es de 64 jugadores.'
+          : 'Maximum roster size per tournament is 64 players.'
+      );
+      return;
+    }
+
     const nextMemberIds = inLeague
       ? target.memberIds.filter((id) => id !== memberId)
       : [...target.memberIds, memberId];
-    updateLeagueInList(target.id, (prev) => ({ ...prev, memberIds: nextMemberIds }));
+    const nextMaxClubs = Math.min(
+      64,
+      Math.max(Number(target.maxClubs) || 20, nextMemberIds.length)
+    );
+    const updatedLeague = {
+      ...target,
+      memberIds: nextMemberIds,
+      maxClubs: nextMaxClubs,
+    };
 
-    const { error } = await saveLeagueRoster(target.id, nextMemberIds, target.teamNames);
+    updateLeagueInList(target.id, (prev) => ({
+      ...prev,
+      memberIds: nextMemberIds,
+      maxClubs: nextMaxClubs,
+    }));
+
+    const { error } = await saveLeagueRoster(
+      target.id,
+      nextMemberIds,
+      target.teamNames,
+      nextMaxClubs
+    );
     if (error) {
       updateLeagueInList(target.id, previousLeague);
       showToast(formatSupabaseError(error, lang));
+      return;
+    }
+
+    // Automatically sync pending games when adding or removing a player in an open tournament
+    if (updatedLeague.status !== 'completed') {
+      if (inLeague) {
+        await onRemoveMemberFixtures?.(target.id, memberId);
+      } else if (
+        updatedLeague.format !== 'bracket' &&
+        nextMemberIds.length >= 2 &&
+        onGenerateFixtures
+      ) {
+        await onGenerateFixtures(updatedLeague, {
+          silentIfNone: true,
+          autoFromRoster: true,
+        });
+      }
     }
   };
 
@@ -424,13 +470,25 @@ export function AdminControls({
 
   const handleSaveRoster = async () => {
     const target = modalLeague;
-    const { error } = await saveLeagueRoster(target.id, target.memberIds, target.teamNames);
-    if (error) {
-      showToast(formatSupabaseError(error, lang));
-      return;
+    const nextMaxClubs = Math.min(
+      64,
+      Math.max(Number(target.maxClubs) || 20, target.memberIds.length)
+    );
+    if (nextMaxClubs !== target.maxClubs) {
+      updateLeagueInList(target.id, (prev) => ({ ...prev, maxClubs: nextMaxClubs }));
+      const { error } = await saveLeagueRoster(
+        target.id,
+        target.memberIds,
+        target.teamNames,
+        nextMaxClubs
+      );
+      if (error) {
+        showToast(formatSupabaseError(error, lang));
+        return;
+      }
     }
+
     setShowManageRoster(false);
-    showToast(lang === 'es' ? 'Plantilla guardada.' : 'Roster updated!');
   };
 
   const handleResetLeague = async (target = league) => {
@@ -645,8 +703,8 @@ export function AdminControls({
             >
               {generatingFixtures
                 ? lang === 'es'
-                  ? 'Generando...'
-                  : 'Generating...'
+                  ? 'Sincronizando...'
+                  : 'Syncing...'
                 : league.format === 'bracket'
                   ? lang === 'es'
                     ? 'Generar Llaves'
@@ -1587,12 +1645,21 @@ export function AdminControls({
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between">
-                <h3 className="text-base font-black flex items-center gap-2">
-                  <Users className="w-4 h-4 text-emerald-400" />
-                  {lang === 'es'
-                    ? `Gestionar Plantilla — ${modalLeague.name} (${modalLeague.memberIds.length}/${modalLeague.maxClubs})`
-                    : `Manage Roster — ${modalLeague.name} (${modalLeague.memberIds.length}/${modalLeague.maxClubs})`}
-                </h3>
+                <div>
+                  <h3 className="text-base font-black flex items-center gap-2">
+                    <Users className="w-4 h-4 text-emerald-400" />
+                    {lang === 'es'
+                      ? `Gestionar Plantilla — ${modalLeague.name} (${modalLeague.memberIds.length}/${Math.max(modalLeague.maxClubs, modalLeague.memberIds.length)})`
+                      : `Manage Roster — ${modalLeague.name} (${modalLeague.memberIds.length}/${Math.max(modalLeague.maxClubs, modalLeague.memberIds.length)})`}
+                  </h3>
+                  {modalLeague.status !== 'completed' && modalLeague.format !== 'bracket' && (
+                    <p className={`text-[11px] mt-0.5 ${mutedText}`}>
+                      {lang === 'es'
+                        ? 'Agregar un jugador genera sus partidos pendientes. Eliminar un jugador borra sus partidos restantes y anula sus resultados previos para mantener la tabla justa.'
+                        : 'Adding a player generates their pending games. Removing a player removes their remaining games and nulls all previous results so standings stay fair.'}
+                    </p>
+                  )}
+                </div>
                 <button onClick={() => setShowManageRoster(false)} className="p-1.5 rounded-lg hover:bg-slate-800">
                   <X className="w-4 h-4" />
                 </button>

@@ -362,8 +362,6 @@ export function generateRoundRobinFixtures(
     parsedEnd && !Number.isNaN(parsedEnd.getTime()) && parsedEnd > baseDate
       ? Math.max(1, Math.round((parsedEnd.getTime() - baseDate.getTime()) / (24 * 60 * 60 * 1000)))
       : null;
-  const stamp = Date.now();
-  let seq = 0;
   let nextGw = existingMaxGw;
 
   for (let round = 0; round < totalScheduleRounds; round += 1) {
@@ -389,9 +387,12 @@ export function generateRoundRobinFixtures(
         .slice(0, 10);
 
       for (const pair of roundPairs) {
-        seq += 1;
+        const [pA, pB] = [String(pair.homeId), String(pair.awayId)].sort();
+        const fixtureId = isHomeAway
+          ? `fx-${league.id}-d-${pair.homeId}-${pair.awayId}`
+          : `fx-${league.id}-s-${pA}-${pB}`;
         generated.push({
-          id: `fx-${league.id}-${stamp}-${seq}`,
+          id: fixtureId,
           leagueId: league.id,
           gw: nextGw,
           date: matchDate,
@@ -1145,8 +1146,26 @@ export function computeLeagueAwards(
   lang = 'en'
 ) {
   const isAllTime = !targetLeague || targetLeague === 'all';
+  const rosterByLeagueId = new Map(
+    (allLeagues || []).map((lg) => [
+      lg.id,
+      new Set((lg.memberIds || []).map(String).filter(Boolean)),
+    ])
+  );
+  const targetRosterSet =
+    !isAllTime && Array.isArray(targetLeague?.memberIds) && targetLeague.memberIds.length > 0
+      ? new Set(targetLeague.memberIds.map(String).filter(Boolean))
+      : null;
+
+  const isMatchActiveInRoster = (mt) => {
+    const rosterSet = isAllTime ? rosterByLeagueId.get(mt.leagueId) : targetRosterSet;
+    if (!rosterSet || rosterSet.size === 0) return true;
+    return rosterSet.has(String(mt.homeId)) && rosterSet.has(String(mt.awayId));
+  };
+
   const scopedMatches = (allMatches || [])
     .filter((mt) => (isAllTime ? true : mt.leagueId === targetLeague.id))
+    .filter(isMatchActiveInRoster)
     .sort((a, b) => Number(a.gw) - Number(b.gw) || String(a.date).localeCompare(String(b.date)));
 
   const approved = scopedMatches.filter((mt) => mt.status === 'approved');
@@ -1400,8 +1419,21 @@ export function computeLeagueAwards(
 export function computeTrophyCaseData(leagues, matches, members, customAwards = []) {
   const memberList = (members || []).filter((m) => m.id !== 'm0');
   const memberMap = new Map(memberList.map((m) => [m.id, m]));
+  const rosterByLeagueId = new Map(
+    (leagues || []).map((lg) => [
+      lg.id,
+      new Set((lg.memberIds || []).map(String).filter(Boolean)),
+    ])
+  );
   const approvedAll = (matches || [])
-    .filter((mt) => mt.status === 'approved')
+    .filter((mt) => {
+      if (mt.status !== 'approved') return false;
+      const rosterSet = rosterByLeagueId.get(mt.leagueId);
+      if (rosterSet && rosterSet.size > 0) {
+        return rosterSet.has(String(mt.homeId)) && rosterSet.has(String(mt.awayId));
+      }
+      return true;
+    })
     .sort((a, b) => String(a.date).localeCompare(String(b.date)) || Number(a.gw) - Number(b.gw));
 
   const honorsByMemberId = {};

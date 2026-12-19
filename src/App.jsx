@@ -50,6 +50,7 @@ import {
   createMemberProfile,
   deleteCustomAward,
   deleteFixturesByIds,
+  deleteMatchesByIds,
   deleteMatchResult,
   deleteMemberProfile,
   fetchInitialLeagueData,
@@ -333,9 +334,16 @@ export default function App() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [passwordRecoveryMode, setPasswordRecoveryMode] = useState(false);
   const [pendingClaimMemberId, setPendingClaimMemberId] = useState('');
+  const [initialDataReady, setInitialDataReady] = useState(!isSupabaseConfigured);
   const [generatingFixtures, setGeneratingFixtures] = useState(false);
   const [cleaningDuplicates, setCleaningDuplicates] = useState(false);
   const generatingFixturesRef = useRef(false);
+  const fixturesRef = useRef(fixtures);
+  fixturesRef.current = fixtures;
+  const matchesRef = useRef(matches);
+  matchesRef.current = matches;
+  const fixtureQueueRef = useRef(Promise.resolve());
+  const autoSyncRef = useRef({ generate: '', orphan: '', orphanMatches: '' });
   const membersRef = useRef(members);
   const pendingClaimRef = useRef(pendingClaimMemberId);
   const leagueIdRef = useRef(activeLeagueId);
@@ -693,6 +701,34 @@ export default function App() {
       showToast(msg);
       return { ok: false, error: msg };
     }
+
+    const removedFixtureIds = (fixturesRef.current || [])
+      .filter((fx) => fx.homeId === memberId || fx.awayId === memberId)
+      .map((fx) => fx.id);
+    if (removedFixtureIds.length > 0) {
+      const removedSet = new Set(removedFixtureIds);
+      fixturesRef.current = (fixturesRef.current || []).filter((fx) => !removedSet.has(fx.id));
+      setFixtures((prev) => prev.filter((fx) => !removedSet.has(fx.id)));
+      await deleteFixturesByIds(removedFixtureIds);
+    }
+
+    const openLeagueIds = new Set(
+      previousLeagues.filter((lg) => lg.status !== 'completed').map((lg) => lg.id)
+    );
+    const nulledMatchIds = (matchesRef.current || [])
+      .filter(
+        (mt) =>
+          openLeagueIds.has(mt.leagueId) &&
+          (mt.homeId === memberId || mt.awayId === memberId)
+      )
+      .map((mt) => mt.id);
+    if (nulledMatchIds.length > 0) {
+      const nulledSet = new Set(nulledMatchIds);
+      matchesRef.current = (matchesRef.current || []).filter((mt) => !nulledSet.has(mt.id));
+      setMatches((prev) => prev.filter((mt) => !nulledSet.has(mt.id)));
+      await deleteMatchesByIds(nulledMatchIds);
+    }
+
     showToast(lang === 'es' ? 'Miembro eliminado.' : 'Member removed.');
     return { ok: true };
   };
@@ -944,79 +980,87 @@ export default function App() {
 
     const initSupabaseData = async () => {
       let hydratedMembers = INITIAL_MEMBERS;
+      let hydratedSuccessfully = !isSupabaseConfigured;
 
-      if (isSupabaseConfigured) {
-        const { data } = await fetchInitialLeagueData(joinLeagueId);
-        if (!cancelled && data) {
-          if (data.members) {
-            hydratedMembers = data.members;
-            setMembers(data.members);
+      try {
+        if (isSupabaseConfigured) {
+          const { data } = await fetchInitialLeagueData(joinLeagueId);
+          if (!cancelled && data) {
+            hydratedSuccessfully = true;
+            if (data.members) {
+              hydratedMembers = data.members;
+              setMembers(data.members);
+            }
+            if (data.leagues && data.leagues.length > 0) {
+              const hydratedLeagues = applyAiOcrOverridesToLeagues(data.leagues);
+              setLeagues(hydratedLeagues);
+              const savedLeagueId = !joinLeagueId
+                ? (() => {
+                    try {
+                      return window.localStorage?.getItem(ACTIVE_LEAGUE_STORAGE_KEY) || '';
+                    } catch {
+                      return '';
+                    }
+                  })()
+                : '';
+              const preservedLeague = savedLeagueId
+                ? hydratedLeagues.find((lg) => lg.id === savedLeagueId)
+                : null;
+              setActiveLeagueId(preservedLeague?.id || data.league?.id || hydratedLeagues[0].id);
+            } else if (data.league) {
+              setLeagues(applyAiOcrOverridesToLeagues([data.league]));
+              setActiveLeagueId(data.league.id);
+            }
+            if (Array.isArray(data.fixtures)) setFixtures(data.fixtures);
+            if (Array.isArray(data.matches)) setMatches(data.matches);
+            if (Array.isArray(data.customAwards)) setCustomAwards(data.customAwards);
           }
-          if (data.leagues && data.leagues.length > 0) {
-            const hydratedLeagues = applyAiOcrOverridesToLeagues(data.leagues);
-            setLeagues(hydratedLeagues);
-            const savedLeagueId = !joinLeagueId
-              ? (() => {
-                  try {
-                    return window.localStorage?.getItem(ACTIVE_LEAGUE_STORAGE_KEY) || '';
-                  } catch {
-                    return '';
-                  }
-                })()
-              : '';
-            const preservedLeague = savedLeagueId
-              ? hydratedLeagues.find((lg) => lg.id === savedLeagueId)
-              : null;
-            setActiveLeagueId(preservedLeague?.id || data.league?.id || hydratedLeagues[0].id);
-          } else if (data.league) {
-            setLeagues(applyAiOcrOverridesToLeagues([data.league]));
-            setActiveLeagueId(data.league.id);
+
+          const { user } = await getActiveAuthUser();
+          if (cancelled) return;
+
+          if (user) {
+            setSupabaseUser(user);
+            await finalizeAuthenticatedMember(user, hydratedMembers, initialClaimId);
+            return;
           }
-          if (Array.isArray(data.fixtures)) setFixtures(data.fixtures);
-          if (Array.isArray(data.matches)) setMatches(data.matches);
-          if (Array.isArray(data.customAwards)) setCustomAwards(data.customAwards);
-        }
 
-        const { user } = await getActiveAuthUser();
-        if (cancelled) return;
-
-        if (user) {
-          setSupabaseUser(user);
-          await finalizeAuthenticatedMember(user, hydratedMembers, initialClaimId);
+          // Guest arrived via ?claim=<memberId>: open the Claim Profile auth modal instead of faking a claim
+          if (initialClaimId) {
+            const target = hydratedMembers.find((m) => m.id === initialClaimId);
+            if (target) {
+              if (target.authUserId) {
+                clearPendingClaim();
+                showToast(
+                  lang === 'es'
+                    ? `El perfil ${target.gamertag} ya está vinculado. Inicia sesión con tu cuenta.`
+                    : `${target.gamertag} is already claimed. Sign in with your account.`
+                );
+                setShowAuthModal(true);
+              } else {
+                setPendingClaimMemberId(target.id);
+                pendingClaimRef.current = target.id;
+                setShowAuthModal(true);
+              }
+            } else {
+              clearPendingClaim();
+            }
+          }
           return;
         }
 
-        // Guest arrived via ?claim=<memberId>: open the Claim Profile auth modal instead of faking a claim
-        if (initialClaimId) {
+        // Local preview mode (Supabase not configured)
+        if (!cancelled && initialClaimId) {
           const target = hydratedMembers.find((m) => m.id === initialClaimId);
           if (target) {
-            if (target.authUserId) {
-              clearPendingClaim();
-              showToast(
-                lang === 'es'
-                  ? `El perfil ${target.gamertag} ya está vinculado. Inicia sesión con tu cuenta.`
-                  : `${target.gamertag} is already claimed. Sign in with your account.`
-              );
-              setShowAuthModal(true);
-            } else {
-              setPendingClaimMemberId(target.id);
-              pendingClaimRef.current = target.id;
-              setShowAuthModal(true);
-            }
-          } else {
+            setCurrentUserId(target.id);
             clearPendingClaim();
+            showToast(`Profile claimed: ${target.gamertag}`);
           }
         }
-        return;
-      }
-
-      // Local preview mode (Supabase not configured)
-      if (!cancelled && initialClaimId) {
-        const target = hydratedMembers.find((m) => m.id === initialClaimId);
-        if (target) {
-          setCurrentUserId(target.id);
-          clearPendingClaim();
-          showToast(`Profile claimed: ${target.gamertag}`);
+      } finally {
+        if (!cancelled && hydratedSuccessfully) {
+          setInitialDataReady(true);
         }
       }
     };
@@ -1054,10 +1098,20 @@ export default function App() {
     };
   }, []);
 
-  const completedLeagueMatches = useMemo(
-    () => matches.filter((mt) => mt.leagueId === league.id),
-    [matches, league.id]
-  );
+  const completedLeagueMatches = useMemo(() => {
+    const rosterIds = Array.isArray(league?.memberIds) ? league.memberIds : [];
+    const rosterSet = rosterIds.length > 0 ? new Set(rosterIds.map(String)) : null;
+    return matches.filter((mt) => {
+      if (mt.leagueId !== league.id) return false;
+      if (
+        rosterSet &&
+        (!rosterSet.has(String(mt.homeId)) || !rosterSet.has(String(mt.awayId)))
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [matches, league.id, league.memberIds]);
 
   const pendingMatches = useMemo(
     () => completedLeagueMatches.filter((mt) => mt.status === 'pending'),
@@ -1352,96 +1406,399 @@ export default function App() {
       }));
   }, [league, userMemberLeagues, matches, members]);
 
-  const handleGenerateFixtures = async (targetLeagueOrId = league) => {
-    if (generatingFixturesRef.current) return;
+  const missingFixtureCount = useMemo(() => {
+    if (!league || league.status === 'completed' || league.format === 'bracket') {
+      return 0;
+    }
+    if ((league.memberIds?.length || 0) < 2) return 0;
+    return generateLeagueFixtures(league, normalizedLeagueFixtures, matches, members).length;
+  }, [league, normalizedLeagueFixtures, matches, members]);
+
+  const handleGenerateFixtures = async (targetLeagueOrId = league, options = {}) => {
+    const { silentIfNone = false, autoFromRoster = false } = options || {};
     const targetLeague =
       typeof targetLeagueOrId === 'string'
         ? leagues.find((lg) => lg.id === targetLeagueOrId) || league
         : targetLeagueOrId || league;
+
     if (!isAdmin) {
-      showToast(
-        lang === 'es'
-          ? 'Se requieren permisos de administrador.'
-          : 'Admin permission required.'
-      );
-      return;
+      if (!silentIfNone) {
+        showToast(
+          lang === 'es'
+            ? 'Se requieren permisos de administrador.'
+            : 'Admin permission required.'
+        );
+      }
+      return { generatedCount: 0 };
     }
 
     const rosterCount = Array.isArray(targetLeague?.memberIds)
       ? targetLeague.memberIds.length
       : 0;
     if (rosterCount < 2) {
-      showToast(
-        lang === 'es'
-          ? 'Agrega al menos 2 jugadores a la plantilla antes de generar partidos.'
-          : 'Add at least 2 players to the roster before generating fixtures.'
-      );
-      return;
-    }
-
-    const { validFixtures: cleanExistingFixtures } = normalizeLeagueFixtures(
-      targetLeague,
-      fixtures,
-      matches
-    );
-    const newFixtures = generateLeagueFixtures(
-      targetLeague,
-      cleanExistingFixtures,
-      matches,
-      members
-    );
-    if (newFixtures.length === 0) {
-      if (targetLeague.format === 'bracket') {
-        const br = computeTournamentBracket(
-          targetLeague,
-          matches,
-          cleanExistingFixtures,
-          members
-        );
-        showToast(
-          br?.championId
-            ? lang === 'es'
-              ? 'El torneo ya tiene campeón definido.'
-              : 'All bracket rounds are complete and a champion is decided.'
-            : lang === 'es'
-              ? 'Los partidos de la ronda actual ya existen. Aprueba los resultados para desbloquear la siguiente ronda.'
-              : 'Current round fixtures are ready. Approve results to unlock the next knockout round.'
-        );
-      } else {
+      if (!silentIfNone) {
         showToast(
           lang === 'es'
-            ? 'Todas las jornadas para esta plantilla ya están generadas.'
-            : 'All round-robin fixtures are already generated for this roster.'
+            ? 'Agrega al menos 2 jugadores a la plantilla antes de generar partidos.'
+            : 'Add at least 2 players to the roster before generating fixtures.'
         );
       }
+      return { generatedCount: 0 };
+    }
+
+    // Serialize concurrent roster additions so rapid clicks never lose games or create duplicates
+    const runTask = async () => {
+      generatingFixturesRef.current = true;
+      setGeneratingFixtures(true);
+      try {
+        const currentFixtures = fixturesRef.current || [];
+        const { validFixtures: cleanExistingFixtures } = normalizeLeagueFixtures(
+          targetLeague,
+          currentFixtures,
+          matches
+        );
+        const newFixtures = generateLeagueFixtures(
+          targetLeague,
+          cleanExistingFixtures,
+          matches,
+          members
+        );
+
+        if (newFixtures.length === 0) {
+          if (!silentIfNone) {
+            if (targetLeague.format === 'bracket') {
+              const br = computeTournamentBracket(
+                targetLeague,
+                matches,
+                cleanExistingFixtures,
+                members
+              );
+              showToast(
+                br?.championId
+                  ? lang === 'es'
+                    ? 'El torneo ya tiene campeón definido.'
+                    : 'All bracket rounds are complete and a champion is decided.'
+                  : lang === 'es'
+                    ? 'Los partidos de la ronda actual ya existen. Aprueba los resultados para desbloquear la siguiente ronda.'
+                    : 'Current round fixtures are ready. Approve results to unlock the next knockout round.'
+              );
+            } else {
+              showToast(
+                lang === 'es'
+                  ? 'Todas las jornadas para esta plantilla ya están generadas.'
+                  : 'All round-robin fixtures are already generated for this roster.'
+              );
+            }
+          }
+          return { generatedCount: 0 };
+        }
+
+        const { data, error } = await saveLeagueFixtures(newFixtures);
+        if (error) {
+          showToast(formatSupabaseError(error, lang));
+          return { generatedCount: 0, error };
+        }
+
+        const savedFixtures = Array.isArray(data) && data.length > 0 ? data : newFixtures;
+        const mergeById = (baseList) => {
+          const seenIds = new Set(baseList.map((f) => f.id));
+          const toAppend = savedFixtures.filter((f) => !seenIds.has(f.id));
+          return toAppend.length > 0 ? [...baseList, ...toAppend] : baseList;
+        };
+        const nextFixtures = mergeById(currentFixtures);
+        const addedCount = nextFixtures.length - currentFixtures.length;
+        fixturesRef.current = nextFixtures;
+        setFixtures((prev) => mergeById(prev));
+        if (addedCount > 0) {
+          showToast(
+            autoFromRoster
+              ? lang === 'es'
+                ? `Plantilla sincronizada: se generaron ${addedCount} nuevos partidos pendientes.`
+                : `Roster synced: generated ${addedCount} new pending games!`
+              : targetLeague.format === 'bracket'
+                ? lang === 'es'
+                  ? `Se generaron ${addedCount} partidos de llaves para ${targetLeague.name}.`
+                  : `Generated ${addedCount} bracket fixtures for ${targetLeague.name}!`
+                : lang === 'es'
+                  ? `Se generaron ${addedCount} partidos para ${targetLeague.name}.`
+                  : `Generated ${addedCount} fixtures for ${targetLeague.name}!`
+          );
+        }
+        return { generatedCount: addedCount };
+      } finally {
+        generatingFixturesRef.current = false;
+        setGeneratingFixtures(false);
+      }
+    };
+
+    const queued = fixtureQueueRef.current.then(runTask, runTask);
+    fixtureQueueRef.current = queued.then(
+      () => {},
+      () => {}
+    );
+    return queued;
+  };
+
+  const handleRemoveMemberFixtures = async (
+    targetLeagueId,
+    removedMemberId,
+    options = {}
+  ) => {
+    const { silent = false } = options || {};
+    if (!isAdmin || !targetLeagueId || !removedMemberId) {
+      return { removedCount: 0, nulledMatchesCount: 0 };
+    }
+
+    const removedIdStr = String(removedMemberId);
+    const runTask = async () => {
+      const currentFixtures = fixturesRef.current || [];
+      const fixturesToRemove = currentFixtures.filter(
+        (fx) =>
+          fx.leagueId === targetLeagueId &&
+          (String(fx.homeId) === removedIdStr || String(fx.awayId) === removedIdStr)
+      );
+
+      const currentMatches = matchesRef.current || [];
+      const matchesToNull = currentMatches.filter(
+        (mt) =>
+          mt.leagueId === targetLeagueId &&
+          (String(mt.homeId) === removedIdStr || String(mt.awayId) === removedIdStr)
+      );
+
+      if (fixturesToRemove.length === 0 && matchesToNull.length === 0) {
+        return { removedCount: 0, nulledMatchesCount: 0 };
+      }
+
+      const fixtureIdsToRemove = fixturesToRemove.map((fx) => fx.id);
+      const matchIdsToNull = matchesToNull.map((mt) => mt.id);
+
+      let removedFixturesCount = 0;
+      let nulledMatchesCount = 0;
+
+      if (fixtureIdsToRemove.length > 0) {
+        const { error: fxError } = await deleteFixturesByIds(fixtureIdsToRemove);
+        if (fxError) {
+          if (!silent) {
+            showToast(formatSupabaseError(fxError, lang));
+          }
+          return { removedCount: 0, nulledMatchesCount: 0, error: fxError };
+        }
+        const removedFxSet = new Set(fixtureIdsToRemove);
+        fixturesRef.current = (fixturesRef.current || []).filter(
+          (fx) => !removedFxSet.has(fx.id)
+        );
+        setFixtures((prev) => prev.filter((fx) => !removedFxSet.has(fx.id)));
+        removedFixturesCount = fixtureIdsToRemove.length;
+      }
+
+      if (matchIdsToNull.length > 0) {
+        const { error: mtError } = await deleteMatchesByIds(matchIdsToNull);
+        if (mtError) {
+          if (!silent) {
+            showToast(formatSupabaseError(mtError, lang));
+          }
+          return {
+            removedCount: removedFixturesCount,
+            nulledMatchesCount: 0,
+            error: mtError,
+          };
+        }
+        const nulledMtSet = new Set(matchIdsToNull);
+        matchesRef.current = (matchesRef.current || []).filter(
+          (mt) => !nulledMtSet.has(mt.id)
+        );
+        setMatches((prev) => prev.filter((mt) => !nulledMtSet.has(mt.id)));
+        nulledMatchesCount = matchIdsToNull.length;
+      }
+
+      if (!silent) {
+        const removedPlayer = membersRef.current.find((m) => m.id === removedIdStr);
+        const playerLabel = removedPlayer?.gamertag || (lang === 'es' ? 'Jugador' : 'Player');
+        if (nulledMatchesCount > 0 && removedFixturesCount > 0) {
+          showToast(
+            lang === 'es'
+              ? `${playerLabel} eliminado: ${nulledMatchesCount} partidos jugados anulados y ${removedFixturesCount} pendientes limpiados. Tabla ajustada.`
+              : `Removed ${playerLabel}: nulled ${nulledMatchesCount} played games & cleared ${removedFixturesCount} pending games. Standings adjusted.`
+          );
+        } else if (nulledMatchesCount > 0) {
+          showToast(
+            lang === 'es'
+              ? `${playerLabel} eliminado: ${nulledMatchesCount} partidos jugados anulados. Tabla ajustada.`
+              : `Removed ${playerLabel}: nulled ${nulledMatchesCount} played games. Standings adjusted.`
+          );
+        } else {
+          showToast(
+            lang === 'es'
+              ? `${playerLabel} eliminado: se limpiaron ${removedFixturesCount} partidos pendientes.`
+              : `Removed ${playerLabel}: cleared ${removedFixturesCount} pending games.`
+          );
+        }
+      }
+      return { removedCount: removedFixturesCount, nulledMatchesCount };
+    };
+
+    const queued = fixtureQueueRef.current.then(runTask, runTask);
+    fixtureQueueRef.current = queued.then(
+      () => {},
+      () => {}
+    );
+    return queued;
+  };
+
+  const handleCleanupOrphanedData = async (
+    targetLeagueId,
+    orphanFixtureIds = [],
+    orphanMatchIds = []
+  ) => {
+    if (
+      !isAdmin ||
+      !targetLeagueId ||
+      (orphanFixtureIds.length === 0 && orphanMatchIds.length === 0)
+    ) {
+      return { removedCount: 0, nulledMatchesCount: 0 };
+    }
+
+    const runTask = async () => {
+      const fxTargetSet = new Set(orphanFixtureIds);
+      const mtTargetSet = new Set(orphanMatchIds);
+      const existingFxToDelete = (fixturesRef.current || [])
+        .filter((fx) => fx.leagueId === targetLeagueId && fxTargetSet.has(fx.id))
+        .map((fx) => fx.id);
+      const existingMtToDelete = (matchesRef.current || [])
+        .filter((mt) => mt.leagueId === targetLeagueId && mtTargetSet.has(mt.id))
+        .map((mt) => mt.id);
+
+      if (existingFxToDelete.length === 0 && existingMtToDelete.length === 0) {
+        return { removedCount: 0, nulledMatchesCount: 0 };
+      }
+
+      let removedFxCount = 0;
+      let nulledMtCount = 0;
+
+      if (existingFxToDelete.length > 0) {
+        const { error } = await deleteFixturesByIds(existingFxToDelete);
+        if (!error) {
+          const removedSet = new Set(existingFxToDelete);
+          fixturesRef.current = (fixturesRef.current || []).filter(
+            (fx) => !removedSet.has(fx.id)
+          );
+          setFixtures((prev) => prev.filter((fx) => !removedSet.has(fx.id)));
+          removedFxCount = existingFxToDelete.length;
+        }
+      }
+
+      if (existingMtToDelete.length > 0) {
+        const { error } = await deleteMatchesByIds(existingMtToDelete);
+        if (!error) {
+          const nulledSet = new Set(existingMtToDelete);
+          matchesRef.current = (matchesRef.current || []).filter(
+            (mt) => !nulledSet.has(mt.id)
+          );
+          setMatches((prev) => prev.filter((mt) => !nulledSet.has(mt.id)));
+          nulledMtCount = existingMtToDelete.length;
+        }
+      }
+
+      if (nulledMtCount > 0 && removedFxCount > 0) {
+        showToast(
+          lang === 'es'
+            ? `Plantilla sincronizada: ${nulledMtCount} resultados anulados y ${removedFxCount} partidos pendientes limpiados.`
+            : `Roster synced: nulled ${nulledMtCount} results & cleared ${removedFxCount} pending games for removed players.`
+        );
+      } else if (nulledMtCount > 0) {
+        showToast(
+          lang === 'es'
+            ? `Plantilla sincronizada: ${nulledMtCount} resultados de jugadores retirados anulados. Tabla ajustada.`
+            : `Roster synced: nulled ${nulledMtCount} results for withdrawn players. Standings adjusted.`
+        );
+      } else if (removedFxCount > 0) {
+        showToast(
+          lang === 'es'
+            ? `Plantilla sincronizada: se limpiaron ${removedFxCount} partidos de jugadores fuera de la liga.`
+            : `Roster synced: cleared ${removedFxCount} games for removed players.`
+        );
+      }
+      return { removedCount: removedFxCount, nulledMatchesCount: nulledMtCount };
+    };
+
+    const queued = fixtureQueueRef.current.then(runTask, runTask);
+    fixtureQueueRef.current = queued.then(
+      () => {},
+      () => {}
+    );
+    return queued;
+  };
+
+  // Automatically sync missing games & null/clean withdrawn-player games for open round-robin tournaments
+  useEffect(() => {
+    if (
+      !initialDataReady ||
+      !isAdmin ||
+      !league ||
+      league.status === 'completed' ||
+      league.format === 'bracket'
+    ) {
       return;
     }
 
-    generatingFixturesRef.current = true;
-    setGeneratingFixtures(true);
-    try {
-      const { data, error } = await saveLeagueFixtures(newFixtures);
-      if (error) {
-        showToast(formatSupabaseError(error, lang));
-        return;
-      }
+    const rosterIds = Array.isArray(league.memberIds)
+      ? [...new Set(league.memberIds.map(String).filter(Boolean))]
+      : [];
+    if (rosterIds.length === 0) return;
+    const rosterSet = new Set(rosterIds);
+    const rosterSig = `${league.id}|${rosterIds.slice().sort().join(',')}|${league.matchLegs || 'single'}`;
 
-      const savedFixtures = Array.isArray(data) && data.length > 0 ? data : newFixtures;
-      setFixtures((prev) => [...prev, ...savedFixtures]);
-      showToast(
-        targetLeague.format === 'bracket'
-          ? lang === 'es'
-            ? `Se generaron ${savedFixtures.length} partidos de llaves para ${targetLeague.name}.`
-            : `Generated ${savedFixtures.length} bracket fixtures for ${targetLeague.name}!`
-          : lang === 'es'
-            ? `Se generaron ${savedFixtures.length} partidos para ${targetLeague.name}.`
-            : `Generated ${savedFixtures.length} fixtures for ${targetLeague.name}!`
-      );
-    } finally {
-      generatingFixturesRef.current = false;
-      setGeneratingFixtures(false);
+    const orphanedFixtureIds = fixtures
+      .filter(
+        (fx) =>
+          fx.leagueId === league.id &&
+          (!rosterSet.has(String(fx.homeId)) || !rosterSet.has(String(fx.awayId)))
+      )
+      .map((fx) => fx.id);
+
+    const orphanedMatchIds = matches
+      .filter(
+        (mt) =>
+          mt.leagueId === league.id &&
+          (!rosterSet.has(String(mt.homeId)) || !rosterSet.has(String(mt.awayId)))
+      )
+      .map((mt) => mt.id);
+
+    if (orphanedFixtureIds.length > 0 || orphanedMatchIds.length > 0) {
+      const fxToRun =
+        orphanedFixtureIds.length > 0 &&
+        autoSyncRef.current.orphan !== `${rosterSig}|${orphanedFixtureIds.slice().sort().join(',')}`
+          ? orphanedFixtureIds
+          : [];
+      const mtToRun =
+        orphanedMatchIds.length > 0 &&
+        autoSyncRef.current.orphanMatches !==
+          `${rosterSig}|${orphanedMatchIds.slice().sort().join(',')}`
+          ? orphanedMatchIds
+          : [];
+
+      if (fxToRun.length > 0) {
+        autoSyncRef.current.orphan = `${rosterSig}|${fxToRun.slice().sort().join(',')}`;
+      }
+      if (mtToRun.length > 0) {
+        autoSyncRef.current.orphanMatches = `${rosterSig}|${mtToRun.slice().sort().join(',')}`;
+      }
+      if (fxToRun.length > 0 || mtToRun.length > 0) {
+        handleCleanupOrphanedData(league.id, fxToRun, mtToRun);
+      }
     }
-  };
+
+    if (missingFixtureCount > 0 && rosterIds.length >= 2) {
+      const genSig = `${rosterSig}|${missingFixtureCount}`;
+      if (autoSyncRef.current.generate !== genSig) {
+        autoSyncRef.current.generate = genSig;
+        handleGenerateFixtures(league, {
+          silentIfNone: true,
+          autoFromRoster: true,
+        });
+      }
+    }
+  }, [initialDataReady, isAdmin, league, fixtures, matches, missingFixtureCount]);
 
   const handleCleanupDuplicateFixtures = async (targetLeagueOrId = league) => {
     if (cleaningDuplicates) return;
@@ -2185,6 +2542,7 @@ export default function App() {
               members={members}
               setMatches={setMatches}
               onGenerateFixtures={handleGenerateFixtures}
+              onRemoveMemberFixtures={handleRemoveMemberFixtures}
               generatingFixtures={generatingFixtures}
               duplicateFixtureCount={duplicateFixtureIds.length}
               cleaningDuplicates={cleaningDuplicates}
