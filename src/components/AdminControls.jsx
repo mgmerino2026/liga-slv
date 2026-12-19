@@ -16,8 +16,10 @@ import {
   X,
 } from 'lucide-react';
 import Flag from './Flag';
+import FcTeamPicker from './FcTeamPicker';
 import { INITIAL_LEAGUE } from '../data/seed';
 import { sendDiscordTestMessage } from '../lib/discord';
+import { normalizeClubKey, useFcTeamsCatalog } from '../lib/fcTeamsCatalog';
 import { formatLeagueFormatSummary } from '../lib/stats';
 import {
   createLeagueRecord,
@@ -263,6 +265,7 @@ export function AdminControls({
   const [rosterPlayerSearch, setRosterPlayerSearch] = useState('');
   const [createLeagueError, setCreateLeagueError] = useState('');
   const [settingsError, setSettingsError] = useState('');
+  const { teams: fcTeams, loading: fcTeamsLoading } = useFcTeamsCatalog();
 
   const modalLeague =
     allLeagues.find((item) => item.id === modalLeagueId) || league;
@@ -390,6 +393,29 @@ export function AdminControls({
     updateLeagueInList(target.id, (prev) => ({ ...prev, memberIds: nextMemberIds }));
 
     const { error } = await saveLeagueRoster(target.id, nextMemberIds, target.teamNames);
+    if (error) {
+      updateLeagueInList(target.id, previousLeague);
+      showToast(formatSupabaseError(error, lang));
+    }
+  };
+
+  const handleSelectMemberTeam = async (memberId, nextTeamName) => {
+    const target = modalLeague;
+    const previousLeague = target;
+    const nextTeamNames = { ...target.teamNames };
+    const trimmed = String(nextTeamName || '').trim();
+    if (trimmed) {
+      nextTeamNames[memberId] = trimmed;
+    } else {
+      delete nextTeamNames[memberId];
+    }
+
+    updateLeagueInList(target.id, (prev) => ({
+      ...prev,
+      teamNames: nextTeamNames,
+    }));
+
+    const { error } = await saveLeagueRoster(target.id, target.memberIds, nextTeamNames);
     if (error) {
       updateLeagueInList(target.id, previousLeague);
       showToast(formatSupabaseError(error, lang));
@@ -1539,6 +1565,18 @@ export function AdminControls({
             );
           });
 
+        const takenByMap = new Map();
+        for (const memberId of modalLeague.memberIds || []) {
+          const teamLabel = modalLeague.teamNames?.[memberId];
+          const key = normalizeClubKey(teamLabel);
+          if (!key || takenByMap.has(key)) continue;
+          const foundMember = members.find((item) => item.id === memberId);
+          takenByMap.set(key, {
+            memberId,
+            gamertag: foundMember?.gamertag || memberId,
+          });
+        }
+
         return (
           <div
             className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
@@ -1612,16 +1650,16 @@ export function AdminControls({
                         <span className={mutedText}>({m.displayName})</span>
                       </div>
                       {inLeague && (
-                        <input
-                          placeholder={lang === 'es' ? 'Equipo (ej. Real Madrid)' : 'Team name'}
-                          value={modalLeague.teamNames[m.id] || ''}
-                          onChange={(e) =>
-                            updateLeagueInList(modalLeague.id, (prev) => ({
-                              ...prev,
-                              teamNames: { ...prev.teamNames, [m.id]: e.target.value },
-                            }))
-                          }
-                          className={`px-2.5 py-1 rounded-lg border text-[11px] ${isLight ? 'bg-white border-slate-300' : 'bg-slate-900 border-slate-700'}`}
+                        <FcTeamPicker
+                          value={modalLeague.teamNames?.[m.id] || ''}
+                          onChange={(nextTeam) => handleSelectMemberTeam(m.id, nextTeam)}
+                          teams={fcTeams}
+                          loading={fcTeamsLoading}
+                          takenByMap={takenByMap}
+                          currentMemberId={m.id}
+                          lang={lang}
+                          isLight={isLight}
+                          mutedText={mutedText}
                         />
                       )}
                     </div>

@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { BarChart3, ChevronDown, ChevronUp } from 'lucide-react';
 import Flag from './Flag';
+import { ClubCrest } from './TeamSquadModal';
+import { useFcTeamsCatalog } from '../lib/fcTeamsCatalog';
 
 export function StandingsTable({
   standings,
@@ -16,7 +18,9 @@ export function StandingsTable({
   onInspectMember,
 }) {
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
+  const { findTeamByName } = useFcTeamsCatalog();
   const leader = standings[0];
+  const hasAnyTeam = standings.some((row) => Boolean(row.team));
 
   return (
     <div className={`p-5 rounded-2xl border ${collapsed ? '' : 'space-y-4'} ${surfaceBg}`}>
@@ -166,33 +170,50 @@ export function StandingsTable({
                   </td>
                 </tr>
               ) : (
-                standings.map((row, idx) => (
-                  <tr
-                    key={row.id}
-                    onDoubleClick={() => onInspectMember(row.id)}
-                    title={
-                      lang === 'es'
-                        ? 'Doble clic para ver estadísticas'
-                        : 'Double-click to inspect player stats'
-                    }
-                    className={`border-b transition-colors cursor-pointer ${
-                      isLight
-                        ? 'border-slate-100 hover:bg-slate-50'
-                        : 'border-slate-800/60 hover:bg-slate-800/50'
-                    }`}
-                  >
-                    <td className="py-2.5 pr-3 font-bold text-slate-400 tabular-nums">
-                      {idx + 1}
-                    </td>
-                    <td className="py-2.5 pr-3 font-bold flex items-center gap-2">
-                      <span>{row.gamertag}</span>
-                      <Flag country={row.country} />
-                      {row.team && (
-                        <span className={`text-[10px] font-normal ${mutedText}`}>
-                          ({row.team})
-                        </span>
-                      )}
-                    </td>
+                standings.map((row, idx) => {
+                  const matchedTeam = row.team ? findTeamByName(row.team) : null;
+                  return (
+                    <tr
+                      key={row.id}
+                      onDoubleClick={() => onInspectMember(row.id)}
+                      title={
+                        lang === 'es'
+                          ? 'Doble clic para ver estadísticas'
+                          : 'Double-click to inspect player stats'
+                      }
+                      className={`border-b transition-colors cursor-pointer ${
+                        isLight
+                          ? 'border-slate-100 hover:bg-slate-50'
+                          : 'border-slate-800/60 hover:bg-slate-800/50'
+                      }`}
+                    >
+                      <td className="py-2.5 pr-3 font-bold text-slate-400 tabular-nums">
+                        {idx + 1}
+                      </td>
+                      <td className="py-2.5 pr-3 font-bold">
+                        <div className="flex items-center gap-2">
+                          {row.team ? (
+                            <span title={row.team} className="shrink-0 inline-flex">
+                              <ClubCrest
+                                src={matchedTeam?.crestUrl}
+                                name={row.team}
+                                size="xs"
+                                isLight={isLight}
+                                className="!w-6 !h-6 !p-0.5 !rounded-md"
+                              />
+                            </span>
+                          ) : hasAnyTeam ? (
+                            <span className="w-6 h-6 shrink-0" aria-hidden="true" />
+                          ) : null}
+                          <span className="whitespace-nowrap">{row.gamertag}</span>
+                          <Flag country={row.country} />
+                          {row.team && (
+                            <span className={`text-[10px] font-normal whitespace-nowrap ${mutedText}`}>
+                              ({row.team})
+                            </span>
+                          )}
+                        </div>
+                      </td>
                     <td className="py-2.5 px-2 text-center tabular-nums">{row.p}</td>
                     <td className="py-2.5 px-2 text-center text-emerald-400 font-bold tabular-nums">
                       {row.w}
@@ -209,11 +230,12 @@ export function StandingsTable({
                       {row.gd > 0 ? `+${row.gd}` : row.gd}
                     </td>
                     <td className="py-2.5 px-2 text-center tabular-nums">{row.winPct}%</td>
-                    <td className="py-2.5 px-2 text-center font-black text-emerald-400 tabular-nums">
-                      {row.pts}
-                    </td>
-                  </tr>
-                ))
+                      <td className="py-2.5 px-2 text-center font-black text-emerald-400 tabular-nums">
+                        {row.pts}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
