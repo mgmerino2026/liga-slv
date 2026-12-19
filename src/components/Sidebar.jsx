@@ -179,10 +179,10 @@ export function Sidebar({
           { id: 'teams', label: lang === 'es' ? 'Equipos y Sorteo' : 'Teams & Draft', icon: Dices },
           { id: 'awards', label: lang === 'es' ? 'Vitrina y Premios' : 'Trophy Case', icon: Award },
           { id: 'rules', label: lang === 'es' ? 'Cómo Funciona' : 'How It Works', icon: BookOpen },
-          { id: 'about', label: lang === 'es' ? 'Acerca de' : 'About', icon: Info },
           ...(isAdmin
             ? [{ id: 'leagues', label: lang === 'es' ? 'Gestionar Ligas' : 'Manage Leagues', icon: Shield }]
             : []),
+          { id: 'about', label: lang === 'es' ? 'Acerca de' : 'About', icon: Info },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;

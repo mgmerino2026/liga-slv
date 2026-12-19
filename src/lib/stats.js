@@ -1171,6 +1171,8 @@ export function computeLeagueAwards(
         pts: 0,
         cleanSheets: 0,
         biggestWin: 0,
+        biggestLoss: 0,
+        biggestLossMatch: null,
         bestWinStreak: 0,
         pendingCount: 0,
       });
@@ -1201,15 +1203,31 @@ export function computeLeagueAwards(
     if (as === 0) h.cleanSheets += 1;
     if (hs === 0) a.cleanSheets += 1;
     if (hs > as) {
+      const margin = hs - as;
       h.w += 1;
       h.pts += 3;
       a.l += 1;
-      h.biggestWin = Math.max(h.biggestWin, hs - as);
+      h.biggestWin = Math.max(h.biggestWin, margin);
+      if (
+        margin > a.biggestLoss ||
+        (margin === a.biggestLoss && !a.biggestLossMatch?.proofUrl && mt.proofUrl)
+      ) {
+        a.biggestLoss = margin;
+        a.biggestLossMatch = mt;
+      }
     } else if (hs < as) {
+      const margin = as - hs;
       a.w += 1;
       a.pts += 3;
       h.l += 1;
-      a.biggestWin = Math.max(a.biggestWin, as - hs);
+      a.biggestWin = Math.max(a.biggestWin, margin);
+      if (
+        margin > h.biggestLoss ||
+        (margin === h.biggestLoss && !h.biggestLossMatch?.proofUrl && mt.proofUrl)
+      ) {
+        h.biggestLoss = margin;
+        h.biggestLossMatch = mt;
+      }
     } else {
       h.d += 1;
       a.d += 1;
@@ -1294,6 +1312,12 @@ export function computeLeagueAwards(
     (a, b) => b.p - a.p || b.pts - a.pts
   );
 
+  // 9. Promiscuous (biggest single-match loss margin)
+  const promiscuousRow = pickFirst(
+    playedRows.filter((r) => r.biggestLoss > 0),
+    (a, b) => b.biggestLoss - a.biggestLoss || a.gd - b.gd || b.ga - a.ga || b.l - a.l
+  );
+
   const isEs = lang === 'es';
 
   return {
@@ -1354,6 +1378,15 @@ export function computeLeagueAwards(
             stat: isEs
               ? `${fairRow.p} partidos verificados · 0 pendientes`
               : `${fairRow.p} verified games · 0 pending`,
+          }
+        : null,
+      Promiscuous: promiscuousRow
+        ? {
+            winner: promiscuousRow.member,
+            stat: isEs
+              ? `-${promiscuousRow.biggestLoss} DG en un partido perdido`
+              : `-${promiscuousRow.biggestLoss} GD single-match loss`,
+            match: promiscuousRow.biggestLossMatch || null,
           }
         : null,
     },

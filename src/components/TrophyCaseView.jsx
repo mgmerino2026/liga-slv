@@ -3,6 +3,7 @@ import {
   Award,
   CheckCircle2,
   Crown,
+  Eye,
   Medal,
   Plus,
   ShieldCheck,
@@ -36,6 +37,7 @@ export function TrophyCaseView({
   surfaceBg,
   mutedText,
   onInspectMember,
+  onViewProof,
   onCreateCustomAward,
   onDeleteCustomAward,
   onCompleteLeagueSeason,
@@ -476,7 +478,7 @@ export function TrophyCaseView({
           </select>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {AWARDS_LIST.map((aw) => {
             const result = leagueAwardsSummary.awardsByKey[aw.en];
             const winner = result?.winner || null;
@@ -523,14 +525,78 @@ export function TrophyCaseView({
 
                 <div className={`pt-3 border-t ${subtleDivider}`}>
                   {winner ? (
-                    <div className="space-y-0.5">
-                      <p className="text-xs font-black flex items-center gap-1.5">
-                        <span className="truncate">{winner.gamertag}</span>
-                        <Flag country={winner.country} />
-                      </p>
-                      <p className={`text-[11px] tabular-nums ${mutedText}`}>
-                        {result.stat}
-                      </p>
+                    <div className="space-y-2.5">
+                      <div className="space-y-0.5">
+                        <p className="text-xs font-black flex items-center gap-1.5">
+                          <span className="truncate">{winner.gamertag}</span>
+                          <Flag country={winner.country} />
+                        </p>
+                        <p className={`text-[11px] tabular-nums ${mutedText}`}>
+                          {result.stat}
+                        </p>
+                      </div>
+
+                      {aw.en === 'Promiscuous' && result.match && (() => {
+                        const match = result.match;
+                        const proofUrl = String(match.proofUrl || '');
+                        const isImageProof =
+                          /\.(jpe?g|png|webp|gif)(\?.*)?$/i.test(proofUrl) ||
+                          proofUrl.startsWith('data:image/') ||
+                          proofUrl.includes('placehold.co');
+                        const homeTag = memberMap.get(match.homeId)?.gamertag || match.homeId;
+                        const awayTag = memberMap.get(match.awayId)?.gamertag || match.awayId;
+                        const gwLabel = lang === 'es' ? `J${match.gw}` : `GW ${match.gw}`;
+                        return (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onViewProof?.(match);
+                            }}
+                            className={`w-full text-left rounded-xl border overflow-hidden group transition-all ${
+                              isLight
+                                ? 'bg-slate-50 border-slate-200 hover:border-amber-400'
+                                : 'bg-slate-950/70 border-slate-800 hover:border-amber-500/60'
+                            }`}
+                          >
+                            {isImageProof && (
+                              <div className="relative aspect-video w-full bg-black overflow-hidden">
+                                <img
+                                  src={proofUrl}
+                                  alt={`${homeTag} ${match.homeScore}-${match.awayScore} ${awayTag}`}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
+                                />
+                                <span className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-bold backdrop-blur-xs">
+                                  <Eye className="w-3 h-3 text-amber-400" />
+                                  {lang === 'es' ? 'Ver Prueba' : 'View Proof'}
+                                </span>
+                              </div>
+                            )}
+                            <div className="px-2.5 py-2 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="text-[11px] font-bold truncate">
+                                  {homeTag}{' '}
+                                  <span className="text-rose-400 font-black tabular-nums">
+                                    {match.homeScore}-{match.awayScore}
+                                  </span>{' '}
+                                  {awayTag}
+                                </p>
+                                <p className={`text-[10px] tabular-nums ${mutedText}`}>
+                                  {gwLabel}
+                                  {match.date ? ` · ${match.date}` : ''}
+                                </p>
+                              </div>
+                              {!isImageProof && (
+                                <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 text-amber-400 text-[10px] font-bold shrink-0">
+                                  <Eye className="w-3 h-3" />
+                                  {lang === 'es' ? 'Ver' : 'Review'}
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })()}
                     </div>
                   ) : (
                     <p className={`text-[11px] ${mutedText}`}>

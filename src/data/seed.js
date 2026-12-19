@@ -7,6 +7,7 @@ export const AWARDS_LIST = [
   { icon: '🧤', en: 'Clean Sheet King', es: 'Rey del Arco en Cero', descEn: 'Most matches with 0 goals conceded.', descEs: 'Más partidos sin recibir goles.' },
   { icon: '🔥', en: 'Hot Streak', es: 'Racha Imparable', descEn: 'Longest consecutive win streak.', descEs: 'Racha más larga de ganes seguidos.' },
   { icon: '🤝', en: 'Fair Play Award', es: 'Juego Limpio', descEn: 'Zero disputes and zero no-shows.', descEs: 'Cero disputas y cero inasistencias.' },
+  { icon: '🍑', en: 'Promiscuous', es: 'Promiscuo', descEn: 'Biggest single-match loss margin.', descEs: 'Mayor diferencia de goles en un partido perdido.' },
 ];
 
 export const INITIAL_MEMBERS = [

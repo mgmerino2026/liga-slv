@@ -161,19 +161,120 @@ function stripClaimQueryFromUrl() {
   }
 }
 
+const ACTIVE_TAB_STORAGE_KEY = 'liga_slv_active_tab_v1';
+const ACTIVE_LANG_STORAGE_KEY = 'liga_slv_lang_v1';
+const ACTIVE_LEAGUE_STORAGE_KEY = 'liga_slv_active_league_v1';
+const VALID_TABS = new Set([
+  'dashboard',
+  'pending',
+  'fixtures',
+  'matches',
+  'submit',
+  'members',
+  'teams',
+  'awards',
+  'rules',
+  'about',
+  'leagues',
+]);
+
+function readInitialTab() {
+  try {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const urlTab = String(params.get('tab') || '').trim();
+      if (VALID_TABS.has(urlTab)) return urlTab;
+      const saved = window.localStorage?.getItem(ACTIVE_TAB_STORAGE_KEY);
+      if (saved && VALID_TABS.has(saved)) return saved;
+    }
+  } catch {
+    // Ignore storage/URL errors
+  }
+  return 'dashboard';
+}
+
+function persistActiveTab(tab) {
+  if (!VALID_TABS.has(tab)) return;
+  try {
+    if (typeof window === 'undefined') return;
+    window.localStorage?.setItem(ACTIVE_TAB_STORAGE_KEY, tab);
+    if (window.history?.replaceState) {
+      const url = new URL(window.location.href);
+      if (tab === 'dashboard') {
+        url.searchParams.delete('tab');
+      } else {
+        url.searchParams.set('tab', tab);
+      }
+      const search = url.searchParams.toString();
+      const nextUrl = `${url.pathname}${search ? `?${search}` : ''}${url.hash}`;
+      window.history.replaceState({}, document.title, nextUrl);
+    }
+  } catch {
+    // Ignore storage/history errors
+  }
+}
+
+function readInitialLang() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const saved = window.localStorage.getItem(ACTIVE_LANG_STORAGE_KEY);
+      if (saved === 'en' || saved === 'es') return saved;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'en';
+}
+
+function readInitialLeagueId() {
+  try {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const joinId = String(params.get('join') || '').trim();
+      if (joinId) return joinId;
+      const saved = window.localStorage?.getItem(ACTIVE_LEAGUE_STORAGE_KEY);
+      if (saved) return saved;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return INITIAL_LEAGUE.id;
+}
+
 export default function App() {
   const [theme, setTheme] = useState(() => readSavedTheme());
-  const [lang, setLang] = useState('en');
-  const [activeTab, setActiveTab] = useState('dashboard');
+  const [lang, setLang] = useState(() => readInitialLang());
+  const [activeTab, setActiveTab] = useState(() => readInitialTab());
   const [members, setMembers] = useState(INITIAL_MEMBERS);
   const [leagues, setLeagues] = useState(() =>
     applyAiOcrOverridesToLeagues([INITIAL_LEAGUE])
   );
-  const [activeLeagueId, setActiveLeagueId] = useState(INITIAL_LEAGUE.id);
+  const [activeLeagueId, setActiveLeagueId] = useState(() => readInitialLeagueId());
   const league = useMemo(
     () => leagues.find((l) => l.id === activeLeagueId) || leagues[0] || INITIAL_LEAGUE,
     [leagues, activeLeagueId]
   );
+
+  useEffect(() => {
+    persistActiveTab(activeTab);
+  }, [activeTab]);
+
+  useEffect(() => {
+    try {
+      window.localStorage?.setItem(ACTIVE_LANG_STORAGE_KEY, lang);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [lang]);
+
+  useEffect(() => {
+    if (!activeLeagueId) return;
+    try {
+      window.localStorage?.setItem(ACTIVE_LEAGUE_STORAGE_KEY, activeLeagueId);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [activeLeagueId]);
   const aiOcrEnabled = league?.aiScoreOcr !== false;
   const [fixtures, setFixtures] = useState(() =>
     isSupabaseConfigured ? [] : INITIAL_FIXTURES
@@ -851,8 +952,21 @@ export default function App() {
             setMembers(data.members);
           }
           if (data.leagues && data.leagues.length > 0) {
-            setLeagues(applyAiOcrOverridesToLeagues(data.leagues));
-            setActiveLeagueId(data.league?.id || data.leagues[0].id);
+            const hydratedLeagues = applyAiOcrOverridesToLeagues(data.leagues);
+            setLeagues(hydratedLeagues);
+            const savedLeagueId = !joinLeagueId
+              ? (() => {
+                  try {
+                    return window.localStorage?.getItem(ACTIVE_LEAGUE_STORAGE_KEY) || '';
+                  } catch {
+                    return '';
+                  }
+                })()
+              : '';
+            const preservedLeague = savedLeagueId
+              ? hydratedLeagues.find((lg) => lg.id === savedLeagueId)
+              : null;
+            setActiveLeagueId(preservedLeague?.id || data.league?.id || hydratedLeagues[0].id);
           } else if (data.league) {
             setLeagues(applyAiOcrOverridesToLeagues([data.league]));
             setActiveLeagueId(data.league.id);
@@ -2056,6 +2170,23 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'leagues' && !isAdmin && (
+            <div className={`p-8 rounded-2xl border text-center space-y-3 ${surfaceBg}`}>
+              <p className="text-sm font-bold">
+                {lang === 'es'
+                  ? 'Se requieren permisos de administrador para gestionar ligas.'
+                  : 'Admin permissions are required to manage leagues.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('dashboard')}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors"
+              >
+                {lang === 'es' ? 'Ir a Tabla & Panel' : 'Go to Dashboard'}
+              </button>
+            </div>
+          )}
+
           {/* ==================== DASHBOARD TAB ==================== */}
           {activeTab === 'dashboard' && (
             <>
@@ -2850,6 +2981,7 @@ export default function App() {
                 setInspectMemberId(memberId);
                 setStatsTab('achievements');
               }}
+              onViewProof={(mt) => openProofViewer(mt, [mt])}
               onCreateCustomAward={handleCreateCustomAward}
               onDeleteCustomAward={handleDeleteCustomAward}
               onCompleteLeagueSeason={handleCompleteLeagueSeason}
