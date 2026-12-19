@@ -95,75 +95,88 @@ export function StandingsTable({
 
       {!collapsed && (
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full min-w-[720px] table-fixed text-left">
+            <colgroup>
+              <col className="w-[4%]" />
+              <col className="w-[28%]" />
+              <col className="w-[7%]" />
+              <col className="w-[7%]" />
+              <col className="w-[7%]" />
+              <col className="w-[7%]" />
+              <col className="w-[7.5%]" />
+              <col className="w-[7.5%]" />
+              <col className="w-[8%]" />
+              <col className="w-[8.5%]" />
+              <col className="w-[8.5%]" />
+            </colgroup>
             <thead>
               <tr
-                className={`border-b ${
+                className={`border-b text-xs font-bold uppercase tracking-wider ${
                   isLight ? 'border-slate-200 text-slate-500' : 'border-slate-800 text-slate-400'
                 }`}
               >
-                <th className="py-2 pr-3">#</th>
-                <th className="py-2 pr-3">{lang === 'es' ? 'Jugador' : 'Player'}</th>
+                <th className="py-2.5 pr-2">#</th>
+                <th className="py-2.5 pr-3">{lang === 'es' ? 'Jugador' : 'Player'}</th>
                 <th
-                  className="py-2 px-2 text-center"
+                  className="py-2.5 px-2 text-center"
                   title={lang === 'es' ? 'Partidos Jugados' : 'Games Played'}
                 >
                   {lang === 'es' ? 'PJ' : 'P'}
                 </th>
                 <th
-                  className="py-2 px-2 text-center"
+                  className="py-2.5 px-2 text-center"
                   title={lang === 'es' ? 'Ganes' : 'Wins'}
                 >
                   {lang === 'es' ? 'G' : 'W'}
                 </th>
                 <th
-                  className="py-2 px-2 text-center"
+                  className="py-2.5 px-2 text-center"
                   title={lang === 'es' ? 'Empates' : 'Draws'}
                 >
                   {lang === 'es' ? 'E' : 'D'}
                 </th>
                 <th
-                  className="py-2 px-2 text-center"
+                  className="py-2.5 px-2 text-center"
                   title={lang === 'es' ? 'Perdidos' : 'Losses'}
                 >
                   {lang === 'es' ? 'P' : 'L'}
                 </th>
                 <th
-                  className="py-2 px-2 text-center"
+                  className="py-2.5 px-2 text-center"
                   title={lang === 'es' ? 'Goles a Favor' : 'Goals For'}
                 >
                   GF
                 </th>
                 <th
-                  className="py-2 px-2 text-center"
+                  className="py-2.5 px-2 text-center"
                   title={lang === 'es' ? 'Goles en Contra' : 'Goals Against'}
                 >
                   {lang === 'es' ? 'GC' : 'GA'}
                 </th>
                 <th
-                  className="py-2 px-2 text-center"
+                  className="py-2.5 px-2 text-center"
                   title={lang === 'es' ? 'Diferencia de Goles' : 'Goal Difference'}
                 >
                   {lang === 'es' ? 'DG' : 'GD'}
                 </th>
                 <th
-                  className="py-2 px-2 text-center"
+                  className="py-2.5 px-2 text-center"
                   title={lang === 'es' ? 'Porcentaje de Ganes' : 'Win Percentage'}
                 >
                   {lang === 'es' ? '% G' : 'Win%'}
                 </th>
                 <th
-                  className="py-2 px-2 text-center font-black"
+                  className="py-2.5 px-2 text-center font-black"
                   title={lang === 'es' ? 'Puntos' : 'Points'}
                 >
                   PTS
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="text-sm">
               {standings.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className={`py-4 text-center text-xs ${mutedText}`}>
+                  <td colSpan={11} className={`py-6 text-center text-xs ${mutedText}`}>
                     {lang === 'es'
                       ? 'Aún no hay jugadores asignados a esta liga.'
                       : 'No players assigned to this league roster yet.'}
@@ -187,11 +200,11 @@ export function StandingsTable({
                           : 'border-slate-800/60 hover:bg-slate-800/50'
                       }`}
                     >
-                      <td className="py-2.5 pr-3 font-bold text-slate-400 tabular-nums">
+                      <td className="py-3 pr-2 font-bold text-slate-400 tabular-nums">
                         {idx + 1}
                       </td>
-                      <td className="py-2.5 pr-3 font-bold">
-                        <div className="flex items-center gap-2">
+                      <td className="py-3 pr-3 font-bold">
+                        <div className="flex items-center gap-2 min-w-0">
                           {row.team ? (
                             <span title={row.team} className="shrink-0 inline-flex">
                               <ClubCrest
@@ -205,32 +218,39 @@ export function StandingsTable({
                           ) : hasAnyTeam ? (
                             <span className="w-6 h-6 shrink-0" aria-hidden="true" />
                           ) : null}
-                          <span className="whitespace-nowrap">{row.gamertag}</span>
-                          <Flag country={row.country} />
+                          <span className="truncate">{row.gamertag}</span>
+                          <span className="shrink-0 inline-flex">
+                            <Flag country={row.country} />
+                          </span>
                           {row.team && (
-                            <span className={`text-[10px] font-normal whitespace-nowrap ${mutedText}`}>
+                            <span
+                              title={row.team}
+                              className={`text-xs font-normal truncate ${mutedText}`}
+                            >
                               ({row.team})
                             </span>
                           )}
                         </div>
                       </td>
-                    <td className="py-2.5 px-2 text-center tabular-nums">{row.p}</td>
-                    <td className="py-2.5 px-2 text-center text-emerald-400 font-bold tabular-nums">
-                      {row.w}
-                    </td>
-                    <td className="py-2.5 px-2 text-center text-amber-400 tabular-nums">
-                      {row.d}
-                    </td>
-                    <td className="py-2.5 px-2 text-center text-rose-400 tabular-nums">
-                      {row.l}
-                    </td>
-                    <td className="py-2.5 px-2 text-center tabular-nums">{row.gf}</td>
-                    <td className="py-2.5 px-2 text-center tabular-nums">{row.ga}</td>
-                    <td className="py-2.5 px-2 text-center tabular-nums">
-                      {row.gd > 0 ? `+${row.gd}` : row.gd}
-                    </td>
-                    <td className="py-2.5 px-2 text-center tabular-nums">{row.winPct}%</td>
-                      <td className="py-2.5 px-2 text-center font-black text-emerald-400 tabular-nums">
+                      <td className="py-3 px-2 text-center font-medium tabular-nums">{row.p}</td>
+                      <td className="py-3 px-2 text-center text-emerald-400 font-bold tabular-nums">
+                        {row.w}
+                      </td>
+                      <td className="py-3 px-2 text-center text-amber-400 font-semibold tabular-nums">
+                        {row.d}
+                      </td>
+                      <td className="py-3 px-2 text-center text-rose-400 font-semibold tabular-nums">
+                        {row.l}
+                      </td>
+                      <td className="py-3 px-2 text-center font-medium tabular-nums">{row.gf}</td>
+                      <td className="py-3 px-2 text-center font-medium tabular-nums">{row.ga}</td>
+                      <td className="py-3 px-2 text-center font-semibold tabular-nums">
+                        {row.gd > 0 ? `+${row.gd}` : row.gd}
+                      </td>
+                      <td className="py-3 px-2 text-center font-medium tabular-nums">
+                        {row.winPct}%
+                      </td>
+                      <td className="py-3 px-2 text-center text-base font-black text-emerald-400 tabular-nums">
                         {row.pts}
                       </td>
                     </tr>

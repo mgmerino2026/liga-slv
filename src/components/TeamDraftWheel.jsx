@@ -17,24 +17,24 @@ import {
 import { ClubCrest, StarRating } from './TeamSquadModal';
 
 const WHEEL_SLICE_COLORS_DARK = [
-  '#0f2937',
-  '#152e3f',
-  '#11332c',
-  '#1b2a44',
-  '#132b38',
-  '#1e293b',
-  '#0f3533',
-  '#1d263b',
+  '#12161f',
+  '#191f2b',
+  '#141923',
+  '#1d2432',
+  '#131822',
+  '#1a202d',
+  '#151b26',
+  '#1e2635',
 ];
 
 const WHEEL_SLICE_ACCENTS = [
   '#10b981',
-  '#06b6d4',
+  '#3b82f6',
+  '#f59e0b',
   '#38bdf8',
   '#34d399',
   '#818cf8',
-  '#f59e0b',
-  '#2dd4bf',
+  '#f87171',
   '#60a5fa',
 ];
 
@@ -517,11 +517,11 @@ export function TeamDraftWheel({
                   <svg width="34" height="36" viewBox="0 0 34 36" className="drop-shadow-lg">
                     <path
                       d="M17 34 L3 7 C2 4 4 2 7 2 L27 2 C30 2 32 4 31 7 Z"
-                      fill="#10b981"
-                      stroke={isLight ? '#ffffff' : '#0b0f17'}
+                      fill="var(--color-emerald-500, #b8734f)"
+                      stroke={isLight ? '#ffffff' : 'var(--color-slate-950, #121824)'}
                       strokeWidth="2.5"
                     />
-                    <circle cx="17" cy="11" r="3.5" fill="#ffffff" />
+                    <circle cx="17" cy="11" r="3.5" fill="#faf7f2" />
                   </svg>
                 </div>
 
@@ -531,7 +531,8 @@ export function TeamDraftWheel({
                     isSpinning ? 'opacity-100' : 'opacity-40'
                   }`}
                   style={{
-                    boxShadow: '0 0 42px rgba(16, 185, 129, 0.18)',
+                    boxShadow:
+                      '0 0 42px color-mix(in srgb, var(--color-emerald-500, #b8734f) 24%, transparent)',
                   }}
                 />
 
@@ -549,8 +550,8 @@ export function TeamDraftWheel({
                     cx={cx}
                     cy={cy}
                     r={outerRadius + 10}
-                    fill={isLight ? '#e2e8f0' : '#0f172a'}
-                    stroke={isLight ? '#cbd5e1' : '#334155'}
+                    fill={isLight ? '#e2e8f0' : 'var(--color-slate-950, #121824)'}
+                    stroke={isLight ? '#cbd5e1' : 'var(--color-slate-700, #43516a)'}
                     strokeWidth="2.5"
                   />
 
@@ -584,10 +585,10 @@ export function TeamDraftWheel({
                               isWinnerSlice
                                 ? isLight
                                   ? '#d1fae5'
-                                  : '#064e3b'
+                                  : 'var(--color-emerald-900, #4a2b1b)'
                                 : baseFill
                             }
-                            stroke={isLight ? '#cbd5e1' : '#1e293b'}
+                            stroke={isLight ? '#cbd5e1' : 'var(--color-slate-800, #2e3a50)'}
                             strokeWidth="1.25"
                           />
                           {/* Subtle colored outer rim pip */}
@@ -595,7 +596,11 @@ export function TeamDraftWheel({
                             cx={rimDot.x}
                             cy={rimDot.y}
                             r={sliceCount <= 18 ? 3.5 : 2.3}
-                            fill={isWinnerSlice ? '#10b981' : accentColor}
+                            fill={
+                              isWinnerSlice
+                                ? 'var(--color-emerald-400, #cf8862)'
+                                : accentColor
+                            }
                             opacity={isWinnerSlice ? 1 : 0.85}
                           />
                           {/* Radial Club Name + OVR Label */}
@@ -609,10 +614,10 @@ export function TeamDraftWheel({
                                 isWinnerSlice
                                   ? isLight
                                     ? '#065f46'
-                                    : '#ecfdf5'
+                                    : '#faf7f2'
                                   : isLight
                                     ? '#0f172a'
-                                    : '#f1f5f9'
+                                    : '#dce1e6'
                               }
                               fontSize={labelFontSize}
                               fontWeight="800"
@@ -631,8 +636,8 @@ export function TeamDraftWheel({
                       cx={cx}
                       cy={cy}
                       r="46"
-                      fill={isLight ? '#ffffff' : '#0b0f17'}
-                      stroke="#10b981"
+                      fill={isLight ? '#ffffff' : 'var(--color-slate-950, #121824)'}
+                      stroke="var(--color-emerald-500, #b8734f)"
                       strokeWidth="3"
                     />
                   </g>

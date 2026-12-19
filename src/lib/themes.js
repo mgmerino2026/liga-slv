@@ -5,15 +5,15 @@ export const APP_THEMES = [
     id: 'dark',
     labelEn: 'Dark',
     labelEs: 'Oscuro',
-    subtitleEn: 'Midnight Pitch',
-    subtitleEs: 'Midnight Pitch',
+    subtitleEn: 'Clean Dark',
+    subtitleEs: 'Oscuro Limpio',
     isLight: false,
-    canvasClass: 'bg-[#0b0f17] text-slate-100',
+    canvasClass: 'bg-[#0E1116] text-slate-100',
     surfaceClass: 'bg-slate-900 border-slate-800 text-slate-100',
     sidebarClass: 'bg-slate-950 border-slate-800',
     mutedClass: 'text-slate-400',
-    swatchBg: 'bg-[#0b0f17]',
-    swatchAccent: 'bg-[#10b981]',
+    swatchBg: 'bg-[#0E1116]',
+    swatchAccent: 'bg-[#10B981]',
   },
   {
     id: 'selecta',
@@ -51,7 +51,7 @@ export function normalizeThemeId(raw) {
   const val = String(raw || '').trim().toLowerCase();
   if (VALID_THEME_IDS.has(val)) return val;
   if (val === 'light') return 'studio';
-  if (val === 'obsidian') return 'dark';
+  if (val === 'obsidian' || val === 'stadium') return 'dark';
   return 'dark';
 }
 

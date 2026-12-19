@@ -271,7 +271,7 @@ export function Sidebar({
                   }`}
                 >
                   <span
-                    className={`w-4 h-4 rounded-full border border-slate-500/40 flex items-center justify-center ${item.swatchBg}`}
+                    className={`w-4 h-4 rounded-full border border-slate-500/40 flex items-center justify-center shrink-0 ${item.swatchBg}`}
                   >
                     <span className={`w-2 h-2 rounded-full ${item.swatchAccent}`} />
                   </span>

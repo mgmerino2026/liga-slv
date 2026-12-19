@@ -581,18 +581,24 @@ export function PlayerStatsModal({
                     y1="40"
                     x2="400"
                     y2="40"
-                    stroke="#334155"
+                    stroke="var(--color-slate-700, #43516a)"
                     strokeDasharray="4 4"
                     strokeWidth="1"
                   />
                   <polyline
                     fill="none"
-                    stroke="#10b981"
+                    stroke="var(--color-emerald-400, #cf8862)"
                     strokeWidth="2.5"
                     points={polylineStr}
                   />
                   {chartPoints.map((pt, idx) => (
-                    <circle key={idx} cx={pt.x} cy={pt.y} r="3.5" fill="#10b981" />
+                    <circle
+                      key={idx}
+                      cx={pt.x}
+                      cy={pt.y}
+                      r="3.5"
+                      fill="var(--color-emerald-400, #cf8862)"
+                    />
                   ))}
                 </svg>
               </div>

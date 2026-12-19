@@ -20,40 +20,72 @@
 }
 
 /* ============================================================================
-   1. DARK MODE — Midnight Pitch (Default)
-   Obsidian Slate (#0B0F17), Deep Charcoal (#151C28), Steel Navy (#1E293B),
-   Electric Pitch Green (#10B981), Stadium Floodlight Cyan (#06B6D4),
-   Crisp White (#F8FAFC), Muted Silver (#94A3B8).
+   1. DARK — Modern, Clean, Elegant Dark (Default)
+   Pure neutral graphite surfaces (#0E1116 canvas, #151921 cards, #0A0D12 sidebar),
+   crisp hairline borders, effortless off-white ink, and clean basic semantic
+   colors (Emerald Go, Azure Info, Warm Amber Warning, Clean Red Stop).
    ============================================================================ */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --color-slate-950: #0b0f17;
-  --color-slate-900: #151c28;
-  --color-slate-800: #1e293b;
-  --color-slate-700: #2c3b52;
-  --color-slate-600: #475569;
-  --color-slate-500: #64748b;
-  --color-slate-400: #94a3b8;
-  --color-slate-300: #cbd5e1;
-  --color-slate-200: #e2e8f0;
-  --color-slate-100: #f8fafc;
 
-  /* Primary Accent: Electric Pitch Green */
-  --color-emerald-900: #064e3b;
-  --color-emerald-700: #059669;
-  --color-emerald-600: #10b981;
-  --color-emerald-500: #18cc90;
-  --color-emerald-400: #10b981;
-  --color-emerald-300: #34d399;
-  --color-teal-600: #06b6d4;
+  /* Clean neutral dark scale (zero heavy color wash) */
+  --color-slate-950: #0a0d12;
+  --color-slate-900: #151921;
+  --color-slate-800: #232936;
+  --color-slate-700: #323a4b;
+  --color-slate-600: #4b5568;
+  --color-slate-500: #687385;
+  --color-slate-400: #8e98a8;
+  --color-slate-300: #bcc4d0;
+  --color-slate-200: #dde2ea;
+  --color-slate-100: #f4f6f8;
+  --color-slate-50: #ffffff;
 
-  /* Secondary Accent: Stadium Floodlight Cyan */
-  --color-blue-600: #0891b2;
-  --color-blue-500: #06b6d4;
-  --color-blue-400: #06b6d4;
-  --color-sky-600: #0891b2;
-  --color-sky-500: #06b6d4;
-  --color-sky-400: #06b6d4;
+  /* Clean Primary / Go Green */
+  --color-emerald-950: #07261c;
+  --color-emerald-900: #0b3b2c;
+  --color-emerald-700: #047857;
+  --color-emerald-600: #059669;
+  --color-emerald-500: #10b981;
+  --color-emerald-400: #34d399;
+  --color-emerald-300: #6ee7b7;
+  --color-teal-600: #0d9488;
+
+  /* Clean Secondary / Info Blue */
+  --color-blue-600: #2563eb;
+  --color-blue-500: #3b82f6;
+  --color-blue-400: #60a5fa;
+  --color-sky-600: #0284c7;
+  --color-sky-500: #0ea5e9;
+  --color-sky-400: #38bdf8;
+  --color-indigo-600: #4f46e5;
+  --color-indigo-500: #6366f1;
+  --color-indigo-400: #818cf8;
+
+  /* Clean Warning Amber & Stop Red */
+  --color-amber-600: #d97706;
+  --color-amber-500: #f59e0b;
+  --color-amber-400: #fbbf24;
+  --color-amber-300: #fcd34d;
+  --color-amber-200: #fde68a;
+  --color-rose-600: #dc2626;
+  --color-rose-500: #ef4444;
+  --color-rose-400: #f87171;
+}
+
+:root[data-theme="dark"] body {
+  background-color: #0e1116;
+  color: #f4f6f8;
+}
+
+:root[data-theme="dark"] ::selection {
+  background-color: rgba(16, 185, 129, 0.28);
+  color: #ffffff;
+}
+
+:root[data-theme="dark"] :focus-visible {
+  outline: 2px solid #10b981;
+  outline-offset: 2px;
 }
 
 /* ============================================================================
