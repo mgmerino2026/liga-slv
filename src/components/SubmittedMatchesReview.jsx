@@ -16,6 +16,7 @@ import {
   Search,
   Trash2,
   Trophy,
+  User,
   X,
 } from 'lucide-react';
 import Flag from './Flag';
@@ -64,6 +65,7 @@ export function SubmittedMatchesReview({
     mode === 'tab' ? 'all_my_leagues' : activeLeague?.id || 'all_my_leagues'
   );
   const [statusFilter, setStatusFilter] = useState('all');
+  const [onlyMyGames, setOnlyMyGames] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [collapsed, setCollapsed] = useState(false);
@@ -146,19 +148,40 @@ export function SubmittedMatchesReview({
     });
   }, [matches, mode, isRegisteredUser, accessibleLeagueIds, effectiveLeagueFilter]);
 
+  const isMyMatch = (mt) =>
+    Boolean(
+      currentUser &&
+        (String(mt.homeId) === String(currentUser.id) ||
+          String(mt.awayId) === String(currentUser.id))
+    );
+
   const counts = useMemo(() => {
     let approved = 0;
     let pending = 0;
+    let mine = 0;
     scopedMatches.forEach((mt) => {
+      const involved = Boolean(
+        currentUser &&
+          (String(mt.homeId) === String(currentUser.id) ||
+            String(mt.awayId) === String(currentUser.id))
+      );
+      if (involved) mine += 1;
+      if (onlyMyGames && !involved) return;
       if (mt.status === 'approved') approved += 1;
       else pending += 1;
     });
-    return { all: scopedMatches.length, approved, pending };
-  }, [scopedMatches]);
+    return { all: scopedMatches.length, mine, approved, pending };
+  }, [scopedMatches, currentUser, onlyMyGames]);
 
   const filteredMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return scopedMatches.filter((mt) => {
+      if (onlyMyGames && currentUser) {
+        const involved =
+          String(mt.homeId) === String(currentUser.id) ||
+          String(mt.awayId) === String(currentUser.id);
+        if (!involved) return false;
+      }
       if (statusFilter !== 'all' && mt.status !== statusFilter) return false;
       if (!q) return true;
       const home = getMember(mt.homeId)?.gamertag?.toLowerCase() || '';
@@ -174,7 +197,7 @@ export function SubmittedMatchesReview({
         gwText.includes(q)
       );
     });
-  }, [scopedMatches, statusFilter, searchQuery, getMember, leagueById]);
+  }, [scopedMatches, onlyMyGames, currentUser, statusFilter, searchQuery, getMember, leagueById]);
 
   const canReviewMatch = (mt) =>
     isAdmin || (Boolean(currentUser) && accessibleLeagueIds.has(mt.leagueId));
@@ -262,8 +285,43 @@ export function SubmittedMatchesReview({
       {scopedMatches.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setOnlyMyGames(false);
+                setStatusFilter('all');
+              }}
+              className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-colors ${
+                !onlyMyGames && statusFilter === 'all'
+                  ? 'bg-emerald-600 text-white'
+                  : isLight
+                    ? 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    : 'bg-slate-950/70 text-slate-400 hover:text-white border border-slate-800'
+              }`}
+            >
+              {lang === 'es' ? `Todos (${counts.all})` : `All (${counts.all})`}
+            </button>
+
+            {isRegisteredUser && currentUser && (
+              <button
+                type="button"
+                onClick={() => setOnlyMyGames((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold transition-colors ${
+                  onlyMyGames
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : isLight
+                      ? 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      : 'bg-slate-950/70 text-slate-300 hover:text-white border border-slate-800'
+                }`}
+              >
+                <User className="w-3 h-3 shrink-0" />
+                {lang === 'es'
+                  ? `Mis Partidos (${counts.mine})`
+                  : `My Games (${counts.mine})`}
+              </button>
+            )}
+
             {[
-              { id: 'all', label: lang === 'es' ? `Todos (${counts.all})` : `All (${counts.all})` },
               {
                 id: 'approved',
                 label: lang === 'es' ? `Aprobados (${counts.approved})` : `Approved (${counts.approved})`,
@@ -280,7 +338,9 @@ export function SubmittedMatchesReview({
               <button
                 key={pill.id}
                 type="button"
-                onClick={() => setStatusFilter(pill.id)}
+                onClick={() =>
+                  setStatusFilter((prev) => (prev === pill.id ? 'all' : pill.id))
+                }
                 className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-colors ${
                   statusFilter === pill.id
                     ? 'bg-emerald-600 text-white'
@@ -374,23 +434,87 @@ export function SubmittedMatchesReview({
             const matchLeague = leagueById.get(mt.leagueId);
             const mediaKind = getProofMediaKind(mt.proofUrl);
             const allowedToInspect = canReviewMatch(mt);
-            const isInvolved = Boolean(
-              currentUser &&
-                (mt.homeId === currentUser.id || mt.awayId === currentUser.id)
-            );
+            const isInvolved = isMyMatch(mt);
             const canConfirm =
               mt.status === 'pending' &&
               isRegisteredUser &&
               (isAdmin || (isInvolved && mt.submittedBy !== currentUser?.gamertag));
 
+            // Outcome perspective for the currently signed-in player: Win (Green), Loss (Red), Tie (Yellow)
+            let myOutcome = null;
+            if (isInvolved) {
+              const hs = Number(mt.homeScore) || 0;
+              const as = Number(mt.awayScore) || 0;
+              const isHomeUser = String(mt.homeId) === String(currentUser.id);
+              const myScore = isHomeUser ? hs : as;
+              const oppScore = isHomeUser ? as : hs;
+              if (myScore > oppScore) myOutcome = 'win';
+              else if (myScore < oppScore) myOutcome = 'loss';
+              else myOutcome = 'tie';
+            }
+
+            const cardOutcomeClass =
+              myOutcome === 'win'
+                ? isLight
+                  ? 'border-emerald-300 border-l-4 border-l-emerald-500 bg-emerald-50/70'
+                  : 'border-emerald-500/35 border-l-4 border-l-emerald-500 bg-emerald-500/[0.06]'
+                : myOutcome === 'loss'
+                  ? isLight
+                    ? 'border-rose-300 border-l-4 border-l-rose-500 bg-rose-50/70'
+                    : 'border-rose-500/35 border-l-4 border-l-rose-500 bg-rose-500/[0.06]'
+                  : myOutcome === 'tie'
+                    ? isLight
+                      ? 'border-amber-300 border-l-4 border-l-amber-400 bg-amber-50/80'
+                      : 'border-amber-400/35 border-l-4 border-l-amber-400 bg-amber-400/[0.06]'
+                    : isLight
+                      ? 'border-slate-200 bg-slate-50/80'
+                      : 'border-slate-800 bg-slate-950/60';
+
+            const scoreBadgeClass =
+              myOutcome === 'win'
+                ? isLight
+                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                  : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/35'
+                : myOutcome === 'loss'
+                  ? isLight
+                    ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                    : 'bg-rose-500/20 text-rose-400 border border-rose-500/35'
+                  : myOutcome === 'tie'
+                    ? isLight
+                      ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                      : 'bg-amber-400/20 text-amber-300 border border-amber-400/35'
+                    : isLight
+                      ? 'bg-slate-200/80 text-slate-800 border border-slate-300'
+                      : 'bg-slate-800 text-slate-200 border border-slate-700';
+
+            const outcomeTag =
+              myOutcome === 'win'
+                ? {
+                    label: lang === 'es' ? 'Gane' : 'Win',
+                    className: isLight
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/35',
+                  }
+                : myOutcome === 'loss'
+                  ? {
+                      label: lang === 'es' ? 'Derrota' : 'Loss',
+                      className: isLight
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-rose-500/20 text-rose-400 border border-rose-500/35',
+                    }
+                  : myOutcome === 'tie'
+                    ? {
+                        label: lang === 'es' ? 'Empate' : 'Tie',
+                        className: isLight
+                          ? 'bg-amber-500 text-white'
+                          : 'bg-amber-400/20 text-amber-300 border border-amber-400/35',
+                      }
+                    : null;
+
             return (
               <div
                 key={mt.id}
-                className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 ${
-                  isLight
-                    ? 'border-slate-200 bg-slate-50/80'
-                    : 'border-slate-800 bg-slate-950/60'
-                }`}
+                className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 transition-colors ${cardOutcomeClass}`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1 min-w-0">
@@ -404,12 +528,28 @@ export function SubmittedMatchesReview({
                     )}
 
                     <p className="text-sm font-black flex items-center gap-1.5 flex-wrap">
-                      <span>{homeMember?.gamertag || mt.homeId}</span>
+                      <span
+                        className={
+                          currentUser && String(mt.homeId) === String(currentUser.id)
+                            ? 'underline decoration-2 underline-offset-4'
+                            : ''
+                        }
+                      >
+                        {homeMember?.gamertag || mt.homeId}
+                      </span>
                       {homeMember && <Flag country={homeMember.country} />}
-                      <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-400 mx-0.5">
+                      <span className={`px-2 py-0.5 rounded-lg mx-0.5 font-mono ${scoreBadgeClass}`}>
                         {mt.homeScore} - {mt.awayScore}
                       </span>
-                      <span>{awayMember?.gamertag || mt.awayId}</span>
+                      <span
+                        className={
+                          currentUser && String(mt.awayId) === String(currentUser.id)
+                            ? 'underline decoration-2 underline-offset-4'
+                            : ''
+                        }
+                      >
+                        {awayMember?.gamertag || mt.awayId}
+                      </span>
                       {awayMember && <Flag country={awayMember.country} />}
                     </p>
 
@@ -445,26 +585,35 @@ export function SubmittedMatchesReview({
                     )}
                   </div>
 
-                  <span
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase shrink-0 inline-flex items-center gap-1 ${
-                      mt.status === 'approved'
-                        ? 'bg-emerald-500/15 text-emerald-400'
-                        : 'bg-amber-500/15 text-amber-400'
-                    }`}
-                  >
-                    {mt.status === 'approved' ? (
-                      <CheckCircle2 className="w-3 h-3" />
-                    ) : (
-                      <Clock className="w-3 h-3" />
+                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                    {outcomeTag && (
+                      <span
+                        className={`px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider ${outcomeTag.className}`}
+                      >
+                        {outcomeTag.label}
+                      </span>
                     )}
-                    {mt.status === 'approved'
-                      ? lang === 'es'
-                        ? 'Aprobado'
-                        : 'Approved'
-                      : lang === 'es'
-                        ? 'Pendiente'
-                        : 'Pending'}
-                  </span>
+                    <span
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase inline-flex items-center gap-1 ${
+                        mt.status === 'approved'
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : 'bg-amber-500/15 text-amber-400'
+                      }`}
+                    >
+                      {mt.status === 'approved' ? (
+                        <CheckCircle2 className="w-3 h-3" />
+                      ) : (
+                        <Clock className="w-3 h-3" />
+                      )}
+                      {mt.status === 'approved'
+                        ? lang === 'es'
+                          ? 'Aprobado'
+                          : 'Approved'
+                        : lang === 'es'
+                          ? 'Pendiente'
+                          : 'Pending'}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Inline Proof / Media Preview Strip */}
