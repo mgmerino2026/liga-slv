@@ -358,7 +358,7 @@ export function PendingGamesPanel({
                         </p>
                       </div>
                       <div className="flex items-center gap-2 flex-wrap">
-                        {mt.proofUrl && (
+                        {(mt.proofUrl || mt.proofLoaded === false) && (
                           <button
                             type="button"
                             onClick={() => onViewProof(mt)}
@@ -449,7 +449,7 @@ export function PendingGamesPanel({
                         </p>
                       </div>
                       <div className="flex items-center gap-2 flex-wrap">
-                        {mt.proofUrl && (
+                        {(mt.proofUrl || mt.proofLoaded === false) && (
                           <button
                             type="button"
                             onClick={() => onViewProof(mt)}
@@ -683,7 +683,7 @@ export function PendingGamesPanel({
                               </p>
                             </div>
                             <div className="flex items-center gap-2 flex-wrap">
-                              {mt.proofUrl && (
+                              {(mt.proofUrl || mt.proofLoaded === false) && (
                                 <button
                                   type="button"
                                   onClick={() => onViewProof(mt)}

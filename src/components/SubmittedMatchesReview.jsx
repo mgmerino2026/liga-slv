@@ -10,6 +10,7 @@ import {
   Film,
   Globe,
   Image as ImageIcon,
+  Loader2,
   Lock,
   LogIn,
   Pencil,
@@ -713,6 +714,35 @@ export function SubmittedMatchesReview({
                         </button>
                       )}
                     </div>
+                  )
+                ) : mt.proofLoaded === false ? (
+                  allowedToInspect ? (
+                    <button
+                      type="button"
+                      onClick={() => onInspectProof?.(mt, filteredMatches)}
+                      className={`w-full rounded-xl border px-3 py-2.5 flex items-center justify-between gap-3 text-left transition-colors ${
+                        isLight
+                          ? 'bg-white border-slate-200 hover:bg-slate-50'
+                          : 'bg-slate-900/80 border-slate-800 hover:bg-slate-900'
+                      }`}
+                    >
+                      <span className={`flex items-center gap-2.5 text-xs font-semibold ${mutedText}`}>
+                        <Loader2 className="w-4 h-4 text-emerald-400 animate-spin shrink-0" />
+                        <span>
+                          {lang === 'es'
+                            ? 'Cargando vista previa... (clic para abrir ahora)'
+                            : 'Loading proof preview... (click to open now)'}
+                        </span>
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600/20 text-blue-400 text-[11px] font-bold shrink-0">
+                        <Eye className="w-3.5 h-3.5" />
+                        {lang === 'es' ? 'Ver' : 'Open'}
+                      </span>
+                    </button>
+                  ) : (
+                    <p className={`text-[11px] ${mutedText}`}>
+                      {lang === 'es' ? 'Cargando evidencia...' : 'Loading proof...'}
+                    </p>
                   )
                 ) : (
                   <p className={`text-[11px] italic ${mutedText}`}>

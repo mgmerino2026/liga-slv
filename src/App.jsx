@@ -54,6 +54,8 @@ import {
   deleteMatchResult,
   deleteMemberProfile,
   fetchInitialLeagueData,
+  fetchMatchProofById,
+  fetchMatchProofsByIds,
   formatSupabaseError,
   getActiveAuthUser,
   isSupabaseConfigured,
@@ -350,6 +352,7 @@ export default function App() {
   leaguesRef.current = leagues;
   const fixtureQueueRef = useRef(Promise.resolve());
   const autoSyncRef = useRef({ generate: '', orphan: '', orphanMatches: '' });
+  const proofInFlightRef = useRef(new Set());
   const membersRef = useRef(members);
   const pendingClaimRef = useRef(pendingClaimMemberId);
   const leagueIdRef = useRef(activeLeagueId);
@@ -1119,6 +1122,84 @@ export default function App() {
     };
   }, []);
 
+  // Apply fetched proof URLs across matches state and any open ProofViewerModal
+  const applyFetchedProofs = (proofsById, requestedIds = []) => {
+    const idsSet = new Set([
+      ...requestedIds.map(String),
+      ...Object.keys(proofsById || {}),
+    ]);
+    if (idsSet.size === 0) return;
+
+    const patchMatch = (mt) => {
+      if (!mt || !idsSet.has(String(mt.id))) return mt;
+      const fetchedUrl = Object.prototype.hasOwnProperty.call(proofsById || {}, String(mt.id))
+        ? proofsById[String(mt.id)]
+        : mt.proofUrl || '';
+      return {
+        ...mt,
+        proofUrl: fetchedUrl,
+        proofLoaded: true,
+      };
+    };
+
+    matchesRef.current = (matchesRef.current || []).map(patchMatch);
+    setMatches((prev) => prev.map(patchMatch));
+    setProofViewerMatch((prev) => (prev ? patchMatch(prev) : prev));
+    setProofViewerList((prev) => (prev.length > 0 ? prev.map(patchMatch) : prev));
+  };
+
+  // Fetch a single match's proof immediately when opened in ProofViewerModal
+  const ensureSingleMatchProofLoaded = async (matchObj) => {
+    if (!matchObj || !isSupabaseConfigured || matchObj.proofLoaded !== false) return;
+    const id = String(matchObj.id);
+    if (proofInFlightRef.current.has(id)) return;
+    proofInFlightRef.current.add(id);
+    try {
+      const { proofUrl, error } = await fetchMatchProofById(id);
+      if (!error) {
+        applyFetchedProofs({ [id]: proofUrl }, [id]);
+      } else {
+        applyFetchedProofs({}, [id]);
+      }
+    } finally {
+      proofInFlightRef.current.delete(id);
+    }
+  };
+
+  // Stream match proof images in small background batches after fast initial scores render
+  useEffect(() => {
+    if (!isSupabaseConfigured || !initialDataReady) return;
+    if (proofInFlightRef.current.size > 0) return;
+
+    const unloaded = matches.filter((mt) => mt.proofLoaded === false);
+    if (unloaded.length === 0) return;
+
+    // Prioritize active league matches first so visible proofs appear fastest
+    const prioritized = [...unloaded].sort((a, b) => {
+      const aActive = a.leagueId === league?.id ? 0 : 1;
+      const bActive = b.leagueId === league?.id ? 0 : 1;
+      if (aActive !== bActive) return aActive - bActive;
+      return String(b.date || '').localeCompare(String(a.date || ''));
+    });
+
+    const BATCH_SIZE = 6;
+    const batchIds = prioritized.slice(0, BATCH_SIZE).map((mt) => String(mt.id));
+    batchIds.forEach((id) => proofInFlightRef.current.add(id));
+
+    (async () => {
+      let proofsById = {};
+      try {
+        const res = await fetchMatchProofsByIds(batchIds);
+        if (!res.error && res.proofsById) {
+          proofsById = res.proofsById;
+        }
+      } finally {
+        batchIds.forEach((id) => proofInFlightRef.current.delete(id));
+      }
+      applyFetchedProofs(proofsById, batchIds);
+    })();
+  }, [initialDataReady, matches, league?.id]);
+
   const completedLeagueMatches = useMemo(() => {
     const rosterIds = Array.isArray(league?.memberIds) ? league.memberIds : [];
     const rosterSet = rosterIds.length > 0 ? new Set(rosterIds.map(String)) : null;
@@ -1685,11 +1766,25 @@ export default function App() {
       );
 
       const memberObj = membersRef.current.find((m) => String(m.id) === removedIdStr);
-      const matchesToArchive = (matchesRef.current || []).filter(
+      let matchesToArchive = (matchesRef.current || []).filter(
         (mt) =>
           mt.leagueId === targetLeague.id &&
           (String(mt.homeId) === removedIdStr || String(mt.awayId) === removedIdStr)
       );
+      // Ensure any unloaded match proof images are fetched before archiving
+      const unloadedArchiveIds = matchesToArchive
+        .filter((mt) => mt.proofLoaded === false)
+        .map((mt) => String(mt.id));
+      if (isSupabaseConfigured && unloadedArchiveIds.length > 0) {
+        const { proofsById } = await fetchMatchProofsByIds(unloadedArchiveIds);
+        if (proofsById && Object.keys(proofsById).length > 0) {
+          matchesToArchive = matchesToArchive.map((mt) =>
+            Object.prototype.hasOwnProperty.call(proofsById, String(mt.id))
+              ? { ...mt, proofUrl: proofsById[String(mt.id)], proofLoaded: true }
+              : mt
+          );
+        }
+      }
       const fixturesToRemove = (fixturesRef.current || []).filter(
         (fx) =>
           fx.leagueId === targetLeague.id &&
@@ -2010,9 +2105,22 @@ export default function App() {
         const rosterSet = new Set(
           (Array.isArray(targetLeagueObj?.memberIds) ? targetLeagueObj.memberIds : []).map(String)
         );
-        const orphanMatchObjects = (matchesRef.current || []).filter(
+        let orphanMatchObjects = (matchesRef.current || []).filter(
           (mt) => mt.leagueId === targetLeagueId && mtTargetSet.has(mt.id)
         );
+        const unloadedOrphanIds = orphanMatchObjects
+          .filter((mt) => mt.proofLoaded === false)
+          .map((mt) => String(mt.id));
+        if (isSupabaseConfigured && unloadedOrphanIds.length > 0) {
+          const { proofsById } = await fetchMatchProofsByIds(unloadedOrphanIds);
+          if (proofsById && Object.keys(proofsById).length > 0) {
+            orphanMatchObjects = orphanMatchObjects.map((mt) =>
+              Object.prototype.hasOwnProperty.call(proofsById, String(mt.id))
+                ? { ...mt, proofUrl: proofsById[String(mt.id)], proofLoaded: true }
+                : mt
+            );
+          }
+        }
 
         let archiveSaved = true;
         if (targetLeagueObj && orphanMatchObjects.length > 0) {
@@ -2475,7 +2583,41 @@ export default function App() {
     }
     setProofViewerList(Array.isArray(list) && list.length > 0 ? list : [match]);
     setProofViewerMatch(match);
+    if (match.proofLoaded === false) {
+      void ensureSingleMatchProofLoaded(match);
+    }
   };
+
+  const compressProofImageDataUrl = (rawDataUrl) =>
+    new Promise((resolve) => {
+      // Keep small images untouched; compress large screenshots so DB & page loads stay fast
+      if (!rawDataUrl || !rawDataUrl.startsWith('data:image/') || rawDataUrl.length < 360_000) {
+        resolve(rawDataUrl);
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 1600;
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round((img.width || 1) * scale));
+          canvas.height = Math.max(1, Math.round((img.height || 1) * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(rawDataUrl);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const compressed = canvas.toDataURL('image/jpeg', 0.82);
+          resolve(compressed.length < rawDataUrl.length ? compressed : rawDataUrl);
+        } catch {
+          resolve(rawDataUrl);
+        }
+      };
+      img.onerror = () => resolve(rawDataUrl);
+      img.src = rawDataUrl;
+    });
 
   const processProofUpload = (
     file,
@@ -2494,11 +2636,12 @@ export default function App() {
 
     if (file.type.startsWith('image/')) {
       const reader = new FileReader();
-      reader.onload = () => {
-        const dataUrl = String(reader.result || '');
-        setPreview(dataUrl);
-        if (dataUrl && aiOcrEnabled) {
-          onImageReady(dataUrl);
+      reader.onload = async () => {
+        const rawDataUrl = String(reader.result || '');
+        const optimizedUrl = await compressProofImageDataUrl(rawDataUrl);
+        setPreview(optimizedUrl);
+        if (optimizedUrl && aiOcrEnabled) {
+          onImageReady(optimizedUrl);
         }
       };
       reader.readAsDataURL(file);
@@ -2660,6 +2803,7 @@ export default function App() {
       status: league.twoPartyVerify ? 'pending' : 'approved',
       submittedBy: currentUser?.gamertag || 'Player',
       proofUrl,
+      proofLoaded: true,
     };
 
     const newMatch2 = submittingSecond
@@ -2677,6 +2821,7 @@ export default function App() {
           status: league.twoPartyVerify ? 'pending' : 'approved',
           submittedBy: currentUser?.gamertag || 'Player',
           proofUrl: proof2Url,
+          proofLoaded: true,
         }
       : null;
 
@@ -3895,7 +4040,12 @@ export default function App() {
             : ''
         }
         matchList={proofViewerList}
-        onSelectMatch={setProofViewerMatch}
+        onSelectMatch={(nextMatch) => {
+          setProofViewerMatch(nextMatch);
+          if (nextMatch?.proofLoaded === false) {
+            void ensureSingleMatchProofLoaded(nextMatch);
+          }
+        }}
         isAdmin={isAdmin}
         canConfirm={Boolean(
           proofViewerMatch &&

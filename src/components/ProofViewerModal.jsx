@@ -7,6 +7,7 @@ import {
   Clock,
   ExternalLink,
   Globe,
+  Loader2,
   Pencil,
   Trash2,
   Trophy,
@@ -250,7 +251,14 @@ export function ProofViewerModal({
 
         {/* Media Viewport */}
         <div className="p-5 flex-1 overflow-y-auto flex flex-col items-center justify-center gap-4 bg-black/35">
-          {!url ? (
+          {!url && match.proofLoaded === false ? (
+            <div className={`py-10 flex flex-col items-center gap-2.5 text-xs ${mutedText}`}>
+              <Loader2 className="w-6 h-6 text-emerald-400 animate-spin" />
+              <span>
+                {lang === 'es' ? 'Cargando prueba del partido...' : 'Loading match proof...'}
+              </span>
+            </div>
+          ) : !url ? (
             <p className={`text-xs py-8 ${mutedText}`}>
               {lang === 'es'
                 ? 'Este partido no tiene prueba o archivo multimedia adjunto.'

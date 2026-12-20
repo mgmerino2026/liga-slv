@@ -675,7 +675,7 @@ export function PlayerStatsModal({
                         >
                           {outcomeLabel}
                         </span>
-                        {mt.proofUrl && (
+                        {(mt.proofUrl || mt.proofLoaded === false) && (
                           <button
                             onClick={() => onViewProof(mt)}
                             className="px-2.5 py-1 rounded-lg bg-blue-600/20 text-blue-400 text-[10px] font-bold"

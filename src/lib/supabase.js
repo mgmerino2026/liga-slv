@@ -39,14 +39,16 @@ const tableSchemaCache = {
   matches: { columns: null, idType: null },
 };
 
-function recordObservedSchema(table, rows) {
+function recordObservedSchema(table, rows, { idTypeOnly = false } = {}) {
   if (!Array.isArray(rows) || rows.length === 0) return;
   const cols = new Set();
   let detectedIdType = null;
   for (const row of rows) {
     if (!row || typeof row !== 'object') continue;
-    for (const key of Object.keys(row)) {
-      cols.add(key);
+    if (!idTypeOnly) {
+      for (const key of Object.keys(row)) {
+        cols.add(key);
+      }
     }
     if (!detectedIdType && row.id !== undefined && row.id !== null) {
       if (typeof row.id === 'number') {
@@ -58,10 +60,19 @@ function recordObservedSchema(table, rows) {
       }
     }
   }
+  if (idTypeOnly) {
+    if (detectedIdType && !tableSchemaCache[table]?.idType) {
+      tableSchemaCache[table] = {
+        columns: tableSchemaCache[table]?.columns || null,
+        idType: detectedIdType,
+      };
+    }
+    return;
+  }
   if (cols.size > 0) {
     tableSchemaCache[table] = {
       columns: cols,
-      idType: detectedIdType,
+      idType: detectedIdType || tableSchemaCache[table]?.idType || null,
     };
   }
 }
@@ -580,6 +591,9 @@ export function mapFixtureFromDb(row) {
 
 export function mapMatchFromDb(row) {
   if (!row) return null;
+  const hasProofColumn =
+    Object.prototype.hasOwnProperty.call(row, 'proof_url') ||
+    Object.prototype.hasOwnProperty.call(row, 'proofUrl');
   return {
     id: String(row.id),
     leagueId: String(row.league_id ?? row.leagueId ?? ''),
@@ -593,7 +607,8 @@ export function mapMatchFromDb(row) {
     submittedBy: String(row.submitted_by ?? row.submittedBy ?? 'Player'),
     submittedAt: sanitizeIsoTimestamp(row.submitted_at ?? row.submittedAt ?? row.created_at ?? ''),
     uploadIp: sanitizeIpString(row.upload_ip ?? row.uploadIp ?? ''),
-    proofUrl: sanitizeProofUrl(row.proof_url ?? row.proofUrl ?? ''),
+    proofUrl: hasProofColumn ? sanitizeProofUrl(row.proof_url ?? row.proofUrl ?? '') : '',
+    proofLoaded: hasProofColumn,
   };
 }
 
@@ -615,6 +630,104 @@ export function mapMatchToDb(match) {
   };
 }
 
+async function fetchLightweightMatches() {
+  // Fetch match scores & metadata WITHOUT heavy base64 proof_url strings so standings render immediately.
+  let cols = [
+    'id',
+    'league_id',
+    'gw',
+    'date',
+    'home_id',
+    'away_id',
+    'home_score',
+    'away_score',
+    'status',
+    'submitted_by',
+    'submitted_at',
+    'upload_ip',
+  ];
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const res = await supabase
+      .from('matches')
+      .select(cols.join(','))
+      .order('date', { ascending: false });
+
+    if (!res.error) {
+      return { data: res.data, error: null, lightweight: true };
+    }
+
+    const missingCol = extractMissingColumn(res.error);
+    if (missingCol && cols.includes(missingCol) && cols.length > 6) {
+      cols = cols.filter((c) => c !== missingCol);
+      continue;
+    }
+
+    // Fallback to full SELECT * for any custom/camelCase schema
+    const fullRes = await supabase
+      .from('matches')
+      .select('*')
+      .order('date', { ascending: false });
+    return { data: fullRes.data, error: fullRes.error, lightweight: false };
+  }
+
+  const fullRes = await supabase
+    .from('matches')
+    .select('*')
+    .order('date', { ascending: false });
+  return { data: fullRes.data, error: fullRes.error, lightweight: false };
+}
+
+export async function fetchMatchProofsByIds(matchIds) {
+  const ids = [...new Set((matchIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
+  if (ids.length === 0 || !supabase) {
+    return { proofsById: {}, error: null, skipped: true };
+  }
+  try {
+    const proofsById = {};
+    const { data, error } = await supabase
+      .from('matches')
+      .select('id, proof_url')
+      .in('id', ids);
+
+    if (error) {
+      // Fallback for camelCase proofUrl schema
+      const missingCol = extractMissingColumn(error);
+      if (missingCol === 'proof_url') {
+        const alt = await supabase.from('matches').select('id, proofUrl').in('id', ids);
+        if (alt.error) {
+          return { proofsById, error: alt.error, skipped: false };
+        }
+        (alt.data || []).forEach((row) => {
+          proofsById[String(row.id)] = sanitizeProofUrl(row.proofUrl ?? '');
+        });
+        return { proofsById, error: null, skipped: false };
+      }
+      return { proofsById, error, skipped: false };
+    }
+
+    (data || []).forEach((row) => {
+      proofsById[String(row.id)] = sanitizeProofUrl(row.proof_url ?? row.proofUrl ?? '');
+    });
+    return { proofsById, error: null, skipped: false };
+  } catch (error) {
+    return { proofsById: {}, error, skipped: false };
+  }
+}
+
+export async function fetchMatchProofById(matchId) {
+  const cleanId = String(matchId || '').trim();
+  if (!cleanId || !supabase) {
+    return { proofUrl: '', error: null, skipped: true };
+  }
+  const { proofsById, error, skipped } = await fetchMatchProofsByIds([cleanId]);
+  return {
+    proofUrl: Object.prototype.hasOwnProperty.call(proofsById, cleanId) ? proofsById[cleanId] : '',
+    error,
+    skipped,
+  };
+}
+
 export async function fetchInitialLeagueData(preferredLeagueId = null) {
   if (!supabase) {
     return { data: null, error: null, skipped: true };
@@ -625,14 +738,19 @@ export async function fetchInitialLeagueData(preferredLeagueId = null) {
       supabase.from('members').select('*'),
       supabase.from('leagues').select('*'),
       supabase.from('fixtures').select('*'),
-      supabase.from('matches').select('*').order('date', { ascending: false }),
+      fetchLightweightMatches(),
       supabase.from('custom_awards').select('*').order('awarded_at', { ascending: false }),
     ]);
 
     recordObservedSchema('members', membersRes.data);
     recordObservedSchema('leagues', leaguesRes.data);
     recordObservedSchema('fixtures', fixturesRes.data);
-    recordObservedSchema('matches', matchesRes.data);
+    if (matchesRes.lightweight) {
+      // Only cache ID type so adaptPayloadToObservedColumns never strips proof_url on inserts
+      recordObservedSchema('matches', matchesRes.data, { idTypeOnly: true });
+    } else {
+      recordObservedSchema('matches', matchesRes.data);
+    }
     if (!customAwardsRes.error) {
       recordObservedSchema('custom_awards', customAwardsRes.data);
     }
