@@ -346,6 +346,8 @@ export default function App() {
   fixturesRef.current = fixtures;
   const matchesRef = useRef(matches);
   matchesRef.current = matches;
+  const leaguesRef = useRef(leagues);
+  leaguesRef.current = leagues;
   const fixtureQueueRef = useRef(Promise.resolve());
   const autoSyncRef = useRef({ generate: '', orphan: '', orphanMatches: '' });
   const membersRef = useRef(members);
@@ -1086,8 +1088,23 @@ export default function App() {
         setShowAuthModal(true);
       }
       if (!authUser) return;
+      if (event === 'SIGNED_IN') {
+        // Re-fetch league data after sign-in so RLS-protected matches & proof media load immediately
+        fetchInitialLeagueData(leagueIdRef.current || joinLeagueId).then(({ data }) => {
+          if (cancelled || !data) return;
+          const refreshedMembers = data.members || membersRef.current;
+          if (data.members) setMembers(data.members);
+          if (data.leagues && data.leagues.length > 0) {
+            setLeagues(applyAiOcrOverridesToLeagues(data.leagues));
+          }
+          if (Array.isArray(data.fixtures)) setFixtures(data.fixtures);
+          if (Array.isArray(data.matches)) setMatches(data.matches);
+          if (Array.isArray(data.customAwards)) setCustomAwards(data.customAwards);
+          finalizeAuthenticatedMember(authUser, refreshedMembers, pendingClaimRef.current);
+        });
+        return;
+      }
       if (
-        event === 'SIGNED_IN' ||
         event === 'INITIAL_SESSION' ||
         event === 'USER_UPDATED' ||
         event === 'PASSWORD_RECOVERY'
@@ -1988,14 +2005,80 @@ export default function App() {
       }
 
       if (existingMtToDelete.length > 0) {
-        const { error } = await deleteMatchesByIds(existingMtToDelete);
-        if (!error) {
-          const nulledSet = new Set(existingMtToDelete);
-          matchesRef.current = (matchesRef.current || []).filter(
-            (mt) => !nulledSet.has(mt.id)
+        // Archive orphaned matches & proof pictures under Removed Players BEFORE deleting from matches
+        const targetLeagueObj = (leaguesRef.current || []).find((lg) => lg.id === targetLeagueId);
+        const rosterSet = new Set(
+          (Array.isArray(targetLeagueObj?.memberIds) ? targetLeagueObj.memberIds : []).map(String)
+        );
+        const orphanMatchObjects = (matchesRef.current || []).filter(
+          (mt) => mt.leagueId === targetLeagueId && mtTargetSet.has(mt.id)
+        );
+
+        let archiveSaved = true;
+        if (targetLeagueObj && orphanMatchObjects.length > 0) {
+          const groupedByMissing = new Map();
+          orphanMatchObjects.forEach((mt) => {
+            const missingId = !rosterSet.has(String(mt.homeId))
+              ? String(mt.homeId)
+              : String(mt.awayId);
+            if (!groupedByMissing.has(missingId)) {
+              groupedByMissing.set(missingId, []);
+            }
+            groupedByMissing.get(missingId).push(mt);
+          });
+
+          const existingArchive = Array.isArray(targetLeagueObj.removedPlayers)
+            ? targetLeagueObj.removedPlayers
+            : [];
+          const newEntries = [];
+          for (const [missingId, archivedMatches] of groupedByMissing.entries()) {
+            const memberObj = membersRef.current.find((m) => String(m.id) === missingId);
+            newEntries.push({
+              id: `rm-${targetLeagueId}-${missingId}-${Date.now()}-${newEntries.length}`,
+              memberId: missingId,
+              gamertag: memberObj?.gamertag || missingId,
+              displayName: memberObj?.displayName || '',
+              country: memberObj?.country || 'SV',
+              avatarUrl: memberObj?.avatarUrl || '',
+              teamName: targetLeagueObj.teamNames?.[missingId] || '',
+              removedAt: new Date().toISOString(),
+              removedBy: 'Auto-Sync',
+              clearedFixturesCount: 0,
+              matches: archivedMatches,
+            });
+          }
+
+          const nextRemovedPlayers = [...newEntries, ...existingArchive];
+          const { error: archiveErr } = await saveLeagueRoster(
+            targetLeagueId,
+            targetLeagueObj.memberIds || [],
+            targetLeagueObj.teamNames || {},
+            targetLeagueObj.maxClubs,
+            nextRemovedPlayers
           );
-          setMatches((prev) => prev.filter((mt) => !nulledSet.has(mt.id)));
-          nulledMtCount = existingMtToDelete.length;
+          if (archiveErr) {
+            archiveSaved = false;
+          } else {
+            setLeagues((prev) =>
+              prev.map((lg) =>
+                lg.id === targetLeagueId
+                  ? { ...lg, removedPlayers: nextRemovedPlayers }
+                  : lg
+              )
+            );
+          }
+        }
+
+        if (archiveSaved) {
+          const { error } = await deleteMatchesByIds(existingMtToDelete);
+          if (!error) {
+            const nulledSet = new Set(existingMtToDelete);
+            matchesRef.current = (matchesRef.current || []).filter(
+              (mt) => !nulledSet.has(mt.id)
+            );
+            setMatches((prev) => prev.filter((mt) => !nulledSet.has(mt.id)));
+            nulledMtCount = existingMtToDelete.length;
+          }
         }
       }
 

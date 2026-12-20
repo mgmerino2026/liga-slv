@@ -303,8 +303,8 @@ export function sanitizeProofUrl(rawUrl) {
   const trimmed = String(rawUrl || '').trim();
   if (!trimmed) return '';
   if (
-    /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(trimmed) ||
-    /^data:video\/(mp4|webm|quicktime);base64,/i.test(trimmed)
+    /^data:image\/(png|x-png|jpe?g|pjpeg|webp|gif|bmp|avif|heic|heif);base64,/i.test(trimmed) ||
+    /^data:video\/(mp4|webm|quicktime|x-m4v|ogg|x-matroska)(?:;[^,]*)?;base64,/i.test(trimmed)
   ) {
     return trimmed;
   }
