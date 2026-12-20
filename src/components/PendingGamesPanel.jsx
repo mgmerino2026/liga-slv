@@ -363,15 +363,6 @@ export function PendingGamesPanel({
                   const val = e.target.value;
                   setPlayerOneFilter(val);
                   if (val && val === playerTwoFilter) setPlayerTwoFilter('');
-                  if (
-                    val &&
-                    scope === 'mine' &&
-                    currentUser &&
-                    val !== String(currentUser.id) &&
-                    playerTwoFilter !== String(currentUser.id)
-                  ) {
-                    setScope('all');
-                  }
                 }}
                 className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold min-w-[140px] flex-1 sm:flex-initial ${
                   isLight
@@ -398,15 +389,6 @@ export function PendingGamesPanel({
                   const val = e.target.value;
                   setPlayerTwoFilter(val);
                   if (val && val === playerOneFilter) setPlayerOneFilter('');
-                  if (
-                    val &&
-                    scope === 'mine' &&
-                    currentUser &&
-                    val !== String(currentUser.id) &&
-                    playerOneFilter !== String(currentUser.id)
-                  ) {
-                    setScope('all');
-                  }
                 }}
                 className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold min-w-[140px] flex-1 sm:flex-initial ${
                   isLight
