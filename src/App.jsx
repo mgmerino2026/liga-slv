@@ -3055,7 +3055,7 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <main className="w-full px-5 md:px-8 py-6 space-y-6">
+        <main className="w-full px-3 sm:px-5 md:px-8 py-5 sm:py-6 space-y-6">
           {/* Admin Controls Bar, Manage Leagues Tab & Admin Modals */}
           {isAdmin && (
             <AdminControls
