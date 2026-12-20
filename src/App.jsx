@@ -186,8 +186,10 @@ function readInitialTab() {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const urlTab = String(params.get('tab') || '').trim();
+      if (urlTab === 'submit') return 'pending';
       if (VALID_TABS.has(urlTab)) return urlTab;
       const saved = window.localStorage?.getItem(ACTIVE_TAB_STORAGE_KEY);
+      if (saved === 'submit') return 'pending';
       if (saved && VALID_TABS.has(saved)) return saved;
     }
   } catch {
@@ -198,15 +200,16 @@ function readInitialTab() {
 
 function persistActiveTab(tab) {
   if (!VALID_TABS.has(tab)) return;
+  const normalizedTab = tab === 'submit' ? 'pending' : tab;
   try {
     if (typeof window === 'undefined') return;
-    window.localStorage?.setItem(ACTIVE_TAB_STORAGE_KEY, tab);
+    window.localStorage?.setItem(ACTIVE_TAB_STORAGE_KEY, normalizedTab);
     if (window.history?.replaceState) {
       const url = new URL(window.location.href);
-      if (tab === 'dashboard') {
+      if (normalizedTab === 'dashboard') {
         url.searchParams.delete('tab');
       } else {
-        url.searchParams.set('tab', tab);
+        url.searchParams.set('tab', normalizedTab);
       }
       const search = url.searchParams.toString();
       const nextUrl = `${url.pathname}${search ? `?${search}` : ''}${url.hash}`;
@@ -2191,7 +2194,7 @@ export default function App() {
     setSubUploadIp('');
     setSubUploadTimestamp('');
     setSubFixtureLocked(true);
-    setSubmitReturnTab(activeTab === 'submit' ? 'dashboard' : activeTab);
+    setSubmitReturnTab(activeTab === 'submit' ? 'pending' : activeTab);
     setActiveTab('submit');
   };
 
@@ -2673,7 +2676,7 @@ export default function App() {
             ? 'Resultado aprobado y tabla actualizada.'
             : 'Result approved & standings updated.'
     );
-    setActiveTab(submitReturnTab || 'dashboard');
+    setActiveTab(submitReturnTab || 'pending');
   };
 
   const handleConfirmMatch = async (matchId, approve) => {
@@ -2814,8 +2817,6 @@ export default function App() {
         isRegisteredUser={isRegisteredUser}
         currentUser={currentUser}
         setCurrentUserId={setCurrentUserId}
-        myNextFixture={myNextFixture}
-        openSubmitForFixture={openSubmitForFixture}
         pendingBadgeCount={pendingBadgeCount}
         upcomingBadgeCount={upcomingBadgeCount}
         isSupabaseConfigured={isSupabaseConfigured}
@@ -3607,7 +3608,7 @@ export default function App() {
                 onBack={() => {
                   resetSecondGameState();
                   setSubFixtureLocked(false);
-                  setActiveTab(submitReturnTab || 'dashboard');
+                  setActiveTab(submitReturnTab || 'pending');
                 }}
               />
             ) : (

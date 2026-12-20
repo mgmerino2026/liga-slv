@@ -66,6 +66,7 @@ export function PendingGamesPanel({
     waiting: false,
     unplayed: false,
     allLeague: false,
+    allUnplayed: false,
   });
 
   const toggleSection = (key) => {
@@ -150,12 +151,20 @@ export function PendingGamesPanel({
     [pendingMatches, matchesSearch]
   );
 
+  const filteredAllUnplayedFixtures = useMemo(
+    () => unplayedFixtures.filter(matchesSearch),
+    [unplayedFixtures, matchesSearch]
+  );
+
   const showAllLeague = scope === 'all';
   const totalMyPending = myPendingMatches.length + myUnplayedFixtures.length;
+  const totalAllLeague = pendingMatches.length + unplayedFixtures.length;
   const filteredMyTotal =
     filteredNeedsMyConfirmation.length +
     filteredSubmittedByMe.length +
     filteredMyUnplayedFixtures.length;
+  const filteredAllLeagueTotal =
+    filteredAllPendingMatches.length + filteredAllUnplayedFixtures.length;
 
   if (!isRegisteredUser || !currentUser) {
     return null;
@@ -165,7 +174,7 @@ export function PendingGamesPanel({
     return null;
   }
 
-  if (standalone && totalMyPending === 0 && pendingMatches.length === 0) {
+  if (standalone && totalMyPending === 0 && totalAllLeague === 0) {
     return (
       <div className={`p-8 rounded-2xl border text-center space-y-2 ${surfaceBg}`}>
         <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center mx-auto">
@@ -193,9 +202,13 @@ export function PendingGamesPanel({
         <div className="flex items-center gap-2 min-w-0">
           <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
           <p className="text-sm font-bold text-amber-400 truncate">
-            {lang === 'es'
-              ? `Juegos Pendientes de ${currentUser.gamertag} (${totalMyPending})`
-              : `Pending Games for ${currentUser.gamertag} (${totalMyPending})`}
+            {showAllLeague
+              ? lang === 'es'
+                ? `Partidos Pendientes / Enviar Resultados — Toda la Liga (${totalAllLeague})`
+                : `Pending Games / Submit Results — All League (${totalAllLeague})`
+              : lang === 'es'
+                ? `Partidos Pendientes / Enviar Resultados — ${currentUser.gamertag} (${totalMyPending})`
+                : `Pending Games / Submit Results — ${currentUser.gamertag} (${totalMyPending})`}
           </p>
         </div>
 
@@ -227,8 +240,8 @@ export function PendingGamesPanel({
                 }`}
               >
                 {lang === 'es'
-                  ? `Toda la Liga (${pendingMatches.length})`
-                  : `All League (${pendingMatches.length})`}
+                  ? `Toda la Liga (${totalAllLeague})`
+                  : `All League (${totalAllLeague})`}
               </button>
             </div>
           )}
@@ -552,7 +565,7 @@ export function PendingGamesPanel({
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold"
                             >
                               <Upload className="w-3 h-3" />
-                              {lang === 'es' ? 'Subir Prueba' : 'Upload Proof'}
+                              {lang === 'es' ? 'Enviar Resultado' : 'Submit Result'}
                             </button>
                           </div>
                         )}
@@ -564,11 +577,24 @@ export function PendingGamesPanel({
             )}
 
             {totalMyPending === 0 ? (
-              <p className={`text-xs ${mutedText}`}>
-                {lang === 'es'
-                  ? 'No tienes partidos ni confirmaciones pendientes en esta liga.'
-                  : 'You have no pending games or confirmations in this league.'}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className={`text-xs ${mutedText}`}>
+                  {lang === 'es'
+                    ? 'No tienes partidos ni confirmaciones pendientes en esta liga.'
+                    : 'You have no pending games or confirmations in this league.'}
+                </p>
+                {totalAllLeague > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setScope('all')}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 text-[11px] font-bold transition-colors"
+                  >
+                    {lang === 'es'
+                      ? `Ver Toda la Liga (${totalAllLeague})`
+                      : `View All League (${totalAllLeague})`}
+                  </button>
+                )}
+              </div>
             ) : (
               filteredMyTotal === 0 &&
               normalizedQuery && (
@@ -590,19 +616,19 @@ export function PendingGamesPanel({
             )}
           </div>
         ) : (
-          <div className="space-y-2">
-            {pendingMatches.length === 0 ? (
+          <div className="space-y-4">
+            {totalAllLeague === 0 ? (
               <p className={`text-xs ${mutedText}`}>
                 {lang === 'es'
-                  ? 'No hay resultados esperando confirmación en la liga.'
-                  : 'No submitted matches awaiting confirmation across the league.'}
+                  ? 'No hay partidos pendientes ni resultados esperando confirmación en la liga.'
+                  : 'No pending games or submitted matches awaiting confirmation across the league.'}
               </p>
-            ) : filteredAllPendingMatches.length === 0 && normalizedQuery ? (
+            ) : filteredAllLeagueTotal === 0 && normalizedQuery ? (
               <div className={`py-4 text-center space-y-2 text-xs ${mutedText}`}>
                 <p>
                   {lang === 'es'
-                    ? `No se encontraron resultados pendientes para "${searchQuery.trim()}".`
-                    : `No pending league results matching "${searchQuery.trim()}".`}
+                    ? `No se encontraron partidos de la liga para "${searchQuery.trim()}".`
+                    : `No league games matching "${searchQuery.trim()}".`}
                 </p>
                 <button
                   type="button"
@@ -614,99 +640,194 @@ export function PendingGamesPanel({
               </div>
             ) : (
               <>
-                <CollapsibleSectionHeader
-                  title={
-                    lang === 'es'
-                      ? `Resultados pendientes de toda la liga (${filteredAllPendingMatches.length})`
-                      : `All Pending League Results (${filteredAllPendingMatches.length})`
-                  }
-                  collapsed={collapsedSections.allLeague}
-                  onToggle={() => toggleSection('allLeague')}
-                  toneClass={mutedText}
-                  isLight={isLight}
-                />
-                {!collapsedSections.allLeague &&
-                  filteredAllPendingMatches.map((mt) => {
-                    const isInvolved =
-                      currentUser &&
-                      (mt.homeId === currentUser.id || mt.awayId === currentUser.id);
-                    const canReview =
-                      isRegisteredUser &&
-                      (isAdmin || (isInvolved && mt.submittedBy !== currentUser?.gamertag));
+                {filteredAllPendingMatches.length > 0 && (
+                  <div className="space-y-2">
+                    <CollapsibleSectionHeader
+                      title={
+                        lang === 'es'
+                          ? `Resultados esperando confirmación (${filteredAllPendingMatches.length})`
+                          : `Awaiting Confirmation Across League (${filteredAllPendingMatches.length})`
+                      }
+                      collapsed={collapsedSections.allLeague}
+                      onToggle={() => toggleSection('allLeague')}
+                      toneClass="text-amber-400"
+                      isLight={isLight}
+                    />
+                    {!collapsedSections.allLeague &&
+                      filteredAllPendingMatches.map((mt) => {
+                        const isInvolved =
+                          currentUser &&
+                          (mt.homeId === currentUser.id || mt.awayId === currentUser.id);
+                        const canReview =
+                          isRegisteredUser &&
+                          (isAdmin || (isInvolved && mt.submittedBy !== currentUser?.gamertag));
 
-                    return (
-                      <div
-                        key={mt.id}
-                        className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${surfaceBg}`}
-                      >
-                        <div>
-                          <p className="font-bold text-sm">
-                            {getMember(mt.homeId)?.gamertag}{' '}
-                            <span className="text-emerald-400 mx-1">
-                              {mt.homeScore} - {mt.awayScore}
-                            </span>{' '}
-                            {getMember(mt.awayId)?.gamertag}
-                          </p>
-                          <p className={`text-[11px] ${mutedText}`}>
-                            {lang === 'es' ? `Jornada ${mt.gw}` : `Matchday ${mt.gw}`} •{' '}
-                            {lang === 'es'
-                              ? `Enviado por ${mt.submittedBy}`
-                              : `Submitted by ${mt.submittedBy}`}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          {mt.proofUrl && (
-                            <button
-                              type="button"
-                              onClick={() => onViewProof(mt)}
-                              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold ${
-                                isLight
-                                  ? 'border-slate-300 hover:bg-slate-100'
-                                  : 'border-slate-700 hover:bg-slate-800'
-                              }`}
+                        return (
+                          <div
+                            key={mt.id}
+                            className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${surfaceBg}`}
+                          >
+                            <div>
+                              <p className="font-bold text-sm">
+                                {getMember(mt.homeId)?.gamertag}{' '}
+                                <span className="text-emerald-400 mx-1">
+                                  {mt.homeScore} - {mt.awayScore}
+                                </span>{' '}
+                                {getMember(mt.awayId)?.gamertag}
+                              </p>
+                              <p className={`text-[11px] ${mutedText}`}>
+                                {lang === 'es' ? `Jornada ${mt.gw}` : `Matchday ${mt.gw}`} •{' '}
+                                {lang === 'es'
+                                  ? `Enviado por ${mt.submittedBy}`
+                                  : `Submitted by ${mt.submittedBy}`}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              {mt.proofUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => onViewProof(mt)}
+                                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold ${
+                                    isLight
+                                      ? 'border-slate-300 hover:bg-slate-100'
+                                      : 'border-slate-700 hover:bg-slate-800'
+                                  }`}
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5 text-blue-400" />
+                                  {lang === 'es' ? 'Ver Prueba' : 'View Proof'}
+                                </button>
+                              )}
+                              {isAdmin && onEditMatch && (
+                                <button
+                                  type="button"
+                                  onClick={() => onEditMatch(mt)}
+                                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold ${
+                                    isLight
+                                      ? 'border-slate-300 hover:bg-slate-100'
+                                      : 'border-slate-700 hover:bg-slate-800'
+                                  }`}
+                                >
+                                  <Pencil className="w-3.5 h-3.5 text-amber-400" />
+                                  {lang === 'es' ? 'Editar' : 'Edit'}
+                                </button>
+                              )}
+                              {canReview && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => onConfirmMatch(mt.id, true)}
+                                    className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                    {lang === 'es' ? 'Confirmar' : 'Confirm'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onConfirmMatch(mt.id, false)}
+                                    className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                    {lang === 'es' ? 'Disputar' : 'Dispute'}
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+
+                {filteredAllUnplayedFixtures.length > 0 && (
+                  <div className="space-y-2">
+                    <CollapsibleSectionHeader
+                      title={
+                        lang === 'es'
+                          ? `Partidos sin jugar de la liga (${filteredAllUnplayedFixtures.length})`
+                          : `All League Unplayed Games (${filteredAllUnplayedFixtures.length})`
+                      }
+                      collapsed={collapsedSections.allUnplayed}
+                      onToggle={() => toggleSection('allUnplayed')}
+                      toneClass={mutedText}
+                      isLight={isLight}
+                    />
+                    {!collapsedSections.allUnplayed && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        {filteredAllUnplayedFixtures.map((fx) => {
+                          const canSubmitThis =
+                            isRegisteredUser &&
+                            (isAdmin ||
+                              fx.homeId === currentUser?.id ||
+                              fx.awayId === currentUser?.id);
+                          return (
+                            <div
+                              key={fx.id}
+                              className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${surfaceBg}`}
                             >
-                              <ExternalLink className="w-3.5 h-3.5 text-blue-400" />
-                              {lang === 'es' ? 'Ver Prueba' : 'View Proof'}
-                            </button>
-                          )}
-                          {isAdmin && onEditMatch && (
-                            <button
-                              type="button"
-                              onClick={() => onEditMatch(mt)}
-                              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold ${
-                                isLight
-                                  ? 'border-slate-300 hover:bg-slate-100'
-                                  : 'border-slate-700 hover:bg-slate-800'
-                              }`}
-                            >
-                              <Pencil className="w-3.5 h-3.5 text-amber-400" />
-                              {lang === 'es' ? 'Editar' : 'Edit'}
-                            </button>
-                          )}
-                          {canReview && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => onConfirmMatch(mt.id, true)}
-                                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
-                              >
-                                <Check className="w-3.5 h-3.5" />
-                                {lang === 'es' ? 'Confirmar' : 'Confirm'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onConfirmMatch(mt.id, false)}
-                                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                                {lang === 'es' ? 'Disputar' : 'Dispute'}
-                              </button>
-                            </>
-                          )}
-                        </div>
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold flex items-center gap-1.5 flex-wrap">
+                                  <span>{getMember(fx.homeId)?.gamertag}</span>
+                                  <Flag country={getMember(fx.homeId)?.country} />
+                                  <span className={`font-normal ${mutedText}`}>vs</span>
+                                  <span>{getMember(fx.awayId)?.gamertag}</span>
+                                  <Flag country={getMember(fx.awayId)?.country} />
+                                </p>
+                                <p className={`text-[10px] ${mutedText}`}>
+                                  {lang === 'es' ? `Jornada ${fx.gw}` : `Matchday ${fx.gw}`} •{' '}
+                                  {fx.scheduledAt
+                                    ? `${formatDateTimeInTimezone(
+                                        fx.scheduledAt,
+                                        viewerTimezone ||
+                                          currentUser?.timezone ||
+                                          detectLocalTimezone(),
+                                        lang
+                                      )} (${
+                                        fx.scheduleStatus === 'confirmed'
+                                          ? lang === 'es'
+                                            ? 'Confirmado'
+                                            : 'Confirmed'
+                                          : lang === 'es'
+                                            ? 'Propuesto'
+                                            : 'Proposed'
+                                      })`
+                                    : fx.date}
+                                </p>
+                              </div>
+                              {canSubmitThis && (
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {onOpenScheduleFixture && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenScheduleFixture(fx)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600 text-sky-400 hover:text-white text-[11px] font-bold transition-colors"
+                                    >
+                                      <Calendar className="w-3 h-3" />
+                                      {fx.scheduledAt
+                                        ? lang === 'es'
+                                          ? 'Horario'
+                                          : 'Reschedule'
+                                        : lang === 'es'
+                                          ? 'Programar'
+                                          : 'Schedule'}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenSubmitForFixture(fx)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold"
+                                  >
+                                    <Upload className="w-3 h-3" />
+                                    {lang === 'es' ? 'Enviar Resultado' : 'Submit Result'}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
-                    );
-                  })}
+                    )}
+                  </div>
+                )}
               </>
             )}
           </div>

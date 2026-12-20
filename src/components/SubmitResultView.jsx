@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
   Camera,
   CheckCircle2,
+  FileImage,
   Layers,
   Search,
   Sparkles,
@@ -12,6 +13,21 @@ import {
 } from 'lucide-react';
 import Flag from './Flag';
 import ScoreWheelPicker from './ScoreWheelPicker';
+
+function formatFileSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function isSupportedProofFile(file) {
+  if (!file) return false;
+  if (file.type && (file.type.startsWith('image/') || file.type.startsWith('video/'))) {
+    return true;
+  }
+  const name = String(file.name || '').toLowerCase();
+  return /\.(png|jpe?g|webp|gif|bmp|heic|heif|mp4|mov|webm|mkv)$/.test(name);
+}
 
 function MatchScoreAndProofSection({
   badgeLabel,
@@ -29,6 +45,7 @@ function MatchScoreAndProofSection({
   setHomeScore,
   awayScore,
   setAwayScore,
+  proofFile = null,
   proofPreview,
   proofLink,
   setProofLink,
@@ -39,6 +56,73 @@ function MatchScoreAndProofSection({
   onProofFileChange,
   onAutoDetectOCR,
 }) {
+  const fileInputRef = useRef(null);
+  const dragDepthRef = useRef(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [dropError, setDropError] = useState('');
+
+  const handleIncomingFile = (file) => {
+    if (!file) return;
+    if (!isSupportedProofFile(file)) {
+      setDropError(
+        lang === 'es'
+          ? 'Archivo no compatible. Arrastra una imagen (PNG, JPG, WEBP) o video (MP4, MOV).'
+          : 'Unsupported file type. Drop an image (PNG, JPG, WEBP) or video (MP4, MOV).'
+      );
+      return;
+    }
+    setDropError('');
+    onProofFileChange({ target: { files: [file] } });
+  };
+
+  const handleDragEnter = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current += 1;
+    setIsDragging(true);
+  };
+
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'copy';
+    }
+    if (!isDragging) setIsDragging(true);
+  };
+
+  const handleDragLeave = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragging(false);
+    }
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
+    setIsDragging(false);
+    const droppedFile = e.dataTransfer?.files?.[0];
+    if (droppedFile) {
+      handleIncomingFile(droppedFile);
+    }
+  };
+
+  const handlePaste = (e) => {
+    const pastedFile =
+      e.clipboardData?.files?.[0] ||
+      Array.from(e.clipboardData?.items || [])
+        .find((item) => item.kind === 'file')
+        ?.getAsFile();
+    if (pastedFile) {
+      e.preventDefault();
+      handleIncomingFile(pastedFile);
+    }
+  };
+
   const homePointsPreview =
     Number(homeScore) > Number(awayScore)
       ? 3
@@ -171,11 +255,122 @@ function MatchScoreAndProofSection({
         </div>
 
         <input
+          ref={fileInputRef}
           type="file"
           accept="image/*,video/*"
-          onChange={onProofFileChange}
-          className="block w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-600/20 file:text-emerald-400 hover:file:bg-emerald-600/30"
+          onChange={(e) => {
+            const picked = e.target.files?.[0];
+            if (picked) {
+              handleIncomingFile(picked);
+            }
+            e.target.value = '';
+          }}
+          className="hidden"
         />
+
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => fileInputRef.current?.click()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              fileInputRef.current?.click();
+            }
+          }}
+          onDragEnter={handleDragEnter}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          onPaste={handlePaste}
+          aria-label={
+            lang === 'es'
+              ? 'Arrastra y suelta captura o video aquí, o haz clic para seleccionar archivo'
+              : 'Drag and drop screenshot or video here, or click to browse files'
+          }
+          className={`group rounded-xl border-2 border-dashed transition-all cursor-pointer select-none focus:outline-none focus:ring-2 focus:ring-emerald-500/60 ${
+            proofPreview ? 'p-3.5' : 'p-5 sm:p-6'
+          } ${
+            isDragging
+              ? 'border-emerald-400 bg-emerald-500/15 ring-2 ring-emerald-500/30 scale-[1.01]'
+              : isLight
+                ? 'border-slate-300 bg-white/80 hover:border-emerald-500/70 hover:bg-emerald-50/40'
+                : 'border-slate-700 bg-slate-900/60 hover:border-emerald-500/60 hover:bg-emerald-500/5'
+          }`}
+        >
+          {proofPreview || proofFile ? (
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-lg bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0">
+                  <FileImage className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold truncate">
+                    {isDragging
+                      ? lang === 'es'
+                        ? 'Suelta para reemplazar la evidencia'
+                        : 'Drop file to replace proof'
+                      : proofFile?.name ||
+                        (lang === 'es' ? 'Evidencia cargada' : 'Proof uploaded')}
+                  </p>
+                  <p className={`text-[11px] ${mutedText}`}>
+                    {proofFile?.size ? `${formatFileSize(proofFile.size)} · ` : ''}
+                    {lang === 'es'
+                      ? 'Arrastra otro archivo o haz clic para reemplazar'
+                      : 'Drag & drop another file or click to replace'}
+                  </p>
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-600/20 text-emerald-400 text-[11px] font-bold shrink-0">
+                {lang === 'es' ? 'Cambiar Archivo' : 'Replace File'}
+              </span>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center text-center gap-2">
+              <div
+                className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-colors ${
+                  isDragging
+                    ? 'bg-emerald-500 text-white'
+                    : 'bg-emerald-500/15 text-emerald-400 group-hover:bg-emerald-500/25'
+                }`}
+              >
+                <Upload className="w-5 h-5" />
+              </div>
+              <div className="space-y-0.5">
+                <p className="text-xs sm:text-sm font-black">
+                  {isDragging
+                    ? lang === 'es'
+                      ? 'Suelta la captura o video aquí'
+                      : 'Drop screenshot or video here'
+                    : lang === 'es'
+                      ? 'Arrastra y suelta tu captura o video aquí'
+                      : 'Drag & drop screenshot or video here'}
+                </p>
+                <p className={`text-[11px] ${mutedText}`}>
+                  {lang === 'es'
+                    ? 'o haz clic para seleccionar desde tu PC/celular · Ctrl+V para pegar'
+                    : 'or click to browse from your PC/device · Ctrl+V to paste'}
+                </p>
+              </div>
+              <span
+                className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md ${
+                  isLight
+                    ? 'bg-slate-100 text-slate-500'
+                    : 'bg-slate-800/80 text-slate-400'
+                }`}
+              >
+                PNG · JPG · WEBP · MP4 · MOV
+              </span>
+            </div>
+          )}
+        </div>
+
+        {dropError && (
+          <div className="p-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-300 text-xs font-bold flex items-center gap-2">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>{dropError}</span>
+          </div>
+        )}
 
         {aiOcrEnabled && ocrStatus && (
           <div
@@ -411,7 +606,7 @@ export function SubmitResultView({
           }`}
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          {lang === 'es' ? 'Volver' : 'Back to Fixtures'}
+          {lang === 'es' ? 'Volver a Pendientes' : 'Back to Pending Games'}
         </button>
       </div>
 
@@ -597,6 +792,7 @@ export function SubmitResultView({
           setHomeScore={setSubHomeScore}
           awayScore={subAwayScore}
           setAwayScore={setSubAwayScore}
+          proofFile={subProofFile}
           proofPreview={subProofPreview}
           proofLink={subProofLink}
           setProofLink={setSubProofLink}
@@ -680,6 +876,7 @@ export function SubmitResultView({
                 setHomeScore={setSub2HomeScore}
                 awayScore={sub2AwayScore}
                 setAwayScore={setSub2AwayScore}
+                proofFile={sub2ProofFile}
                 proofPreview={sub2ProofPreview}
                 proofLink={sub2ProofLink}
                 setProofLink={setSub2ProofLink}

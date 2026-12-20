@@ -2,7 +2,6 @@ import React from 'react';
 import {
   Trophy,
   Users,
-  Upload,
   Shield,
   Globe,
   LogOut,
@@ -32,8 +31,6 @@ export function Sidebar({
   isRegisteredUser = false,
   currentUser,
   setCurrentUserId,
-  myNextFixture,
-  openSubmitForFixture,
   isSupabaseConfigured = false,
   supabaseUser = null,
   onOpenAuthModal,
@@ -157,7 +154,8 @@ export function Sidebar({
             ? [
                 {
                   id: 'pending',
-                  label: lang === 'es' ? 'Partidos Pendientes' : 'Pending Games',
+                  label:
+                    lang === 'es' ? 'Pendientes / Enviar' : 'Pending Games / Submit Results',
                   icon: Clock,
                   badge: pendingBadgeCount > 0 ? pendingBadgeCount : null,
                   badgeTone: 'amber',
@@ -172,9 +170,6 @@ export function Sidebar({
               ]
             : []),
           { id: 'matches', label: lang === 'es' ? 'Pruebas y Media' : 'Matches & Proof', icon: Film },
-          ...(isRegisteredUser
-            ? [{ id: 'submit', label: lang === 'es' ? 'Enviar Resultado' : 'Submit Result', icon: Upload }]
-            : []),
           { id: 'members', label: lang === 'es' ? 'Jugadores' : 'Members & Profiles', icon: Users },
           { id: 'teams', label: lang === 'es' ? 'Equipos y Sorteo' : 'Teams & Draft', icon: Dices },
           { id: 'awards', label: lang === 'es' ? 'Vitrina y Premios' : 'Trophy Case', icon: Award },
@@ -185,7 +180,8 @@ export function Sidebar({
           { id: 'about', label: lang === 'es' ? 'Acerca de' : 'About', icon: Info },
         ].map((tab) => {
           const Icon = tab.icon;
-          const active = activeTab === tab.id;
+          const active =
+            activeTab === tab.id || (tab.id === 'pending' && activeTab === 'submit');
           return (
             <button
               key={tab.id}
@@ -226,16 +222,6 @@ export function Sidebar({
           isLight ? 'border-slate-200' : 'border-slate-800/70'
         }`}
       >
-        {isRegisteredUser && (
-          <button
-            onClick={() => openSubmitForFixture(myNextFixture)}
-            className="w-full flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-900/30 transition-colors"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            {lang === 'es' ? 'Enviar Resultado' : 'Submit Result'}
-          </button>
-        )}
-
         {/* 3-Theme Curated Palette Selector */}
         <div
           className={`p-2 rounded-xl border space-y-1.5 ${
