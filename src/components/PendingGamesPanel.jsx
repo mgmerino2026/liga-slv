@@ -12,6 +12,7 @@ import {
   Search,
   Shield,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import Flag from './Flag';
@@ -60,6 +61,8 @@ export function PendingGamesPanel({
 }) {
   const [scope, setScope] = useState('mine');
   const [searchQuery, setSearchQuery] = useState('');
+  const [playerOneFilter, setPlayerOneFilter] = useState('');
+  const [playerTwoFilter, setPlayerTwoFilter] = useState('');
   const [panelCollapsed, setPanelCollapsed] = useState(false);
   const [collapsedSections, setCollapsedSections] = useState({
     confirm: false,
@@ -73,14 +76,49 @@ export function PendingGamesPanel({
     setCollapsedSections((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const playerOptions = useMemo(() => {
+    const idSet = new Set();
+    [...(pendingMatches || []), ...(unplayedFixtures || [])].forEach((item) => {
+      if (item.homeId != null && item.homeId !== '') idSet.add(String(item.homeId));
+      if (item.awayId != null && item.awayId !== '') idSet.add(String(item.awayId));
+    });
+    return Array.from(idSet)
+      .map((id) => ({
+        id,
+        label: getMember(id)?.gamertag || id,
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+  }, [pendingMatches, unplayedFixtures, getMember]);
+
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const queryTokens = useMemo(
     () => normalizedQuery.split(/\s+/).filter(Boolean),
     [normalizedQuery]
   );
+  const hasActiveFilter = Boolean(normalizedQuery || playerOneFilter || playerTwoFilter);
+
+  const clearAllFilters = () => {
+    setSearchQuery('');
+    setPlayerOneFilter('');
+    setPlayerTwoFilter('');
+  };
 
   const matchesSearch = useCallback(
     (item) => {
+      const homeIdStr = String(item.homeId);
+      const awayIdStr = String(item.awayId);
+
+      if (playerOneFilter && playerTwoFilter) {
+        const isHeadToHead =
+          (homeIdStr === playerOneFilter && awayIdStr === playerTwoFilter) ||
+          (homeIdStr === playerTwoFilter && awayIdStr === playerOneFilter);
+        if (!isHeadToHead) return false;
+      } else if (playerOneFilter) {
+        if (homeIdStr !== playerOneFilter && awayIdStr !== playerOneFilter) return false;
+      } else if (playerTwoFilter) {
+        if (homeIdStr !== playerTwoFilter && awayIdStr !== playerTwoFilter) return false;
+      }
+
       if (queryTokens.length === 0) return true;
       const home = getMember(item.homeId);
       const away = getMember(item.awayId);
@@ -104,7 +142,7 @@ export function PendingGamesPanel({
         .toLowerCase();
       return queryTokens.every((token) => haystack.includes(token));
     },
-    [queryTokens, getMember]
+    [playerOneFilter, playerTwoFilter, queryTokens, getMember]
   );
 
   const myPendingMatches = useMemo(() => {
@@ -272,41 +310,137 @@ export function PendingGamesPanel({
       </div>
 
       {!panelCollapsed && (
-        <div className="relative">
-          <Search
-            className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${mutedText}`}
-          />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={
-              lang === 'es'
-                ? 'Buscar rival, jugador o jornada (ej. gamertag, J5)...'
-                : 'Search opponent, player, or matchday (e.g. gamertag, GW 5)...'
-            }
-            aria-label={
-              lang === 'es' ? 'Buscar partidos pendientes' : 'Search pending games'
-            }
-            className={`w-full pl-9 pr-20 py-2 rounded-xl border text-xs font-medium transition-colors ${
-              isLight
-                ? 'bg-white border-amber-300/80 text-slate-900 placeholder:text-slate-400 focus:border-amber-500'
-                : 'bg-slate-950/70 border-amber-500/25 text-slate-100 placeholder:text-slate-500 focus:border-amber-400/60'
-            } focus:outline-none`}
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              className={`absolute right-2 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold transition-colors ${
+        <div className="space-y-2.5">
+          <div className="relative">
+            <Search
+              className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${mutedText}`}
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={
+                lang === 'es'
+                  ? 'Buscar rival, jugador o jornada (ej. gamertag, J5)...'
+                  : 'Search opponent, player, or matchday (e.g. gamertag, GW 5)...'
+              }
+              aria-label={
+                lang === 'es' ? 'Buscar partidos pendientes' : 'Search pending games'
+              }
+              className={`w-full pl-9 pr-20 py-2 rounded-xl border text-xs font-medium transition-colors ${
                 isLight
-                  ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
-              }`}
-            >
-              <X className="w-3 h-3" />
-              {lang === 'es' ? 'Limpiar' : 'Clear'}
-            </button>
+                  ? 'bg-white border-amber-300/80 text-slate-900 placeholder:text-slate-400 focus:border-amber-500'
+                  : 'bg-slate-950/70 border-amber-500/25 text-slate-100 placeholder:text-slate-500 focus:border-amber-400/60'
+              } focus:outline-none`}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className={`absolute right-2 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold transition-colors ${
+                  isLight
+                    ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                    : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                }`}
+              >
+                <X className="w-3 h-3" />
+                {lang === 'es' ? 'Limpiar' : 'Clear'}
+              </button>
+            )}
+          </div>
+
+          {playerOptions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold shrink-0 ${mutedText}`}>
+                <Users className="w-3.5 h-3.5 text-amber-400" />
+                {lang === 'es' ? 'Buscar cruce:' : 'Find matchup:'}
+              </span>
+
+              <select
+                value={playerOneFilter}
+                aria-label={lang === 'es' ? 'Jugador 1' : 'Player 1'}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPlayerOneFilter(val);
+                  if (val && val === playerTwoFilter) setPlayerTwoFilter('');
+                  if (
+                    val &&
+                    scope === 'mine' &&
+                    currentUser &&
+                    val !== String(currentUser.id) &&
+                    playerTwoFilter !== String(currentUser.id)
+                  ) {
+                    setScope('all');
+                  }
+                }}
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold min-w-[140px] flex-1 sm:flex-initial ${
+                  isLight
+                    ? 'bg-white border-amber-300/80 text-slate-900'
+                    : 'bg-slate-950/80 border-amber-500/25 text-slate-100'
+                }`}
+              >
+                <option value="">
+                  {lang === 'es' ? 'Jugador 1 (Todos)' : 'Player 1 (Any)'}
+                </option>
+                {playerOptions.map((pl) => (
+                  <option key={pl.id} value={pl.id}>
+                    {pl.label}
+                  </option>
+                ))}
+              </select>
+
+              <span className={`text-[11px] font-black uppercase ${mutedText}`}>vs</span>
+
+              <select
+                value={playerTwoFilter}
+                aria-label={lang === 'es' ? 'Jugador 2' : 'Player 2'}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPlayerTwoFilter(val);
+                  if (val && val === playerOneFilter) setPlayerOneFilter('');
+                  if (
+                    val &&
+                    scope === 'mine' &&
+                    currentUser &&
+                    val !== String(currentUser.id) &&
+                    playerOneFilter !== String(currentUser.id)
+                  ) {
+                    setScope('all');
+                  }
+                }}
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold min-w-[140px] flex-1 sm:flex-initial ${
+                  isLight
+                    ? 'bg-white border-amber-300/80 text-slate-900'
+                    : 'bg-slate-950/80 border-amber-500/25 text-slate-100'
+                }`}
+              >
+                <option value="">
+                  {lang === 'es' ? 'Jugador 2 (Todos)' : 'Player 2 (Any)'}
+                </option>
+                {playerOptions
+                  .filter((pl) => !playerOneFilter || pl.id !== playerOneFilter)
+                  .map((pl) => (
+                    <option key={pl.id} value={pl.id}>
+                      {pl.label}
+                    </option>
+                  ))}
+              </select>
+
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors ${
+                    isLight
+                      ? 'border-amber-300 bg-white hover:bg-amber-50 text-slate-700'
+                      : 'border-amber-500/30 bg-slate-950/70 hover:bg-slate-900 text-amber-200'
+                  }`}
+                >
+                  <X className="w-3 h-3" />
+                  {lang === 'es' ? 'Limpiar' : 'Clear'}
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -597,19 +731,19 @@ export function PendingGamesPanel({
               </div>
             ) : (
               filteredMyTotal === 0 &&
-              normalizedQuery && (
+              hasActiveFilter && (
                 <div className={`py-4 text-center space-y-2 text-xs ${mutedText}`}>
                   <p>
                     {lang === 'es'
-                      ? `No se encontraron partidos pendientes que coincidan con "${searchQuery.trim()}".`
-                      : `No pending games matching "${searchQuery.trim()}".`}
+                      ? 'No se encontraron partidos pendientes con este filtro.'
+                      : 'No pending games match your current filter.'}
                   </p>
                   <button
                     type="button"
-                    onClick={() => setSearchQuery('')}
+                    onClick={clearAllFilters}
                     className="px-3 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 text-[11px] font-bold transition-colors"
                   >
-                    {lang === 'es' ? 'Mostrar todos' : 'Clear search'}
+                    {lang === 'es' ? 'Mostrar todos' : 'Clear filters'}
                   </button>
                 </div>
               )
@@ -623,19 +757,19 @@ export function PendingGamesPanel({
                   ? 'No hay partidos pendientes ni resultados esperando confirmación en la liga.'
                   : 'No pending games or submitted matches awaiting confirmation across the league.'}
               </p>
-            ) : filteredAllLeagueTotal === 0 && normalizedQuery ? (
+            ) : filteredAllLeagueTotal === 0 && hasActiveFilter ? (
               <div className={`py-4 text-center space-y-2 text-xs ${mutedText}`}>
                 <p>
                   {lang === 'es'
-                    ? `No se encontraron partidos de la liga para "${searchQuery.trim()}".`
-                    : `No league games matching "${searchQuery.trim()}".`}
+                    ? 'No se encontraron partidos de la liga con este filtro.'
+                    : 'No league games match your current filter.'}
                 </p>
                 <button
                   type="button"
-                  onClick={() => setSearchQuery('')}
+                  onClick={clearAllFilters}
                   className="px-3 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 text-[11px] font-bold transition-colors"
                 >
-                  {lang === 'es' ? 'Mostrar todos' : 'Clear search'}
+                  {lang === 'es' ? 'Mostrar todos' : 'Clear filters'}
                 </button>
               </div>
             ) : (

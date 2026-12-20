@@ -18,6 +18,7 @@ import {
   Trash2,
   Trophy,
   User,
+  Users,
   X,
 } from 'lucide-react';
 import Flag from './Flag';
@@ -67,6 +68,8 @@ export function SubmittedMatchesReview({
   );
   const [statusFilter, setStatusFilter] = useState('all');
   const [onlyMyGames, setOnlyMyGames] = useState(false);
+  const [playerOneFilter, setPlayerOneFilter] = useState('');
+  const [playerTwoFilter, setPlayerTwoFilter] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [collapsed, setCollapsed] = useState(false);
@@ -174,31 +177,80 @@ export function SubmittedMatchesReview({
     return { all: scopedMatches.length, mine, approved, pending };
   }, [scopedMatches, currentUser, onlyMyGames]);
 
+  const playerOptions = useMemo(() => {
+    const idSet = new Set();
+    scopedMatches.forEach((mt) => {
+      if (mt.homeId != null && mt.homeId !== '') idSet.add(String(mt.homeId));
+      if (mt.awayId != null && mt.awayId !== '') idSet.add(String(mt.awayId));
+    });
+    if (effectiveLeagueFilter === 'all_my_leagues') {
+      accessibleLeagues.forEach((lg) => {
+        (lg.memberIds || []).forEach((id) => {
+          if (id != null && id !== '') idSet.add(String(id));
+        });
+      });
+    } else {
+      const selectedLg = leagueById.get(effectiveLeagueFilter);
+      (selectedLg?.memberIds || []).forEach((id) => {
+        if (id != null && id !== '') idSet.add(String(id));
+      });
+    }
+    return Array.from(idSet)
+      .map((id) => ({
+        id,
+        label: getMember(id)?.gamertag || id,
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+  }, [scopedMatches, effectiveLeagueFilter, accessibleLeagues, leagueById, getMember]);
+
+  const hasActivePlayerOrSearchFilter = Boolean(
+    playerOneFilter || playerTwoFilter || searchQuery.trim()
+  );
+
   const filteredMatches = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const tokens = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return scopedMatches.filter((mt) => {
+      const homeIdStr = String(mt.homeId);
+      const awayIdStr = String(mt.awayId);
+
       if (onlyMyGames && currentUser) {
         const involved =
-          String(mt.homeId) === String(currentUser.id) ||
-          String(mt.awayId) === String(currentUser.id);
+          homeIdStr === String(currentUser.id) || awayIdStr === String(currentUser.id);
         if (!involved) return false;
       }
+
+      if (playerOneFilter && playerTwoFilter) {
+        const isHeadToHead =
+          (homeIdStr === playerOneFilter && awayIdStr === playerTwoFilter) ||
+          (homeIdStr === playerTwoFilter && awayIdStr === playerOneFilter);
+        if (!isHeadToHead) return false;
+      } else if (playerOneFilter) {
+        if (homeIdStr !== playerOneFilter && awayIdStr !== playerOneFilter) return false;
+      } else if (playerTwoFilter) {
+        if (homeIdStr !== playerTwoFilter && awayIdStr !== playerTwoFilter) return false;
+      }
+
       if (statusFilter !== 'all' && mt.status !== statusFilter) return false;
-      if (!q) return true;
+      if (tokens.length === 0) return true;
       const home = getMember(mt.homeId)?.gamertag?.toLowerCase() || '';
       const away = getMember(mt.awayId)?.gamertag?.toLowerCase() || '';
       const submittedBy = String(mt.submittedBy || '').toLowerCase();
       const leagueName = String(leagueById.get(mt.leagueId)?.name || '').toLowerCase();
-      const gwText = `gw ${mt.gw} matchday ${mt.gw} jornada ${mt.gw}`;
-      return (
-        home.includes(q) ||
-        away.includes(q) ||
-        submittedBy.includes(q) ||
-        leagueName.includes(q) ||
-        gwText.includes(q)
-      );
+      const gwText = `gw${mt.gw} gw ${mt.gw} j${mt.gw} matchday ${mt.gw} jornada ${mt.gw}`;
+      const haystack = `${home} ${away} ${submittedBy} ${leagueName} ${gwText}`;
+      return tokens.every((token) => haystack.includes(token));
     });
-  }, [scopedMatches, onlyMyGames, currentUser, statusFilter, searchQuery, getMember, leagueById]);
+  }, [
+    scopedMatches,
+    onlyMyGames,
+    currentUser,
+    playerOneFilter,
+    playerTwoFilter,
+    statusFilter,
+    searchQuery,
+    getMember,
+    leagueById,
+  ]);
 
   const canReviewMatch = (mt) =>
     isAdmin || (Boolean(currentUser) && accessibleLeagueIds.has(mt.leagueId));
@@ -284,95 +336,198 @@ export function SubmittedMatchesReview({
         <>
       {/* Filters Row */}
       {scopedMatches.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setOnlyMyGames(false);
-                setStatusFilter('all');
-              }}
-              className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-colors ${
-                !onlyMyGames && statusFilter === 'all'
-                  ? 'bg-emerald-600 text-white'
-                  : isLight
-                    ? 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    : 'bg-slate-950/70 text-slate-400 hover:text-white border border-slate-800'
-              }`}
-            >
-              {lang === 'es' ? `Todos (${counts.all})` : `All (${counts.all})`}
-            </button>
-
-            {isRegisteredUser && currentUser && (
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setOnlyMyGames((prev) => !prev)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold transition-colors ${
-                  onlyMyGames
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : isLight
-                      ? 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      : 'bg-slate-950/70 text-slate-300 hover:text-white border border-slate-800'
-                }`}
-              >
-                <User className="w-3 h-3 shrink-0" />
-                {lang === 'es'
-                  ? `Mis Partidos (${counts.mine})`
-                  : `My Games (${counts.mine})`}
-              </button>
-            )}
-
-            {[
-              {
-                id: 'approved',
-                label: lang === 'es' ? `Aprobados (${counts.approved})` : `Approved (${counts.approved})`,
-              },
-              ...(isRegisteredUser
-                ? [
-                    {
-                      id: 'pending',
-                      label: lang === 'es' ? `Pendientes (${counts.pending})` : `Pending (${counts.pending})`,
-                    },
-                  ]
-                : []),
-            ].map((pill) => (
-              <button
-                key={pill.id}
-                type="button"
-                onClick={() =>
-                  setStatusFilter((prev) => (prev === pill.id ? 'all' : pill.id))
-                }
+                onClick={() => {
+                  setOnlyMyGames(false);
+                  setStatusFilter('all');
+                  setPlayerOneFilter('');
+                  setPlayerTwoFilter('');
+                }}
                 className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-colors ${
-                  statusFilter === pill.id
+                  !onlyMyGames && statusFilter === 'all' && !playerOneFilter && !playerTwoFilter
                     ? 'bg-emerald-600 text-white'
                     : isLight
                       ? 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                       : 'bg-slate-950/70 text-slate-400 hover:text-white border border-slate-800'
                 }`}
               >
-                {pill.label}
+                {lang === 'es' ? `Todos (${counts.all})` : `All (${counts.all})`}
               </button>
-            ))}
+
+              {isRegisteredUser && currentUser && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyMyGames((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold transition-colors ${
+                    onlyMyGames
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : isLight
+                        ? 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        : 'bg-slate-950/70 text-slate-300 hover:text-white border border-slate-800'
+                  }`}
+                >
+                  <User className="w-3 h-3 shrink-0" />
+                  {lang === 'es'
+                    ? `Mis Partidos (${counts.mine})`
+                    : `My Games (${counts.mine})`}
+                </button>
+              )}
+
+              {[
+                {
+                  id: 'approved',
+                  label: lang === 'es' ? `Aprobados (${counts.approved})` : `Approved (${counts.approved})`,
+                },
+                ...(isRegisteredUser
+                  ? [
+                      {
+                        id: 'pending',
+                        label: lang === 'es' ? `Pendientes (${counts.pending})` : `Pending (${counts.pending})`,
+                      },
+                    ]
+                  : []),
+              ].map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() =>
+                    setStatusFilter((prev) => (prev === pill.id ? 'all' : pill.id))
+                  }
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-colors ${
+                    statusFilter === pill.id
+                      ? 'bg-emerald-600 text-white'
+                      : isLight
+                        ? 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        : 'bg-slate-950/70 text-slate-400 hover:text-white border border-slate-800'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative min-w-[200px] flex-1 sm:flex-initial">
+              <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${mutedText}`} />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  lang === 'es'
+                    ? 'Buscar jugador o jornada...'
+                    : 'Search player or matchday...'
+                }
+                className={`w-full pl-8 pr-3 py-1.5 rounded-xl border text-xs ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-300 text-slate-900'
+                    : 'bg-slate-950 border-slate-700 text-slate-100'
+                }`}
+              />
+            </div>
           </div>
 
-          <div className="relative min-w-[200px] flex-1 sm:flex-initial">
-            <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${mutedText}`} />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={
-                lang === 'es'
-                  ? 'Buscar jugador o jornada...'
-                  : 'Search player or matchday...'
-              }
-              className={`w-full pl-8 pr-3 py-1.5 rounded-xl border text-xs ${
-                isLight
-                  ? 'bg-slate-50 border-slate-300 text-slate-900'
-                  : 'bg-slate-950 border-slate-700 text-slate-100'
-              }`}
-            />
-          </div>
+          {/* Head-to-Head / Two-Player Filter */}
+          {playerOptions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold shrink-0 ${mutedText}`}>
+                <Users className="w-3.5 h-3.5 text-emerald-400" />
+                {lang === 'es' ? 'Filtrar jugadores:' : 'Find matchup:'}
+              </span>
+
+              <select
+                value={playerOneFilter}
+                aria-label={lang === 'es' ? 'Jugador 1' : 'Player 1'}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPlayerOneFilter(val);
+                  if (val && val === playerTwoFilter) setPlayerTwoFilter('');
+                  if (
+                    val &&
+                    onlyMyGames &&
+                    currentUser &&
+                    val !== String(currentUser.id) &&
+                    playerTwoFilter !== String(currentUser.id)
+                  ) {
+                    setOnlyMyGames(false);
+                  }
+                }}
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold min-w-[140px] flex-1 sm:flex-initial ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-300 text-slate-900'
+                    : 'bg-slate-950 border-slate-700 text-slate-100'
+                }`}
+              >
+                <option value="">
+                  {lang === 'es' ? 'Jugador 1 (Todos)' : 'Player 1 (Any)'}
+                </option>
+                {playerOptions.map((pl) => (
+                  <option key={pl.id} value={pl.id}>
+                    {pl.label}
+                  </option>
+                ))}
+              </select>
+
+              <span className={`text-[11px] font-black uppercase ${mutedText}`}>vs</span>
+
+              <select
+                value={playerTwoFilter}
+                aria-label={lang === 'es' ? 'Jugador 2' : 'Player 2'}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPlayerTwoFilter(val);
+                  if (val && val === playerOneFilter) setPlayerOneFilter('');
+                  if (
+                    val &&
+                    onlyMyGames &&
+                    currentUser &&
+                    val !== String(currentUser.id) &&
+                    playerOneFilter !== String(currentUser.id)
+                  ) {
+                    setOnlyMyGames(false);
+                  }
+                }}
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold min-w-[140px] flex-1 sm:flex-initial ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-300 text-slate-900'
+                    : 'bg-slate-950 border-slate-700 text-slate-100'
+                }`}
+              >
+                <option value="">
+                  {lang === 'es' ? 'Jugador 2 (Todos)' : 'Player 2 (Any)'}
+                </option>
+                {playerOptions
+                  .filter((pl) => !playerOneFilter || pl.id !== playerOneFilter)
+                  .map((pl) => (
+                    <option key={pl.id} value={pl.id}>
+                      {pl.label}
+                    </option>
+                  ))}
+              </select>
+
+              {hasActivePlayerOrSearchFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlayerOneFilter('');
+                    setPlayerTwoFilter('');
+                    setSearchQuery('');
+                  }}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors ${
+                    isLight
+                      ? 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
+                      : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  <X className="w-3 h-3" />
+                  {lang === 'es' ? 'Limpiar' : 'Clear'}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -418,15 +573,32 @@ export function SubmittedMatchesReview({
           )}
         </div>
       ) : filteredMatches.length === 0 ? (
-        <p className={`text-xs py-2 ${mutedText}`}>
-          {scopedMatches.length === 0
-            ? lang === 'es'
-              ? 'Todavía no se han enviado resultados en esta liga.'
-              : 'No matches have been submitted in this league yet.'
-            : lang === 'es'
-              ? 'No hay partidos que coincidan con este filtro.'
-              : 'No submitted matches match your current filter.'}
-        </p>
+        <div className={`text-xs py-2 flex flex-wrap items-center gap-2 ${mutedText}`}>
+          <span>
+            {scopedMatches.length === 0
+              ? lang === 'es'
+                ? 'Todavía no se han enviado resultados en esta liga.'
+                : 'No matches have been submitted in this league yet.'
+              : lang === 'es'
+                ? 'No hay partidos que coincidan con este filtro.'
+                : 'No submitted matches match your current filter.'}
+          </span>
+          {scopedMatches.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setOnlyMyGames(false);
+                setStatusFilter('all');
+                setPlayerOneFilter('');
+                setPlayerTwoFilter('');
+                setSearchQuery('');
+              }}
+              className="px-2.5 py-1 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-400 text-[11px] font-bold transition-colors"
+            >
+              {lang === 'es' ? 'Limpiar filtros' : 'Clear filters'}
+            </button>
+          )}
+        </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
           {filteredMatches.map((mt) => {
