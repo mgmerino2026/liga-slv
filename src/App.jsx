@@ -19,6 +19,7 @@ import Flag from './components/Flag';
 import HowItWorks from './components/HowItWorks';
 import MembersDirectory from './components/MembersDirectory';
 import PendingGamesPanel from './components/PendingGamesPanel';
+import PlayerMatchAlerts from './components/PlayerMatchAlerts';
 import PlayerStatsModal from './components/PlayerStatsModal';
 import ProofViewerModal from './components/ProofViewerModal';
 import ScheduleMatchModal from './components/ScheduleMatchModal';
@@ -345,6 +346,9 @@ export default function App() {
   const [proofViewerMatch, setProofViewerMatch] = useState(null);
   const [proofViewerList, setProofViewerList] = useState([]);
   const [editingMatch, setEditingMatch] = useState(null);
+  const [focusedMatchId, setFocusedMatchId] = useState('');
+  const [focusNonce, setFocusNonce] = useState(0);
+  const [dismissedMatchAlertIds, setDismissedMatchAlertIds] = useState([]);
   const [scheduleFixture, setScheduleFixture] = useState(null);
   const [inspectMemberId, setInspectMemberId] = useState(null);
   const [statsTab, setStatsTab] = useState('ratings');
@@ -3034,6 +3038,91 @@ export default function App() {
     [matches]
   );
 
+  // Persist dismissed info-only counterpart match alerts per logged-in player
+  useEffect(() => {
+    if (!isRegisteredUser || !currentUser?.id || currentUser.id === 'm0') {
+      setDismissedMatchAlertIds([]);
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(
+        `liga_slv_seen_match_alerts_v1:${currentUser.id}`
+      );
+      const parsed = raw ? JSON.parse(raw) : [];
+      setDismissedMatchAlertIds(
+        Array.isArray(parsed) ? parsed.map((id) => String(id)) : []
+      );
+    } catch {
+      setDismissedMatchAlertIds([]);
+    }
+  }, [isRegisteredUser, currentUser?.id]);
+
+  const handleDismissMatchAlert = (matchId) => {
+    if (!matchId || !currentUser?.id || currentUser.id === 'm0') return;
+    const idStr = String(matchId);
+    setDismissedMatchAlertIds((prev) => {
+      if (prev.includes(idStr)) return prev;
+      const next = [...prev, idStr];
+      try {
+        window.localStorage.setItem(
+          `liga_slv_seen_match_alerts_v1:${currentUser.id}`,
+          JSON.stringify(next)
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  };
+
+  const counterpartAlertMatches = useMemo(() => {
+    if (!isRegisteredUser || !currentUser?.id || currentUser.id === 'm0') {
+      return [];
+    }
+    const userIdStr = String(currentUser.id);
+    const userTagLower = String(currentUser.gamertag || '').trim().toLowerCase();
+    const dismissedSet = new Set(dismissedMatchAlertIds);
+    const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+
+    return matches.filter((mt) => {
+      const isParticipant =
+        String(mt.homeId) === userIdStr || String(mt.awayId) === userIdStr;
+      if (!isParticipant) return false;
+
+      const submitterLower = String(mt.submittedBy || '').trim().toLowerCase();
+      if (userTagLower && submitterLower === userTagLower) return false;
+
+      // Always keep pending matches visible across logins (two-way verification & pending early-quit reports)
+      if (mt.status === 'pending') return true;
+
+      // For already-approved matches, skip once acknowledged/dismissed by the player
+      if (dismissedSet.has(String(mt.id))) return false;
+
+      // Always alert in red if this player was reported as quitting early (until acknowledged)
+      const isReportedQuitter = Boolean(
+        mt.earlyQuit &&
+          ((mt.quitSide === 'home' && String(mt.homeId) === userIdStr) ||
+            (mt.quitSide === 'away' && String(mt.awayId) === userIdStr))
+      );
+      if (isReportedQuitter) return true;
+
+      // Show recently submitted approved fixtures (last 14 days) so counterpart can review on login
+      const ts = Date.parse(mt.submittedAt || mt.date || '');
+      return Number.isFinite(ts) && nowMs - ts <= FOURTEEN_DAYS_MS;
+    });
+  }, [isRegisteredUser, currentUser, matches, dismissedMatchAlertIds]);
+
+  const handleGoToAlertMatch = (mt) => {
+    if (!mt?.id) return;
+    setFocusedMatchId(String(mt.id));
+    setFocusNonce((n) => n + 1);
+    setActiveTab('matches');
+    if (mt.status === 'approved') {
+      handleDismissMatchAlert(mt.id);
+    }
+  };
+
   const handleConfirmMatch = async (matchId, approve) => {
     const previousMatches = matches;
     const targetMatch = matches.find((mt) => mt.id === matchId);
@@ -3116,6 +3205,17 @@ export default function App() {
   const handleUpdateMatch = async (matchId, updates) => {
     if (!isAdmin) return false;
     const previousMatches = matches;
+    const hasProofUpdate = Object.prototype.hasOwnProperty.call(updates || {}, 'proofUrl');
+    const sanitizedProof = hasProofUpdate ? sanitizeProofUrl(updates.proofUrl || '') : undefined;
+    if (hasProofUpdate && updates.proofUrl && !sanitizedProof) {
+      showToast(
+        lang === 'es'
+          ? 'Imagen o enlace de prueba inválido.'
+          : 'Invalid proof picture or link.'
+      );
+      return false;
+    }
+
     const optimisticPatch = {
       ...(updates.leagueId ? { leagueId: updates.leagueId } : {}),
       gw: Math.max(1, Math.round(Number(updates.gw) || 1)),
@@ -3125,6 +3225,7 @@ export default function App() {
       awayScore: Math.min(99, Math.max(0, Math.round(Number(updates.awayScore) || 0))),
       status: updates.status === 'approved' ? 'approved' : 'pending',
       ...(updates.date ? { date: updates.date } : {}),
+      ...(hasProofUpdate ? { proofUrl: sanitizedProof, proofLoaded: true } : {}),
     };
 
     setMatches((prev) =>
@@ -3146,6 +3247,12 @@ export default function App() {
 
     if (data) {
       setMatches((prev) =>
+        prev.map((mt) => (mt.id === matchId ? { ...mt, ...data } : mt))
+      );
+      setProofViewerMatch((prev) =>
+        prev && prev.id === matchId ? { ...prev, ...data } : prev
+      );
+      setProofViewerList((prev) =>
         prev.map((mt) => (mt.id === matchId ? { ...mt, ...data } : mt))
       );
     }
@@ -3236,6 +3343,26 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
         <main className="w-full px-3 sm:px-5 md:px-8 py-5 sm:py-6 space-y-6">
+          {/* Player Counterpart Match Review & Urgent Early-Quit Alert Banner */}
+          {isRegisteredUser && currentUser && counterpartAlertMatches.length > 0 && (
+            <PlayerMatchAlerts
+              alertMatches={counterpartAlertMatches}
+              currentUser={currentUser}
+              leagues={leagues}
+              getMember={getMember}
+              lang={lang}
+              isLight={isLight}
+              surfaceBg={surfaceBg}
+              mutedText={mutedText}
+              onGoToMatch={handleGoToAlertMatch}
+              onViewProof={(mt, list) =>
+                openProofViewer(mt, list || counterpartAlertMatches)
+              }
+              onConfirmMatch={handleConfirmMatch}
+              onDismissAlert={handleDismissMatchAlert}
+            />
+          )}
+
           {/* Admin Early-Quit Review Alert Banner */}
           {isAdmin && earlyQuitAlertMatches.length > 0 && (
             <AdminEarlyQuitAlert
@@ -3979,6 +4106,8 @@ export default function App() {
               onOpenAuthModal={() =>
                 isSupabaseConfigured ? setShowAuthModal(true) : setCurrentUserId('m1')
               }
+              focusedMatchId={focusedMatchId}
+              focusNonce={focusNonce}
               mode="tab"
             />
           )}

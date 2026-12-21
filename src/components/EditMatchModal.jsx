@@ -1,10 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
+  Camera,
   CheckCircle2,
   Clock,
+  Image as ImageIcon,
+  Link2,
+  Loader2,
+  Lock,
   Pencil,
+  RotateCcw,
   Save,
   Shield,
   Trash2,
@@ -13,6 +19,42 @@ import {
 } from 'lucide-react';
 import Flag from './Flag';
 import ScoreWheelPicker from './ScoreWheelPicker';
+import { fetchMatchProofById, sanitizeProofUrl } from '../lib/supabase';
+
+function compressProofImage(rawDataUrl) {
+  return new Promise((resolve) => {
+    if (!rawDataUrl || !rawDataUrl.startsWith('data:image/') || rawDataUrl.length < 360_000) {
+      resolve(rawDataUrl);
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxDim = 1600;
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round((img.width || 1) * scale));
+        canvas.height = Math.max(1, Math.round((img.height || 1) * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawDataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const compressed = canvas.toDataURL('image/jpeg', 0.82);
+        resolve(compressed.length < rawDataUrl.length ? compressed : rawDataUrl);
+      } catch {
+        resolve(rawDataUrl);
+      }
+    };
+    img.onerror = () => resolve(rawDataUrl);
+    img.src = rawDataUrl;
+  });
+}
+
+function isVideoProof(url) {
+  return /^data:video\//i.test(String(url || '')) || /\.(mp4|webm|mov|m4v)(\?|$)/i.test(String(url || ''));
+}
 
 export function EditMatchModal({
   match,
@@ -37,6 +79,16 @@ export function EditMatchModal({
   const [awayScore, setAwayScore] = useState(0);
   const [status, setStatus] = useState('approved');
   const [date, setDate] = useState('');
+
+  // Proof picture state
+  const [originalProofUrl, setOriginalProofUrl] = useState('');
+  const [proofPreview, setProofPreview] = useState('');
+  const [proofLinkInput, setProofLinkInput] = useState('');
+  const [proofChanged, setProofChanged] = useState(false);
+  const [loadingProof, setLoadingProof] = useState(false);
+  const [processingFile, setProcessingFile] = useState(false);
+  const fileInputRef = useRef(null);
+
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -44,6 +96,7 @@ export function EditMatchModal({
 
   useEffect(() => {
     if (!match) return;
+    let cancelled = false;
     setLeagueId(String(match.leagueId || ''));
     setGw(Math.max(1, Number(match.gw) || 1));
     setHomeId(String(match.homeId || ''));
@@ -52,10 +105,42 @@ export function EditMatchModal({
     setAwayScore(Math.max(0, Number(match.awayScore) || 0));
     setStatus(match.status === 'approved' ? 'approved' : 'pending');
     setDate(String(match.date || ''));
+
+    const existingUrl = String(match.proofUrl || '');
+    setOriginalProofUrl(existingUrl);
+    setProofPreview(existingUrl);
+    setProofLinkInput(existingUrl && !existingUrl.startsWith('data:') ? existingUrl : '');
+    setProofChanged(false);
+    setProcessingFile(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+
     setSaving(false);
     setConfirmDelete(false);
     setDeleting(false);
     setFormError('');
+
+    if (!existingUrl && match.proofLoaded === false) {
+      setLoadingProof(true);
+      fetchMatchProofById(match.id)
+        .then(({ proofUrl }) => {
+          if (cancelled) return;
+          const loaded = String(proofUrl || '');
+          setOriginalProofUrl(loaded);
+          setProofPreview((prev) => prev || loaded);
+          if (loaded && !loaded.startsWith('data:')) {
+            setProofLinkInput((prev) => prev || loaded);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingProof(false);
+        });
+    } else {
+      setLoadingProof(false);
+    }
+
+    return () => {
+      cancelled = true;
+    };
   }, [match]);
 
   const selectedLeague = useMemo(
@@ -128,6 +213,97 @@ export function EditMatchModal({
     setFormError('');
   };
 
+  const handleProofFileSelect = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFormError('');
+
+    if (file.type.startsWith('image/')) {
+      setProcessingFile(true);
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const raw = String(reader.result || '');
+          const optimized = await compressProofImage(raw);
+          setProofPreview(optimized);
+          setProofLinkInput('');
+          setProofChanged(true);
+        } finally {
+          setProcessingFile(false);
+        }
+      };
+      reader.onerror = () => {
+        setProcessingFile(false);
+        setFormError(
+          lang === 'es'
+            ? 'No se pudo leer la imagen seleccionada.'
+            : 'Could not read the selected image file.'
+        );
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+
+    if (file.type.startsWith('video/')) {
+      const maxVideoBytes = 8 * 1024 * 1024;
+      if (file.size > maxVideoBytes) {
+        setFormError(
+          lang === 'es'
+            ? 'El video supera 8 MB. Pega un enlace de video en su lugar.'
+            : 'Video exceeds 8 MB. Paste a video link instead.'
+        );
+        return;
+      }
+      setProcessingFile(true);
+      const reader = new FileReader();
+      reader.onload = () => {
+        setProofPreview(String(reader.result || ''));
+        setProofLinkInput('');
+        setProofChanged(true);
+        setProcessingFile(false);
+      };
+      reader.onerror = () => {
+        setProcessingFile(false);
+        setFormError(
+          lang === 'es'
+            ? 'No se pudo leer el video seleccionado.'
+            : 'Could not read the selected video file.'
+        );
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+
+    setFormError(
+      lang === 'es'
+        ? 'Selecciona una imagen o video válido (PNG, JPG, WEBP, MP4).'
+        : 'Please select a valid image or video file (PNG, JPG, WEBP, MP4).'
+    );
+  };
+
+  const handleProofLinkChange = (value) => {
+    setProofLinkInput(value);
+    const trimmed = value.trim();
+    if (!trimmed) {
+      setProofPreview(originalProofUrl);
+      setProofChanged(false);
+    } else {
+      setProofPreview(trimmed);
+      setProofChanged(true);
+    }
+    setFormError('');
+  };
+
+  const handleRevertProof = () => {
+    setProofPreview(originalProofUrl);
+    setProofLinkInput(
+      originalProofUrl && !originalProofUrl.startsWith('data:') ? originalProofUrl : ''
+    );
+    setProofChanged(false);
+    setFormError('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!homeId || !awayId) {
@@ -146,6 +322,22 @@ export function EditMatchModal({
       );
       return;
     }
+
+    let nextProofUrl;
+    if (proofChanged) {
+      const candidate = proofPreview.trim();
+      const sanitized = sanitizeProofUrl(candidate);
+      if (!sanitized) {
+        setFormError(
+          lang === 'es'
+            ? 'Imagen o enlace de prueba inválido (sube una foto o usa un enlace https://).'
+            : 'Invalid proof picture or link (upload an image or use an https:// URL).'
+        );
+        return;
+      }
+      nextProofUrl = sanitized;
+    }
+
     setFormError('');
     setSaving(true);
     try {
@@ -158,6 +350,7 @@ export function EditMatchModal({
         awayScore: Math.min(99, Math.max(0, Math.round(Number(awayScore) || 0))),
         status,
         date: date || match.date,
+        ...(proofChanged ? { proofUrl: nextProofUrl } : {}),
       });
       if (ok !== false) {
         onClose();
@@ -185,6 +378,8 @@ export function EditMatchModal({
       : 'bg-slate-950 border-slate-700 text-slate-100'
   }`;
 
+  const sanitizedPreview = sanitizeProofUrl(proofPreview);
+
   return (
     <div
       className="fixed inset-0 z-[65] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
@@ -207,8 +402,8 @@ export function EditMatchModal({
             </h3>
             <p className={`text-[11px] ${mutedText}`}>
               {lang === 'es'
-                ? 'Corrige un marcador incorrecto, reasigna el resultado al partido correcto o elimina el envío.'
-                : 'Fix an incorrect score, move a result entered under the wrong game, or delete the submission.'}
+                ? 'Corrige el marcador, actualiza la foto de prueba, reasigna el partido o elimina el envío.'
+                : 'Fix the score, replace the proof picture, reassign the fixture, or delete the submission.'}
             </p>
           </div>
           <button
@@ -235,7 +430,7 @@ export function EditMatchModal({
             <div className="flex items-center gap-2 flex-wrap text-sm font-black">
               <span>{homeMember?.gamertag || homeId}</span>
               {homeMember && <Flag country={homeMember.country} />}
-              <span className="px-2.5 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-400">
+              <span className="px-2.5 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-400 tabular-nums">
                 {homeScore} - {awayScore}
               </span>
               <span>{awayMember?.gamertag || awayId}</span>
@@ -294,8 +489,8 @@ export function EditMatchModal({
                 >
                   <option value="">
                     {lang === 'es'
-                      ? '— Selección manual de jugadores / jornada —'
-                      : '— Custom / Manual player & matchday selection —'}
+                      ? '— Selección manual de jugadores —'
+                      : '— Custom / Manual player selection —'}
                   </option>
                   {leagueFixtures.map((fx) => {
                     const hTag = getMember(fx.homeId)?.gamertag || fx.homeId;
@@ -394,26 +589,33 @@ export function EditMatchModal({
             </div>
           </div>
 
-          {/* Matchday & Verification Status */}
+          {/* Read-only Matchday & Verification Status */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+              <span className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
                 {lang === 'es' ? 'Jornada (Matchday)' : 'Matchday (GW)'}
-              </label>
-              <input
-                type="number"
-                min={1}
-                max={99}
-                value={gw}
-                onChange={(e) => setGw(Math.max(1, Number(e.target.value) || 1))}
-                className={inputClass}
-              />
+              </span>
+              <div
+                className={`w-full px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-between cursor-default ${
+                  isLight
+                    ? 'bg-slate-100 border-slate-200 text-slate-700'
+                    : 'bg-slate-900/70 border-slate-800 text-slate-300'
+                }`}
+              >
+                <span className="tabular-nums">
+                  {lang === 'es' ? `Jornada ${gw}` : `Matchday ${gw}`}
+                </span>
+                <span className={`inline-flex items-center gap-1 text-[10px] font-semibold ${mutedText}`}>
+                  <Lock className="w-3 h-3" />
+                  {lang === 'es' ? 'Fijo' : 'Locked'}
+                </span>
+              </div>
             </div>
 
             <div>
-              <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+              <span className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
                 {lang === 'es' ? 'Estado del Resultado' : 'Verification Status'}
-              </label>
+              </span>
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
@@ -444,6 +646,129 @@ export function EditMatchModal({
                   {lang === 'es' ? 'Pendiente' : 'Pending'}
                 </button>
               </div>
+            </div>
+          </div>
+
+          {/* Match Proof Picture / Media Editor */}
+          <div
+            className={`p-3.5 rounded-xl border space-y-3 ${
+              isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-black flex items-center gap-1.5">
+                <ImageIcon className="w-4 h-4 text-sky-400 shrink-0" />
+                {lang === 'es' ? 'Foto / Prueba del Partido' : 'Match Proof Picture'}
+                {proofChanged && (
+                  <span className="text-[10px] font-extrabold text-emerald-400">
+                    · {lang === 'es' ? 'Modificada' : 'Updated'}
+                  </span>
+                )}
+              </span>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={processingFile}
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors disabled:opacity-50 ${
+                    isLight
+                      ? 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
+                      : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                  }`}
+                >
+                  {processingFile ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+                  ) : (
+                    <Camera className="w-3.5 h-3.5 text-emerald-400" />
+                  )}
+                  {lang === 'es' ? 'Cambiar Foto' : 'Replace Picture'}
+                </button>
+
+                {proofChanged && (
+                  <button
+                    type="button"
+                    onClick={handleRevertProof}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                      isLight
+                        ? 'border-slate-300 bg-white hover:bg-slate-100 text-slate-600'
+                        : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    {lang === 'es' ? 'Restaurar' : 'Revert'}
+                  </button>
+                )}
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*,video/*"
+                  onChange={handleProofFileSelect}
+                  className="hidden"
+                />
+              </div>
+            </div>
+
+            {/* Current / New Proof Preview */}
+            {loadingProof ? (
+              <div
+                className={`h-32 rounded-xl border flex items-center justify-center gap-2 text-xs ${mutedText} ${
+                  isLight ? 'border-slate-200 bg-white' : 'border-slate-800 bg-slate-900/50'
+                }`}
+              >
+                <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />
+                <span>{lang === 'es' ? 'Cargando foto actual...' : 'Loading current proof...'}</span>
+              </div>
+            ) : sanitizedPreview ? (
+              <div
+                className={`relative rounded-xl overflow-hidden border flex items-center justify-center max-h-48 ${
+                  isLight ? 'border-slate-200 bg-slate-100' : 'border-slate-800 bg-black/50'
+                }`}
+              >
+                {isVideoProof(sanitizedPreview) ? (
+                  <video
+                    src={sanitizedPreview}
+                    controls
+                    className="w-full max-h-48 object-contain"
+                  />
+                ) : (
+                  <img
+                    src={sanitizedPreview}
+                    alt={lang === 'es' ? 'Prueba del partido' : 'Match proof'}
+                    className="w-full max-h-48 object-contain"
+                  />
+                )}
+              </div>
+            ) : (
+              <div
+                className={`py-5 rounded-xl border border-dashed text-center text-xs ${mutedText} ${
+                  isLight ? 'border-slate-300' : 'border-slate-700'
+                }`}
+              >
+                {lang === 'es'
+                  ? 'Sin foto cargada. Haz clic en "Cambiar Foto" para subir una imagen.'
+                  : 'No picture attached. Click "Replace Picture" to upload one.'}
+              </div>
+            )}
+
+            {/* Optional external URL input */}
+            <div>
+              <label
+                className={`block text-[10px] font-bold mb-1 flex items-center gap-1 ${mutedText}`}
+              >
+                <Link2 className="w-3 h-3 text-sky-400" />
+                {lang === 'es'
+                  ? 'O pega un enlace de imagen / clip (opcional)'
+                  : 'Or paste an image / clip link (optional)'}
+              </label>
+              <input
+                type="url"
+                value={proofLinkInput}
+                onChange={(e) => handleProofLinkChange(e.target.value)}
+                placeholder="https://..."
+                className={inputClass}
+              />
             </div>
           </div>
 
@@ -537,7 +862,7 @@ export function EditMatchModal({
             </button>
             <button
               type="submit"
-              disabled={saving || deleting}
+              disabled={saving || deleting || processingFile}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50"
             >
               <Save className="w-3.5 h-3.5" />

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -62,6 +62,8 @@ export function SubmittedMatchesReview({
   onEditMatch,
   onDeleteMatch,
   onOpenAuthModal,
+  focusedMatchId = '',
+  focusNonce = 0,
   mode = 'dashboard',
 }) {
   const [selectedLeagueFilter, setSelectedLeagueFilter] = useState(
@@ -74,6 +76,40 @@ export function SubmittedMatchesReview({
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [collapsed, setCollapsed] = useState(false);
+  const [highlightedMatchId, setHighlightedMatchId] = useState('');
+
+  useEffect(() => {
+    if (!focusedMatchId) return;
+    const target = (matches || []).find((mt) => String(mt.id) === String(focusedMatchId));
+    if (!target) return;
+
+    setCollapsed(false);
+    setStatusFilter('all');
+    setOnlyMyGames(false);
+    setPlayerOneFilter('');
+    setPlayerTwoFilter('');
+    setSearchQuery('');
+    if (target.leagueId) {
+      setSelectedLeagueFilter(target.leagueId);
+    }
+    setHighlightedMatchId(String(target.id));
+
+    const scrollTimer = window.setTimeout(() => {
+      const el = document.getElementById(`match-card-${target.id}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 90);
+
+    const clearTimer = window.setTimeout(() => {
+      setHighlightedMatchId((prev) => (prev === String(target.id) ? '' : prev));
+    }, 6500);
+
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [focusedMatchId, focusNonce, matches]);
 
   const leagueById = useMemo(() => {
     const map = new Map();
@@ -685,10 +721,19 @@ export function SubmittedMatchesReview({
                       }
                     : null;
 
+            const isFocusedCard =
+              highlightedMatchId && String(highlightedMatchId) === String(mt.id);
+            const focusRingClass = isFocusedCard
+              ? mt.earlyQuit
+                ? 'ring-2 ring-rose-500 shadow-lg shadow-rose-500/20'
+                : 'ring-2 ring-amber-400 shadow-lg shadow-amber-500/20'
+              : '';
+
             return (
               <div
                 key={mt.id}
-                className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 transition-colors ${cardOutcomeClass}`}
+                id={`match-card-${mt.id}`}
+                className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 transition-all scroll-mt-24 ${cardOutcomeClass} ${focusRingClass}`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1 min-w-0">

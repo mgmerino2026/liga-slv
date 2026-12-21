@@ -1492,6 +1492,15 @@ export async function updateMatchResult(matchId, updates) {
   const status = updates?.status === 'approved' ? 'approved' : 'pending';
   const leagueId = updates?.leagueId ? String(updates.leagueId) : undefined;
   const date = sanitizeIsoDate(updates?.date || '');
+  const hasProofUpdate = Object.prototype.hasOwnProperty.call(updates || {}, 'proofUrl');
+  const nextProofUrl = hasProofUpdate ? sanitizeProofUrl(updates.proofUrl || '') : undefined;
+  if (hasProofUpdate && updates.proofUrl && !nextProofUrl) {
+    return {
+      data: null,
+      error: new Error('Invalid proof picture or URL.'),
+      skipped: false,
+    };
+  }
 
   const localUpdated = {
     id: String(matchId),
@@ -1503,6 +1512,7 @@ export async function updateMatchResult(matchId, updates) {
     homeScore,
     awayScore,
     status,
+    ...(hasProofUpdate ? { proofUrl: nextProofUrl, proofLoaded: true } : {}),
   };
 
   if (!supabase) {
@@ -1519,6 +1529,7 @@ export async function updateMatchResult(matchId, updates) {
       home_score: homeScore,
       away_score: awayScore,
       status,
+      ...(hasProofUpdate ? { proof_url: nextProofUrl } : {}),
     };
     const { data, error } = await runAdaptiveUpdate(
       'matches',
