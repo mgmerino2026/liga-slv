@@ -835,7 +835,10 @@ export async function signUpWithSupabaseEmail(email, password, { gamertag = '', 
   try {
     const cleanEmail = normalizeEmail(email);
     const options = {
-      data: gamertag ? { gamertag: String(gamertag).trim() } : {},
+      data: {
+        preferred_lang: 'es',
+        ...(gamertag ? { gamertag: String(gamertag).trim() } : {}),
+      },
       ...(redirectTo ? { emailRedirectTo: redirectTo } : {}),
     };
     const { data, error } = await supabase.auth.signUp({
@@ -862,12 +865,16 @@ export async function signInWithSupabaseMagicLink(
     return { error: new Error('Supabase is not configured'), skipped: true };
   }
   try {
-    const options = {};
+    const options = {
+      data: {
+        preferred_lang: 'es',
+        ...(gamertag ? { gamertag: String(gamertag).trim() } : {}),
+      },
+    };
     if (redirectTo) options.emailRedirectTo = redirectTo;
-    if (gamertag) options.data = { gamertag: String(gamertag).trim() };
     const { error } = await supabase.auth.signInWithOtp({
       email: normalizeEmail(email),
-      options: Object.keys(options).length > 0 ? options : undefined,
+      options,
     });
     return { error, skipped: false };
   } catch (error) {

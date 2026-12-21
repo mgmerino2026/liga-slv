@@ -4,9 +4,11 @@ import {
   ArchiveRestore,
   Calendar,
   CheckCircle2,
+  Copy,
   GitBranch,
   Image as ImageIcon,
   Link as LinkIcon,
+  Mail,
   MapPin,
   Repeat,
   RotateCcw,
@@ -26,6 +28,10 @@ import { INITIAL_LEAGUE } from '../data/seed';
 import { sendDiscordTestMessage } from '../lib/discord';
 import { normalizeClubKey, useFcTeamsCatalog } from '../lib/fcTeamsCatalog';
 import { formatLeagueFormatSummary } from '../lib/stats';
+import {
+  buildClaimMailtoUrl,
+  SUPABASE_BILINGUAL_EMAIL_TEMPLATES,
+} from '../lib/claimInvite';
 import {
   createLeagueRecord,
   deleteLeagueAndReset,
@@ -2198,23 +2204,110 @@ export function AdminControls({
                             )}
                           </div>
                           {!isClaimed && (
-                            <button
-                              onClick={() => {
-                                navigator.clipboard?.writeText(claimUrl);
-                                showToast(
-                                  lang === 'es'
-                                    ? `Enlace de reclamo copiado para ${m.gamertag}`
-                                    : `${m.gamertag} claim link copied!`
-                                );
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white text-[11px] font-bold transition-colors"
-                            >
-                              {lang === 'es' ? 'Copiar Claim' : 'Copy Claim Link'}
-                            </button>
+                            <div className="flex items-center gap-1.5">
+                              <a
+                                href={buildClaimMailtoUrl({
+                                  email: m.email || '',
+                                  gamertag: m.gamertag,
+                                  leagueName: modalLeague.name,
+                                  claimUrl,
+                                })}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-600/20 hover:bg-sky-600 text-sky-400 hover:text-white text-[11px] font-bold transition-colors"
+                              >
+                                <Mail className="w-3 h-3" />
+                                {lang === 'es' ? 'Correo ES/EN' : 'Email ES/EN'}
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(claimUrl);
+                                  showToast(
+                                    lang === 'es'
+                                      ? `Enlace de reclamo copiado para ${m.gamertag}`
+                                      : `${m.gamertag} claim link copied!`
+                                  );
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white text-[11px] font-bold transition-colors"
+                              >
+                                {lang === 'es' ? 'Copiar Claim' : 'Copy Claim Link'}
+                              </button>
+                            </div>
                           )}
                         </div>
                       );
                     })}
+                  </div>
+
+                  {/* Supabase Auth Bilingual Email Templates (Spanish primary + English translation) */}
+                  <div
+                    className={`p-3.5 rounded-xl border space-y-2.5 text-xs ${
+                      isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+                    }`}
+                  >
+                    <div className="space-y-0.5">
+                      <p className="font-black text-emerald-400 flex items-center gap-1.5">
+                        <Mail className="w-3.5 h-3.5 shrink-0" />
+                        {lang === 'es'
+                          ? 'Plantillas de Correo Automático en Supabase (Español + Inglés)'
+                          : 'Supabase Auth Auto-Email Templates (Spanish Primary + English)'}
+                      </p>
+                      <p className={`text-[11px] leading-snug ${mutedText}`}>
+                        {lang === 'es'
+                          ? 'Copia y pega estas plantillas en Supabase Dashboard → Authentication → Email Templates para que los correos de confirmación y enlace mágico salgan primero en español con traducción al inglés abajo.'
+                          : 'Paste these templates into Supabase Dashboard → Authentication → Email Templates so signup confirmation and magic link emails send in Spanish first with an English translation underneath.'}
+                      </p>
+                    </div>
+
+                    <div className="space-y-2">
+                      {Object.values(SUPABASE_BILINGUAL_EMAIL_TEMPLATES).map((tpl) => (
+                        <div
+                          key={tpl.id}
+                          className={`p-2.5 rounded-lg border flex flex-wrap items-center justify-between gap-2 ${
+                            isLight ? 'bg-white border-slate-200' : 'bg-slate-900/70 border-slate-800'
+                          }`}
+                        >
+                          <span className="font-bold text-[11px]">
+                            {lang === 'es' ? tpl.titleEs : tpl.titleEn}
+                          </span>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(tpl.subject);
+                                showToast(
+                                  lang === 'es'
+                                    ? 'Asunto bilingüe copiado.'
+                                    : 'Bilingual email subject copied!'
+                                );
+                              }}
+                              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-bold transition-colors ${
+                                isLight
+                                  ? 'border-slate-300 hover:bg-slate-100 text-slate-700'
+                                  : 'border-slate-700 hover:bg-slate-800 text-slate-200'
+                              }`}
+                            >
+                              <Copy className="w-3 h-3" />
+                              {lang === 'es' ? 'Copiar Asunto' : 'Copy Subject'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(tpl.html);
+                                showToast(
+                                  lang === 'es'
+                                    ? 'Plantilla HTML (Español + Inglés) copiada.'
+                                    : 'Bilingual HTML template copied!'
+                                );
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white text-[10px] font-bold transition-colors"
+                            >
+                              <Copy className="w-3 h-3" />
+                              {lang === 'es' ? 'Copiar HTML (ES + EN)' : 'Copy HTML (ES + EN)'}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </>
               );

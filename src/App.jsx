@@ -4102,6 +4102,7 @@ export default function App() {
         mutedText={mutedText}
         onSaveSchedule={handleSaveFixtureSchedule}
         onAcceptSchedule={handleAcceptFixtureSchedule}
+        onNotify={showToast}
         onClose={() => setScheduleFixture(null)}
       />
 

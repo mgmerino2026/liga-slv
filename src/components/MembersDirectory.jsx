@@ -36,6 +36,7 @@ import {
   normalizeTimezone,
 } from '../lib/timezones';
 import { buildLeagueWhatsAppMessage, buildWhatsAppUrl } from '../lib/whatsapp';
+import { buildBilingualClaimMessage, buildClaimMailtoUrl } from '../lib/claimInvite';
 
 const COLOR_PRESETS = [
   '#10b981',
@@ -1012,12 +1013,31 @@ export function MembersDirectory({
                           <Link2 className="w-3.5 h-3.5" />
                           {lang === 'es' ? 'Copiar Enlace de Reclamo' : 'Copy Claim Link'}
                         </button>
+                        {(() => {
+                          const claimUrl = buildClaimLink(editingMember.id);
+                          const mailtoUrl = buildClaimMailtoUrl({
+                            email: normalizeEmail(draft.email),
+                            gamertag: editingMember.gamertag,
+                            leagueName,
+                            claimUrl,
+                          });
+                          return (
+                            <a
+                              href={mailtoUrl}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600 text-sky-400 hover:text-white text-[11px] font-bold transition-colors"
+                            >
+                              <Mail className="w-3.5 h-3.5" />
+                              {lang === 'es' ? 'Enviar Correo (ES + EN)' : 'Send Claim Email (ES + EN)'}
+                            </a>
+                          );
+                        })()}
                         {draft.phone && isValidE164Phone(normalizeE164Phone(draft.phone)) && (() => {
                           const claimUrl = buildClaimLink(editingMember.id);
-                          const msg =
-                            lang === 'es'
-                              ? `¡Hola ${editingMember.gamertag}! Usa este enlace para reclamar tu perfil en ${leagueName} con tu correo o enlace mágico: ${claimUrl}`
-                              : `Hey ${editingMember.gamertag}! Tap this link to claim your ${leagueName} profile using your Email or a Magic Link: ${claimUrl}`;
+                          const msg = buildBilingualClaimMessage({
+                            gamertag: editingMember.gamertag,
+                            leagueName,
+                            claimUrl,
+                          });
                           const waUrl = buildWhatsAppUrl(normalizeE164Phone(draft.phone), msg);
                           if (!waUrl) return null;
                           return (
@@ -1028,7 +1048,7 @@ export function MembersDirectory({
                               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#25D366]/40 bg-[#25D366]/15 hover:bg-[#25D366]/25 text-[#25D366] text-[11px] font-bold transition-colors"
                             >
                               <WhatsAppIcon className="w-3.5 h-3.5" />
-                              {lang === 'es' ? 'Enviar por WhatsApp' : 'Send via WhatsApp'}
+                              {lang === 'es' ? 'Enviar por WhatsApp (ES + EN)' : 'Send via WhatsApp (ES + EN)'}
                             </a>
                           );
                         })()}
