@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BarChart3, ChevronDown, ChevronUp, Medal, Trophy } from 'lucide-react';
+import { BarChart3, ChevronDown, ChevronUp, Eye, EyeOff, Medal, Trophy } from 'lucide-react';
 import DivisionBadge from './DivisionBadge';
 import Flag from './Flag';
 import { ClubCrest } from './TeamSquadModal';
@@ -19,6 +19,7 @@ export function StandingsTable({
   onInspectMember,
 }) {
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
+  const [showMobileBadges, setShowMobileBadges] = useState(true);
   const { findTeamByName } = useFcTeamsCatalog();
   const leader = standings[0];
   const hasAnyTeam = standings.some((row) => Boolean(row.team));
@@ -104,7 +105,35 @@ export function StandingsTable({
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {!collapsed && standings.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowMobileBadges((prev) => !prev)}
+              aria-pressed={showMobileBadges}
+              title={
+                lang === 'es'
+                  ? 'Mostrar u ocultar división y bandera en móvil'
+                  : 'Show or hide division & country flag on mobile'
+              }
+              className={`md:hidden inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                showMobileBadges
+                  ? isLight
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                    : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/20'
+                  : isLight
+                    ? 'border-slate-300 hover:bg-slate-100 text-slate-600'
+                    : 'border-slate-700 hover:bg-slate-800 text-slate-300'
+              }`}
+            >
+              {showMobileBadges ? (
+                <Eye className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <EyeOff className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>{lang === 'es' ? 'Div/País' : 'Div/Flag'}</span>
+            </button>
+          )}
           {leagueTitle && !isActiveLeague && onSelectLeague && (
             <button
               type="button"
@@ -156,7 +185,7 @@ export function StandingsTable({
             ) : (
               <div>
                 <div
-                  className={`grid grid-cols-[24px_minmax(0,1fr)_22px_54px_28px_30px] sm:grid-cols-[28px_minmax(0,1fr)_28px_64px_34px_36px] items-center gap-1.5 sm:gap-2 pb-2 px-1.5 border-b text-[10px] font-bold uppercase tracking-wider ${
+                  className={`grid grid-cols-[22px_minmax(0,1fr)_20px_50px_26px_28px] sm:grid-cols-[28px_minmax(0,1fr)_28px_64px_34px_36px] items-center gap-1 sm:gap-2 pb-2 px-1.5 border-b text-[10px] font-bold uppercase tracking-wider ${
                     isLight
                       ? 'border-slate-200 text-slate-500'
                       : 'border-slate-800 text-slate-400'
@@ -184,7 +213,7 @@ export function StandingsTable({
                           idx
                         )}`}
                       >
-                        <div className="grid grid-cols-[24px_minmax(0,1fr)_22px_54px_28px_30px] sm:grid-cols-[28px_minmax(0,1fr)_28px_64px_34px_36px] items-center gap-1.5 sm:gap-2">
+                        <div className="grid grid-cols-[22px_minmax(0,1fr)_20px_50px_26px_28px] sm:grid-cols-[28px_minmax(0,1fr)_28px_64px_34px_36px] items-center gap-1 sm:gap-2">
                           <span
                             className={`text-xs tabular-nums inline-flex items-center gap-0.5 ${
                               idx === 0
@@ -220,18 +249,6 @@ export function StandingsTable({
                             <span className="text-[13px] font-bold truncate leading-tight">
                               {row.gamertag}
                             </span>
-                            {row.division && (
-                              <DivisionBadge
-                                division={row.division}
-                                lang={lang}
-                                isLight={isLight}
-                                size="xs"
-                                compact
-                              />
-                            )}
-                            <span className="shrink-0 inline-flex">
-                              <Flag country={row.country} />
-                            </span>
                           </div>
 
                           <span className="text-xs font-medium text-center tabular-nums">
@@ -256,19 +273,37 @@ export function StandingsTable({
                         </div>
 
                         <div
-                          className={`mt-1 pl-[30px] sm:pl-[36px] flex items-center justify-between gap-2 text-[10.5px] tabular-nums ${mutedText}`}
+                          className={`mt-1 pl-[26px] sm:pl-[36px] flex items-center justify-between gap-2 text-[10.5px] tabular-nums ${mutedText}`}
                         >
-                          <span
-                            className={`truncate min-w-0 ${
-                              !row.team && idx === 0
-                                ? firstPlaceText
-                                : !row.team && idx === 1
-                                  ? secondPlaceText
-                                  : ''
-                            }`}
-                          >
-                            {row.team || prizeLabel}
-                          </span>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {showMobileBadges && (
+                              <>
+                                <span className="shrink-0 inline-flex">
+                                  <Flag country={row.country} />
+                                </span>
+                                {row.division && (
+                                  <DivisionBadge
+                                    division={row.division}
+                                    lang={lang}
+                                    isLight={isLight}
+                                    size="xs"
+                                    compact
+                                  />
+                                )}
+                              </>
+                            )}
+                            <span
+                              className={`truncate min-w-0 ${
+                                !row.team && idx === 0
+                                  ? firstPlaceText
+                                  : !row.team && idx === 1
+                                    ? secondPlaceText
+                                    : ''
+                              }`}
+                            >
+                              {row.team || prizeLabel}
+                            </span>
+                          </div>
                           <span className="shrink-0 whitespace-nowrap font-medium">
                             GF {row.gf} · {lang === 'es' ? 'GC' : 'GA'} {row.ga} · {row.winPct}%
                           </span>
