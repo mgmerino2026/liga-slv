@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
-import { BarChart3, ChevronDown, ChevronUp, Trophy } from 'lucide-react';
+import { BarChart3, ChevronDown, ChevronUp, Medal, Trophy } from 'lucide-react';
+import DivisionBadge from './DivisionBadge';
 import Flag from './Flag';
 import { ClubCrest } from './TeamSquadModal';
 import { useFcTeamsCatalog } from '../lib/fcTeamsCatalog';
-
-const PLAYOFF_SPOTS = 4;
 
 export function StandingsTable({
   standings,
@@ -23,19 +22,38 @@ export function StandingsTable({
   const { findTeamByName } = useFcTeamsCatalog();
   const leader = standings[0];
   const hasAnyTeam = standings.some((row) => Boolean(row.team));
-  const showPlayoffCutoff = standings.length > PLAYOFF_SPOTS;
 
   const winText = isLight ? 'text-emerald-700' : 'text-emerald-400';
   const drawText = isLight ? 'text-amber-700' : 'text-amber-400';
   const lossText = isLight ? 'text-rose-700' : 'text-rose-400';
-  const playoffRankText = isLight ? 'text-emerald-700 font-black' : 'text-emerald-400 font-black';
-  const playoffRowBg = isLight
-    ? 'bg-emerald-50/75 hover:bg-emerald-100/70'
-    : 'bg-emerald-500/[0.08] hover:bg-emerald-500/[0.14]';
+
+  const firstPlaceRowBg = isLight
+    ? 'bg-amber-50/90 hover:bg-amber-100/80'
+    : 'bg-amber-500/[0.11] hover:bg-amber-500/[0.17]';
+  const secondPlaceRowBg = isLight
+    ? 'bg-slate-200/65 hover:bg-slate-200/90'
+    : 'bg-slate-400/[0.11] hover:bg-slate-400/[0.17]';
   const standardRowBg = isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/50';
   const rowBorder = isLight ? 'border-slate-100' : 'border-slate-800/60';
-  const playoffLabel =
-    lang === 'es' ? 'Top 4 · Clasifican a Playoffs' : 'Top 4 · Playoff Spots';
+
+  const firstPlaceText = isLight ? 'text-amber-700 font-black' : 'text-amber-400 font-black';
+  const secondPlaceText = isLight ? 'text-slate-700 font-black' : 'text-slate-200 font-black';
+
+  const getRowTone = (idx) => {
+    if (idx === 0) return firstPlaceRowBg;
+    if (idx === 1) return secondPlaceRowBg;
+    return standardRowBg;
+  };
+
+  const getRankLabel = (idx) => {
+    if (idx === 0) {
+      return lang === 'es' ? '1.° Lugar · Premio' : '1st Place · Prize';
+    }
+    if (idx === 1) {
+      return lang === 'es' ? '2.° Lugar · Premio' : '2nd Place · Prize';
+    }
+    return '';
+  };
 
   return (
     <div className={`p-3 sm:p-5 rounded-2xl border ${collapsed ? '' : 'space-y-3 sm:space-y-4'} ${surfaceBg}`}>
@@ -62,12 +80,20 @@ export function StandingsTable({
             </span>
           )}
           {!collapsed && standings.length > 0 && (
-            <span
-              className={`inline-flex items-center gap-1 text-[11px] font-bold ${winText}`}
-            >
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold">
               <span className={mutedText} aria-hidden="true">·</span>
-              <Trophy className="w-3 h-3 shrink-0" />
-              <span>{playoffLabel}</span>
+              <span className={`inline-flex items-center gap-1 ${firstPlaceText}`}>
+                <Trophy className="w-3 h-3 shrink-0" />
+                <span>{lang === 'es' ? '1.°' : '1st'}</span>
+              </span>
+              <span className={mutedText} aria-hidden="true">&amp;</span>
+              <span className={`inline-flex items-center gap-1 ${secondPlaceText}`}>
+                <Medal className="w-3 h-3 shrink-0" />
+                <span>{lang === 'es' ? '2.°' : '2nd'}</span>
+              </span>
+              <span className={mutedText}>
+                {lang === 'es' ? 'Premios' : 'Prize Spots'}
+              </span>
             </span>
           )}
           {collapsed && standings.length > 0 && (
@@ -130,7 +156,7 @@ export function StandingsTable({
             ) : (
               <div>
                 <div
-                  className={`grid grid-cols-[20px_minmax(0,1fr)_22px_54px_28px_30px] sm:grid-cols-[24px_minmax(0,1fr)_28px_64px_34px_36px] items-center gap-1.5 sm:gap-2 pb-2 px-1.5 border-b text-[10px] font-bold uppercase tracking-wider ${
+                  className={`grid grid-cols-[24px_minmax(0,1fr)_22px_54px_28px_30px] sm:grid-cols-[28px_minmax(0,1fr)_28px_64px_34px_36px] items-center gap-1.5 sm:gap-2 pb-2 px-1.5 border-b text-[10px] font-bold uppercase tracking-wider ${
                     isLight
                       ? 'border-slate-200 text-slate-500'
                       : 'border-slate-800 text-slate-400'
@@ -147,107 +173,107 @@ export function StandingsTable({
                 <div>
                   {standings.map((row, idx) => {
                     const matchedTeam = row.team ? findTeamByName(row.team) : null;
-                    const isPlayoffSpot = idx < PLAYOFF_SPOTS;
-                    const isCutoffRow = showPlayoffCutoff && idx === PLAYOFF_SPOTS - 1;
+                    const prizeLabel = getRankLabel(idx);
 
                     return (
-                      <React.Fragment key={row.id}>
-                        <button
-                          type="button"
-                          onClick={() => onInspectMember(row.id)}
-                          className={`w-full text-left px-1.5 py-2.5 min-h-[52px] border-b transition-colors active:scale-[0.995] ${rowBorder} ${
-                            isPlayoffSpot ? playoffRowBg : standardRowBg
-                          }`}
-                        >
-                          <div className="grid grid-cols-[20px_minmax(0,1fr)_22px_54px_28px_30px] sm:grid-cols-[24px_minmax(0,1fr)_28px_64px_34px_36px] items-center gap-1.5 sm:gap-2">
-                            <span
-                              className={`text-xs tabular-nums ${
-                                isPlayoffSpot ? playoffRankText : `font-bold ${mutedText}`
-                              }`}
-                            >
-                              {idx + 1}
-                            </span>
-
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              {row.team ? (
-                                <span title={row.team} className="shrink-0 inline-flex">
-                                  <ClubCrest
-                                    src={matchedTeam?.crestUrl}
-                                    name={row.team}
-                                    size="xs"
-                                    isLight={isLight}
-                                    className="!w-5 !h-5 !p-0.5 !rounded"
-                                  />
-                                </span>
-                              ) : hasAnyTeam ? (
-                                <span className="w-5 h-5 shrink-0" aria-hidden="true" />
-                              ) : null}
-                              <span className="text-[13px] font-bold truncate leading-tight">
-                                {row.gamertag}
-                              </span>
-                              <span className="shrink-0 inline-flex">
-                                <Flag country={row.country} />
-                              </span>
-                            </div>
-
-                            <span className="text-xs font-medium text-center tabular-nums">
-                              {row.p}
-                            </span>
-
-                            <span className="text-[11px] font-bold text-center tabular-nums whitespace-nowrap">
-                              <span className={winText}>{row.w}</span>
-                              <span className={`${mutedText} mx-[1px]`}>-</span>
-                              <span className={drawText}>{row.d}</span>
-                              <span className={`${mutedText} mx-[1px]`}>-</span>
-                              <span className={lossText}>{row.l}</span>
-                            </span>
-
-                            <span className="text-xs font-semibold text-center tabular-nums">
-                              {row.gd > 0 ? `+${row.gd}` : row.gd}
-                            </span>
-
-                            <span className={`text-sm font-black text-right tabular-nums ${winText}`}>
-                              {row.pts}
-                            </span>
-                          </div>
-
-                          <div
-                            className={`mt-1 pl-[26px] sm:pl-[32px] flex items-center justify-between gap-2 text-[10.5px] tabular-nums ${mutedText}`}
-                          >
-                            <span className="truncate min-w-0">
-                              {row.team || (isPlayoffSpot ? (lang === 'es' ? 'Zona Playoffs' : 'Playoff Zone') : '')}
-                            </span>
-                            <span className="shrink-0 whitespace-nowrap font-medium">
-                              GF {row.gf} · {lang === 'es' ? 'GC' : 'GA'} {row.ga} · {row.winPct}%
-                            </span>
-                          </div>
-                        </button>
-
-                        {isCutoffRow && (
-                          <div
-                            className={`flex items-center gap-2 py-1.5 px-1.5 ${
-                              isLight ? 'bg-slate-50/70' : 'bg-slate-900/40'
+                      <button
+                        key={row.id}
+                        type="button"
+                        onClick={() => onInspectMember(row.id)}
+                        className={`w-full text-left px-1.5 py-2.5 min-h-[52px] border-b transition-colors active:scale-[0.995] ${rowBorder} ${getRowTone(
+                          idx
+                        )}`}
+                      >
+                        <div className="grid grid-cols-[24px_minmax(0,1fr)_22px_54px_28px_30px] sm:grid-cols-[28px_minmax(0,1fr)_28px_64px_34px_36px] items-center gap-1.5 sm:gap-2">
+                          <span
+                            className={`text-xs tabular-nums inline-flex items-center gap-0.5 ${
+                              idx === 0
+                                ? firstPlaceText
+                                : idx === 1
+                                  ? secondPlaceText
+                                  : `font-bold ${mutedText}`
                             }`}
-                            aria-hidden="true"
                           >
-                            <div
-                              className={`flex-1 border-t border-dashed ${
-                                isLight ? 'border-emerald-500/60' : 'border-emerald-400/50'
-                              }`}
-                            />
-                            <span
-                              className={`text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${winText}`}
-                            >
-                              {lang === 'es' ? 'Corte de Playoffs (Top 4)' : 'Playoff Cutoff (Top 4)'}
+                            {idx === 0 && (
+                              <Trophy className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            )}
+                            {idx === 1 && (
+                              <Medal className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            )}
+                            <span>{idx + 1}</span>
+                          </span>
+
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {row.team ? (
+                              <span title={row.team} className="shrink-0 inline-flex">
+                                <ClubCrest
+                                  src={matchedTeam?.crestUrl}
+                                  name={row.team}
+                                  size="xs"
+                                  isLight={isLight}
+                                  className="!w-5 !h-5 !p-0.5 !rounded"
+                                />
+                              </span>
+                            ) : hasAnyTeam ? (
+                              <span className="w-5 h-5 shrink-0" aria-hidden="true" />
+                            ) : null}
+                            <span className="text-[13px] font-bold truncate leading-tight">
+                              {row.gamertag}
                             </span>
-                            <div
-                              className={`flex-1 border-t border-dashed ${
-                                isLight ? 'border-emerald-500/60' : 'border-emerald-400/50'
-                              }`}
-                            />
+                            {row.division && (
+                              <DivisionBadge
+                                division={row.division}
+                                lang={lang}
+                                isLight={isLight}
+                                size="xs"
+                                compact
+                              />
+                            )}
+                            <span className="shrink-0 inline-flex">
+                              <Flag country={row.country} />
+                            </span>
                           </div>
-                        )}
-                      </React.Fragment>
+
+                          <span className="text-xs font-medium text-center tabular-nums">
+                            {row.p}
+                          </span>
+
+                          <span className="text-[11px] font-bold text-center tabular-nums whitespace-nowrap">
+                            <span className={winText}>{row.w}</span>
+                            <span className={`${mutedText} mx-[1px]`}>-</span>
+                            <span className={drawText}>{row.d}</span>
+                            <span className={`${mutedText} mx-[1px]`}>-</span>
+                            <span className={lossText}>{row.l}</span>
+                          </span>
+
+                          <span className="text-xs font-semibold text-center tabular-nums">
+                            {row.gd > 0 ? `+${row.gd}` : row.gd}
+                          </span>
+
+                          <span className={`text-sm font-black text-right tabular-nums ${winText}`}>
+                            {row.pts}
+                          </span>
+                        </div>
+
+                        <div
+                          className={`mt-1 pl-[30px] sm:pl-[36px] flex items-center justify-between gap-2 text-[10.5px] tabular-nums ${mutedText}`}
+                        >
+                          <span
+                            className={`truncate min-w-0 ${
+                              !row.team && idx === 0
+                                ? firstPlaceText
+                                : !row.team && idx === 1
+                                  ? secondPlaceText
+                                  : ''
+                            }`}
+                          >
+                            {row.team || prizeLabel}
+                          </span>
+                          <span className="shrink-0 whitespace-nowrap font-medium">
+                            GF {row.gf} · {lang === 'es' ? 'GC' : 'GA'} {row.ga} · {row.winPct}%
+                          </span>
+                        </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -265,8 +291,8 @@ export function StandingsTable({
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full min-w-[700px] table-fixed text-left">
               <colgroup>
-                <col className="w-[5%]" />
-                <col className="w-[27%]" />
+                <col className="w-[6%]" />
+                <col className="w-[26%]" />
                 <col className="w-[7%]" />
                 <col className="w-[7%]" />
                 <col className="w-[7%]" />
@@ -353,115 +379,111 @@ export function StandingsTable({
                 ) : (
                   standings.map((row, idx) => {
                     const matchedTeam = row.team ? findTeamByName(row.team) : null;
-                    const isPlayoffSpot = idx < PLAYOFF_SPOTS;
-                    const isCutoffRow = showPlayoffCutoff && idx === PLAYOFF_SPOTS - 1;
+                    const prizeLabel = getRankLabel(idx);
 
                     return (
-                      <React.Fragment key={row.id}>
-                        <tr
-                          onDoubleClick={() => onInspectMember(row.id)}
-                          title={
-                            lang === 'es'
+                      <tr
+                        key={row.id}
+                        onDoubleClick={() => onInspectMember(row.id)}
+                        title={
+                          prizeLabel
+                            ? `${prizeLabel} · ${
+                                lang === 'es'
+                                  ? 'Doble clic para ver estadísticas'
+                                  : 'Double-click to inspect player stats'
+                              }`
+                            : lang === 'es'
                               ? 'Doble clic para ver estadísticas'
                               : 'Double-click to inspect player stats'
-                          }
-                          className={`border-b transition-colors cursor-pointer ${rowBorder} ${
-                            isPlayoffSpot ? playoffRowBg : standardRowBg
+                        }
+                        className={`border-b transition-colors cursor-pointer ${rowBorder} ${getRowTone(
+                          idx
+                        )}`}
+                      >
+                        <td
+                          className={`py-3 px-2 tabular-nums ${
+                            idx === 0
+                              ? firstPlaceText
+                              : idx === 1
+                                ? secondPlaceText
+                                : 'font-bold text-slate-400'
                           }`}
                         >
-                          <td
-                            className={`py-3 px-2 tabular-nums ${
-                              isPlayoffSpot ? playoffRankText : 'font-bold text-slate-400'
-                            }`}
-                          >
-                            {idx + 1}
-                          </td>
-                          <td className="py-3 pr-3 font-bold">
-                            <div className="flex items-center gap-2 min-w-0">
-                              {row.team ? (
-                                <span title={row.team} className="shrink-0 inline-flex">
-                                  <ClubCrest
-                                    src={matchedTeam?.crestUrl}
-                                    name={row.team}
-                                    size="xs"
-                                    isLight={isLight}
-                                    className="!w-6 !h-6 !p-0.5 !rounded-md"
-                                  />
-                                </span>
-                              ) : hasAnyTeam ? (
-                                <span className="w-6 h-6 shrink-0" aria-hidden="true" />
-                              ) : null}
-                              <button
-                                type="button"
-                                onClick={() => onInspectMember(row.id)}
-                                className="truncate text-left hover:underline focus:outline-none"
-                              >
-                                {row.gamertag}
-                              </button>
-                              <span className="shrink-0 inline-flex">
-                                <Flag country={row.country} />
+                          <span className="inline-flex items-center gap-1">
+                            {idx === 0 && (
+                              <Trophy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            )}
+                            {idx === 1 && (
+                              <Medal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            )}
+                            <span>{idx + 1}</span>
+                          </span>
+                        </td>
+                        <td className="py-3 pr-3 font-bold">
+                          <div className="flex items-center gap-2 min-w-0">
+                            {row.team ? (
+                              <span title={row.team} className="shrink-0 inline-flex">
+                                <ClubCrest
+                                  src={matchedTeam?.crestUrl}
+                                  name={row.team}
+                                  size="xs"
+                                  isLight={isLight}
+                                  className="!w-6 !h-6 !p-0.5 !rounded-md"
+                                />
                               </span>
-                              {row.team && (
-                                <span
-                                  title={row.team}
-                                  className={`text-xs font-normal truncate ${mutedText}`}
-                                >
-                                  ({row.team})
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="py-3 px-2 text-center font-medium tabular-nums">{row.p}</td>
-                          <td className={`py-3 px-2 text-center font-bold tabular-nums ${winText}`}>
-                            {row.w}
-                          </td>
-                          <td className={`py-3 px-2 text-center font-semibold tabular-nums ${drawText}`}>
-                            {row.d}
-                          </td>
-                          <td className={`py-3 px-2 text-center font-semibold tabular-nums ${lossText}`}>
-                            {row.l}
-                          </td>
-                          <td className="py-3 px-2 text-center font-medium tabular-nums">{row.gf}</td>
-                          <td className="py-3 px-2 text-center font-medium tabular-nums">{row.ga}</td>
-                          <td className="py-3 px-2 text-center font-semibold tabular-nums">
-                            {row.gd > 0 ? `+${row.gd}` : row.gd}
-                          </td>
-                          <td className="py-3 px-2 text-center font-medium tabular-nums">
-                            {row.winPct}%
-                          </td>
-                          <td className={`py-3 px-2 text-center text-base font-black tabular-nums ${winText}`}>
-                            {row.pts}
-                          </td>
-                        </tr>
-
-                        {isCutoffRow && (
-                          <tr aria-hidden="true">
-                            <td colSpan={11} className="p-0">
-                              <div
-                                className={`flex items-center gap-3 py-1 px-2 ${
-                                  isLight ? 'bg-slate-50/70' : 'bg-slate-900/40'
-                                }`}
+                            ) : hasAnyTeam ? (
+                              <span className="w-6 h-6 shrink-0" aria-hidden="true" />
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => onInspectMember(row.id)}
+                              className="truncate text-left hover:underline focus:outline-none"
+                            >
+                              {row.gamertag}
+                            </button>
+                            {row.division && (
+                              <DivisionBadge
+                                division={row.division}
+                                lang={lang}
+                                isLight={isLight}
+                                size="xs"
+                              />
+                            )}
+                            <span className="shrink-0 inline-flex">
+                              <Flag country={row.country} />
+                            </span>
+                            {row.team && (
+                              <span
+                                title={row.team}
+                                className={`text-xs font-normal truncate ${mutedText}`}
                               >
-                                <div
-                                  className={`flex-1 border-t border-dashed ${
-                                    isLight ? 'border-emerald-500/60' : 'border-emerald-400/50'
-                                  }`}
-                                />
-                                <span
-                                  className={`text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${winText}`}
-                                >
-                                  {lang === 'es' ? 'Corte de Playoffs (Top 4)' : 'Playoff Cutoff (Top 4)'}
-                                </span>
-                                <div
-                                  className={`flex-1 border-t border-dashed ${
-                                    isLight ? 'border-emerald-500/60' : 'border-emerald-400/50'
-                                  }`}
-                                />
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                      </React.Fragment>
+                                ({row.team})
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-2 text-center font-medium tabular-nums">{row.p}</td>
+                        <td className={`py-3 px-2 text-center font-bold tabular-nums ${winText}`}>
+                          {row.w}
+                        </td>
+                        <td className={`py-3 px-2 text-center font-semibold tabular-nums ${drawText}`}>
+                          {row.d}
+                        </td>
+                        <td className={`py-3 px-2 text-center font-semibold tabular-nums ${lossText}`}>
+                          {row.l}
+                        </td>
+                        <td className="py-3 px-2 text-center font-medium tabular-nums">{row.gf}</td>
+                        <td className="py-3 px-2 text-center font-medium tabular-nums">{row.ga}</td>
+                        <td className="py-3 px-2 text-center font-semibold tabular-nums">
+                          {row.gd > 0 ? `+${row.gd}` : row.gd}
+                        </td>
+                        <td className="py-3 px-2 text-center font-medium tabular-nums">
+                          {row.winPct}%
+                        </td>
+                        <td className={`py-3 px-2 text-center text-base font-black tabular-nums ${winText}`}>
+                          {row.pts}
+                        </td>
+                      </tr>
                     );
                   })
                 )}

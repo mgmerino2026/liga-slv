@@ -11,6 +11,7 @@ ALTER TABLE IF EXISTS public.members
   ADD COLUMN IF NOT EXISTS country text DEFAULT 'SV',
   ADD COLUMN IF NOT EXISTS timezone text DEFAULT 'America/El_Salvador',
   ADD COLUMN IF NOT EXISTS platform text DEFAULT 'PlayStation',
+  ADD COLUMN IF NOT EXISTS division text DEFAULT '',
   ADD COLUMN IF NOT EXISTS discord_username text DEFAULT '',
   ADD COLUMN IF NOT EXISTS twitch_username text DEFAULT '',
   ADD COLUMN IF NOT EXISTS quote text DEFAULT '',

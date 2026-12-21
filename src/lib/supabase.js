@@ -1,5 +1,10 @@
 import { createClient } from '@supabase/supabase-js';
 import {
+  encodePlatformWithDivision,
+  normalizeDivision,
+  parsePlatformWithDivision,
+} from './divisions';
+import {
   encodeSubmittedByWithEarlyQuit,
   parseSubmittedByWithEarlyQuit,
 } from './earlyQuit';
@@ -390,6 +395,10 @@ export function mapMemberFromDb(row) {
   const fullName = [firstName, lastName].filter(Boolean).join(' ');
 
   const country = row.country === 'US' ? 'US' : 'SV';
+  const parsedPlatformDiv = parsePlatformWithDivision(
+    row.platform,
+    row.division ?? row.player_division ?? row.playerDivision ?? ''
+  );
   return {
     id: String(row.id),
     gamertag,
@@ -400,7 +409,8 @@ export function mapMemberFromDb(row) {
     role: isAdminFlag ? 'admin' : 'player',
     country,
     timezone: normalizeTimezone(row.timezone ?? row.time_zone ?? '', country),
-    platform: String(row.platform || 'PlayStation'),
+    platform: parsedPlatformDiv.platform,
+    division: parsedPlatformDiv.division,
     discordUsername: String(row.discord_username ?? row.discordUsername ?? row.discord ?? '').trim(),
     twitchUsername: String(row.twitch_username ?? row.twitchUsername ?? row.twitch ?? '').trim(),
     quote: String(row.quote ?? '').trim(),
@@ -1685,6 +1695,8 @@ function sanitizeMemberPayload(updates) {
   const color = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : '#10b981';
   const avatarUrl = sanitizeProofUrl(updates.avatarUrl || '');
 
+  const division = normalizeDivision(updates.division);
+
   return {
     gamertag,
     firstName,
@@ -1695,6 +1707,7 @@ function sanitizeMemberPayload(updates) {
     country,
     timezone,
     platform,
+    division,
     discordUsername,
     twitchUsername,
     quote,
@@ -1706,6 +1719,9 @@ function sanitizeMemberPayload(updates) {
 }
 
 function buildMemberDbPayload(clean) {
+  const hasNativeDivisionCol = Boolean(
+    tableSchemaCache.members?.columns?.has('division')
+  );
   return {
     gamertag: clean.gamertag,
     first_name: clean.firstName,
@@ -1715,7 +1731,12 @@ function buildMemberDbPayload(clean) {
     role: clean.role,
     country: clean.country,
     timezone: clean.timezone,
-    platform: clean.platform,
+    platform: encodePlatformWithDivision(
+      clean.platform,
+      clean.division,
+      hasNativeDivisionCol
+    ),
+    division: clean.division,
     discord_username: clean.discordUsername,
     twitch_username: clean.twitchUsername,
     quote: clean.quote,

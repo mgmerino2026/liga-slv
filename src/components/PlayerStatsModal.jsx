@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Award, BarChart3, Camera, Check, Shield, Trash2, X } from 'lucide-react';
+import DivisionBadge from './DivisionBadge';
 import Flag from './Flag';
 import WhatsAppIcon from './WhatsAppIcon';
 import { AWARDS_LIST } from '../data/seed';
@@ -187,6 +188,9 @@ export function PlayerStatsModal({
             <span className="px-2 py-0.5 rounded-md bg-white/15 border border-white/20 text-[11px] font-bold">
               {member.platform === 'PC' ? 'Computer (PC)' : member.platform || 'PlayStation'}
             </span>
+            {member.division && (
+              <DivisionBadge division={member.division} lang={lang} variant="hero" />
+            )}
             <span>{member.gamertag}</span>
             <Flag country={member.country} />
             {isMemberAdmin && (

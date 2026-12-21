@@ -20,8 +20,10 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import DivisionBadge from './DivisionBadge';
 import Flag from './Flag';
 import WhatsAppIcon from './WhatsAppIcon';
+import { DIVISION_OPTIONS, normalizeDivision } from '../lib/divisions';
 import { BASE_PLAYER_OVR, formatFormLabel, formatFormLetter } from '../lib/stats';
 import {
   isValidE164Phone,
@@ -83,6 +85,7 @@ function splitNameFallback(displayName = '') {
 
 const EMPTY_DRAFT = {
   platform: 'PlayStation',
+  division: '',
   gamertag: '',
   firstName: '',
   lastName: '',
@@ -123,6 +126,7 @@ export function MembersDirectory({
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
+  const [divisionFilter, setDivisionFilter] = useState('all'); // 'all' | '1' | '2' | 'none'
   const [claimFilter, setClaimFilter] = useState('all'); // 'all' | 'claimed' | 'unclaimed'
   const [editingMember, setEditingMember] = useState(null); // member object or { isNew: true }
   const [draft, setDraft] = useState(EMPTY_DRAFT);
@@ -136,15 +140,25 @@ export function MembersDirectory({
   const [passwordSuccess, setPasswordSuccess] = useState('');
   const avatarInputRef = useRef(null);
 
-  const { claimedCount, unclaimedCount } = useMemo(() => {
+  const { claimedCount, unclaimedCount, div1Count, div2Count } = useMemo(() => {
     const activeMembers = members.filter((m) => m.id !== 'm0');
     let claimed = 0;
     let unclaimed = 0;
+    let div1 = 0;
+    let div2 = 0;
     for (const m of activeMembers) {
       if (m.authUserId) claimed += 1;
       else unclaimed += 1;
+      const div = normalizeDivision(m.division);
+      if (div === '1') div1 += 1;
+      else if (div === '2') div2 += 1;
     }
-    return { claimedCount: claimed, unclaimedCount: unclaimed };
+    return {
+      claimedCount: claimed,
+      unclaimedCount: unclaimed,
+      div1Count: div1,
+      div2Count: div2,
+    };
   }, [members]);
 
   const visibleMembers = useMemo(() => {
@@ -154,6 +168,10 @@ export function MembersDirectory({
       .filter((m) => {
         if (roleFilter === 'admin' && m.role !== 'admin') return false;
         if (roleFilter === 'player' && m.role === 'admin') return false;
+        const memberDiv = normalizeDivision(m.division);
+        if (divisionFilter === '1' && memberDiv !== '1') return false;
+        if (divisionFilter === '2' && memberDiv !== '2') return false;
+        if (divisionFilter === 'none' && memberDiv !== '') return false;
         if (claimFilter === 'claimed' && !m.authUserId) return false;
         if (claimFilter === 'unclaimed' && m.authUserId) return false;
         if (!q) return true;
@@ -168,7 +186,7 @@ export function MembersDirectory({
           (m.twitchUsername || '').toLowerCase().includes(q)
         );
       });
-  }, [members, searchQuery, roleFilter, claimFilter, isAdmin]);
+  }, [members, searchQuery, roleFilter, divisionFilter, claimFilter, isAdmin]);
 
   const buildClaimLink = (memberId) => {
     const base =
@@ -189,6 +207,7 @@ export function MembersDirectory({
     const fallbackNames = splitNameFallback(member.displayName);
     setDraft({
       platform: normalizePlatformValue(member.platform),
+      division: normalizeDivision(member.division),
       gamertag: member.gamertag || '',
       firstName: member.firstName || fallbackNames.firstName,
       lastName: member.lastName || fallbackNames.lastName,
@@ -325,6 +344,7 @@ export function MembersDirectory({
 
       const payload = {
         ...draft,
+        division: normalizeDivision(draft.division),
         gamertag: trimmedTag,
         firstName,
         lastName,
@@ -428,6 +448,30 @@ export function MembersDirectory({
               }`}
             />
           </div>
+
+          <select
+            value={divisionFilter}
+            onChange={(e) => setDivisionFilter(e.target.value)}
+            aria-label={lang === 'es' ? 'Filtrar por división' : 'Filter by division'}
+            className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
+              isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
+            }`}
+          >
+            <option value="all">{lang === 'es' ? 'Todas las Divisiones' : 'All Divisions'}</option>
+            <option value="1">
+              {lang === 'es'
+                ? `1ª División (${div1Count})`
+                : `1st Division (${div1Count})`}
+            </option>
+            <option value="2">
+              {lang === 'es'
+                ? `2ª División (${div2Count})`
+                : `2nd Division (${div2Count})`}
+            </option>
+            <option value="none">
+              {lang === 'es' ? 'Sin División' : 'Unassigned'}
+            </option>
+          </select>
 
           <select
             value={roleFilter}
@@ -534,6 +578,14 @@ export function MembersDirectory({
                         {fullName}
                       </p>
                       <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                        {m.division && (
+                          <DivisionBadge
+                            division={m.division}
+                            lang={lang}
+                            isLight={isLight}
+                            size="sm"
+                          />
+                        )}
                         <span
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold ${
                             isLight
@@ -919,6 +971,56 @@ export function MembersDirectory({
                     className={inputClass}
                     placeholder={lang === 'es' ? 'Ingresa el gamertag' : 'Enter gamertag'}
                   />
+                </div>
+              </div>
+
+              {/* Row 1b: Player Division Selector (1st / 2nd Division) */}
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className={`block text-[11px] font-bold ${mutedText}`}>
+                    {lang === 'es' ? 'División del Jugador' : 'Player Division'}
+                  </label>
+                  {draft.division && (
+                    <DivisionBadge
+                      division={draft.division}
+                      lang={lang}
+                      isLight={isLight}
+                      size="xs"
+                    />
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {DIVISION_OPTIONS.map((opt) => {
+                    const active = normalizeDivision(draft.division) === opt.value;
+                    let activeStyle = isLight
+                      ? 'border-slate-500 bg-slate-200/80 text-slate-900'
+                      : 'border-slate-400 bg-slate-800 text-white';
+                    if (opt.value === '1') {
+                      activeStyle = isLight
+                        ? 'border-amber-500 bg-amber-100 text-amber-900'
+                        : 'border-amber-400 bg-amber-500/20 text-amber-200';
+                    } else if (opt.value === '2') {
+                      activeStyle = isLight
+                        ? 'border-sky-500 bg-sky-100 text-sky-900'
+                        : 'border-sky-400 bg-sky-500/20 text-sky-200';
+                    }
+                    const idleStyle = isLight
+                      ? 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700'
+                      : 'border-slate-700 bg-slate-950 hover:bg-slate-900 text-slate-300';
+
+                    return (
+                      <button
+                        key={opt.value || 'none'}
+                        type="button"
+                        onClick={() => setDraft((prev) => ({ ...prev, division: opt.value }))}
+                        className={`px-2.5 py-2 rounded-xl border text-xs font-bold transition-colors ${
+                          active ? activeStyle : idleStyle
+                        }`}
+                      >
+                        {lang === 'es' ? opt.labelEs : opt.labelEn}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

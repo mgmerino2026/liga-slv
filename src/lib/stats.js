@@ -24,6 +24,7 @@ export function computeLeagueStandings(league, matches, members) {
       id,
       gamertag: m.gamertag,
       country: m.country,
+      division: m.division || '',
       team: league.teamNames?.[id] || '',
       p: 0,
       w: 0,
