@@ -173,7 +173,7 @@ export function Sidebar({
           { id: 'members', label: lang === 'es' ? 'Jugadores' : 'Members & Profiles', icon: Users },
           { id: 'teams', label: lang === 'es' ? 'Equipos y Sorteo' : 'Teams & Draft', icon: Dices },
           { id: 'awards', label: lang === 'es' ? 'Vitrina y Premios' : 'Trophy Case', icon: Award },
-          { id: 'rules', label: lang === 'es' ? 'Cómo Funciona' : 'How It Works', icon: BookOpen },
+          { id: 'rules', label: lang === 'es' ? 'Reglamento Oficial' : 'Official Rules', icon: BookOpen },
           ...(isAdmin
             ? [{ id: 'leagues', label: lang === 'es' ? 'Gestionar Ligas' : 'Manage Leagues', icon: Shield }]
             : []),
