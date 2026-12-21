@@ -4,15 +4,21 @@ import {
   ArrowLeft,
   Camera,
   CheckCircle2,
+  Clock,
   FileImage,
   Layers,
   Search,
+  ShieldAlert,
   Sparkles,
   Upload,
   X,
 } from 'lucide-react';
 import Flag from './Flag';
 import ScoreWheelPicker from './ScoreWheelPicker';
+import {
+  applyEarlyQuitScore,
+  calculateEarlyQuitPenalty,
+} from '../lib/earlyQuit';
 
 function formatFileSize(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '';
@@ -55,6 +61,12 @@ function MatchScoreAndProofSection({
   aiOcrEnabled = true,
   onProofFileChange,
   onAutoDetectOCR,
+  earlyQuit = false,
+  setEarlyQuit,
+  quitSide = 'away',
+  setQuitSide,
+  quitMinute = '45',
+  setQuitMinute,
 }) {
   const fileInputRef = useRef(null);
   const dragDepthRef = useRef(0);
@@ -123,18 +135,33 @@ function MatchScoreAndProofSection({
     }
   };
 
+  const penaltyInfo = earlyQuit
+    ? calculateEarlyQuitPenalty(quitMinute)
+    : { valid: true, quitMinute: null, minutesRemaining: 0, penaltyGoals: 0 };
+
+  const effectiveScores =
+    earlyQuit && penaltyInfo.valid
+      ? applyEarlyQuitScore(homeScore, awayScore, quitSide, penaltyInfo.penaltyGoals)
+      : {
+          finalHomeScore: Math.max(0, Number(homeScore) || 0),
+          finalAwayScore: Math.max(0, Number(awayScore) || 0),
+        };
+
   const homePointsPreview =
-    Number(homeScore) > Number(awayScore)
+    effectiveScores.finalHomeScore > effectiveScores.finalAwayScore
       ? 3
-      : Number(homeScore) === Number(awayScore)
+      : effectiveScores.finalHomeScore === effectiveScores.finalAwayScore
         ? 1
         : 0;
   const awayPointsPreview =
-    Number(awayScore) > Number(homeScore)
+    effectiveScores.finalAwayScore > effectiveScores.finalHomeScore
       ? 3
-      : Number(homeScore) === Number(awayScore)
+      : effectiveScores.finalHomeScore === effectiveScores.finalAwayScore
         ? 1
         : 0;
+
+  const quitterMember = quitSide === 'home' ? homeMember : awayMember;
+  const beneficiaryMember = quitSide === 'home' ? awayMember : homeMember;
 
   return (
     <div className="space-y-4">
@@ -213,6 +240,217 @@ function MatchScoreAndProofSection({
           </span>
         </div>
       </div>
+
+      {/* Early Quit / Rage Quit Option (+1 goal per 10 minutes remaining) */}
+      {setEarlyQuit && (
+        <div
+          className={`p-4 rounded-xl border space-y-3 transition-colors ${
+            earlyQuit
+              ? isLight
+                ? 'bg-rose-50/80 border-rose-300'
+                : 'bg-rose-500/10 border-rose-500/40'
+              : isLight
+                ? 'bg-slate-50 border-slate-200'
+                : 'bg-slate-950/60 border-slate-800'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                  earlyQuit
+                    ? 'bg-rose-500/20 text-rose-400'
+                    : isLight
+                      ? 'bg-slate-200/80 text-slate-600'
+                      : 'bg-slate-800 text-slate-400'
+                }`}
+              >
+                <ShieldAlert className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-black">
+                  {lang === 'es'
+                    ? '¿Un jugador abandonó el partido antes de terminar?'
+                    : 'Did a player quit the game early?'}
+                </p>
+                <p className={`text-[11px] ${mutedText}`}>
+                  {lang === 'es'
+                    ? 'Se suma +1 gol por cada 10 min restantes y se envía alerta a los admins para revisión.'
+                    : 'Adds +1 goal per 10 min left (90 min match) and alerts admins to review.'}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={earlyQuit}
+              onClick={() => setEarlyQuit((prev) => !prev)}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                earlyQuit
+                  ? 'bg-rose-600'
+                  : isLight
+                    ? 'bg-slate-300'
+                    : 'bg-slate-700'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                  earlyQuit ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          {earlyQuit && (
+            <div className="space-y-3 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* Who quit */}
+                <div className="space-y-1.5">
+                  <label className={`block text-[11px] font-bold ${mutedText}`}>
+                    {lang === 'es' ? '¿Quién abandonó?' : 'Who quit early?'}
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {[
+                      { side: 'home', member: homeMember },
+                      { side: 'away', member: awayMember },
+                    ].map(({ side, member }) => {
+                      const active = quitSide === side;
+                      return (
+                        <button
+                          key={side}
+                          type="button"
+                          onClick={() => setQuitSide?.(side)}
+                          className={`px-2.5 py-2 rounded-xl border text-xs font-bold truncate transition-colors ${
+                            active
+                              ? 'bg-rose-600 border-rose-500 text-white'
+                              : isLight
+                                ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                                : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          {member?.gamertag || (side === 'home' ? 'Home' : 'Away')}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Minute left */}
+                <div className="space-y-1.5">
+                  <label className={`block text-[11px] font-bold ${mutedText}`}>
+                    {lang === 'es'
+                      ? 'Minuto en que abandonó (0–90)'
+                      : 'Match minute player left (0–90)'}
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <Clock
+                        className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${mutedText}`}
+                      />
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        max={90}
+                        required
+                        value={quitMinute}
+                        onChange={(e) => setQuitMinute?.(e.target.value)}
+                        placeholder="45"
+                        className={`w-full pl-8 pr-8 py-2 rounded-xl border text-xs font-bold tabular-nums ${
+                          isLight
+                            ? 'bg-white border-slate-300 text-slate-900'
+                            : 'bg-slate-900 border-slate-700 text-slate-100'
+                        }`}
+                      />
+                      <span
+                        className={`absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold ${mutedText}`}
+                      >
+                        min
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {[
+                      { label: lang === 'es' ? "MT (45')" : "HT (45')", val: '45' },
+                      { label: "30'", val: '30' },
+                      { label: "60'", val: '60' },
+                      { label: "75'", val: '75' },
+                    ].map((preset) => (
+                      <button
+                        key={preset.val}
+                        type="button"
+                        onClick={() => setQuitMinute?.(preset.val)}
+                        className={`px-2 py-0.5 rounded-md border text-[10px] font-bold tabular-nums transition-colors ${
+                          String(quitMinute) === preset.val
+                            ? 'bg-rose-600/20 border-rose-500/60 text-rose-400'
+                            : isLight
+                              ? 'bg-white border-slate-300 text-slate-600 hover:bg-slate-100'
+                              : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Penalty Calculation Box */}
+              {penaltyInfo.valid ? (
+                <div
+                  className={`p-3 rounded-xl border text-xs space-y-1 ${
+                    isLight
+                      ? 'bg-white border-rose-200 text-slate-800'
+                      : 'bg-slate-950/75 border-rose-500/30 text-slate-200'
+                  }`}
+                >
+                  <p className="font-bold flex items-center justify-between gap-2 flex-wrap">
+                    <span>
+                      {lang === 'es'
+                        ? `${quitterMember?.gamertag || 'Jugador'} salió al min ${penaltyInfo.quitMinute}' (${penaltyInfo.minutesRemaining} min restantes)`
+                        : `${quitterMember?.gamertag || 'Player'} left at ${penaltyInfo.quitMinute}' (${penaltyInfo.minutesRemaining} min left)`}
+                    </span>
+                    <span className="text-emerald-400 font-black tabular-nums">
+                      +{penaltyInfo.penaltyGoals}{' '}
+                      {lang === 'es'
+                        ? penaltyInfo.penaltyGoals === 1
+                          ? 'gol'
+                          : 'goles'
+                        : penaltyInfo.penaltyGoals === 1
+                          ? 'goal'
+                          : 'goals'}{' '}
+                      → {beneficiaryMember?.gamertag}
+                    </span>
+                  </p>
+                  <p className={`text-[11px] flex items-center justify-between gap-2 flex-wrap ${mutedText}`}>
+                    <span>
+                      {lang === 'es'
+                        ? 'Marcador al abandonar (arriba):'
+                        : 'Score at quit (above):'}{' '}
+                      <strong className="tabular-nums">
+                        {homeScore} – {awayScore}
+                      </strong>
+                    </span>
+                    <span>
+                      {lang === 'es' ? 'Marcador final enviado:' : 'Final submitted score:'}{' '}
+                      <strong className="text-emerald-400 font-black text-xs tabular-nums">
+                        {effectiveScores.finalHomeScore} – {effectiveScores.finalAwayScore}
+                      </strong>
+                    </span>
+                  </p>
+                </div>
+              ) : (
+                <p className="text-[11px] font-bold text-rose-400">
+                  {lang === 'es'
+                    ? 'Ingresa un minuto válido entre 0 y 90.'
+                    : 'Enter a valid match minute between 0 and 90.'}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Proof Upload + Real Gemini AI Score Reader */}
       <div
@@ -484,6 +722,18 @@ export function SubmitResultView({
   ocr2Loading = false,
   ocr2Status = '',
   ocr2Meta = null,
+  subEarlyQuit = false,
+  setSubEarlyQuit,
+  subQuitSide = 'away',
+  setSubQuitSide,
+  subQuitMinute = '45',
+  setSubQuitMinute,
+  sub2EarlyQuit = false,
+  setSub2EarlyQuit,
+  sub2QuitSide = 'away',
+  setSub2QuitSide,
+  sub2QuitMinute = '45',
+  setSub2QuitMinute,
   onSelectFixture,
   onProofFileChange,
   onAutoDetectOCR,
@@ -579,6 +829,9 @@ export function SubmitResultView({
   const secondGameActive = Boolean(includeSecondGame && pairedSecondFixture);
   const missingGame1Proof = !subProofFile && !subProofLink.trim();
   const missingGame2Proof = secondGameActive && !sub2ProofFile && !sub2ProofLink.trim();
+  const invalidGame1Quit = subEarlyQuit && !calculateEarlyQuitPenalty(subQuitMinute).valid;
+  const invalidGame2Quit =
+    secondGameActive && sub2EarlyQuit && !calculateEarlyQuitPenalty(sub2QuitMinute).valid;
 
   return (
     <div className={`p-6 rounded-2xl border max-w-2xl mx-auto space-y-5 ${surfaceBg}`}>
@@ -802,6 +1055,12 @@ export function SubmitResultView({
           aiOcrEnabled={aiOcrEnabled}
           onProofFileChange={onProofFileChange}
           onAutoDetectOCR={onAutoDetectOCR}
+          earlyQuit={subEarlyQuit}
+          setEarlyQuit={setSubEarlyQuit}
+          quitSide={subQuitSide}
+          setQuitSide={setSubQuitSide}
+          quitMinute={subQuitMinute}
+          setQuitMinute={setSubQuitMinute}
         />
 
         {/* Optional Paired Second Game (Return Leg) Toggle */}
@@ -886,6 +1145,12 @@ export function SubmitResultView({
                 aiOcrEnabled={aiOcrEnabled}
                 onProofFileChange={onSecondProofFileChange}
                 onAutoDetectOCR={onAutoDetectOCR2}
+                earlyQuit={sub2EarlyQuit}
+                setEarlyQuit={setSub2EarlyQuit}
+                quitSide={sub2QuitSide}
+                setQuitSide={setSub2QuitSide}
+                quitMinute={sub2QuitMinute}
+                setQuitMinute={setSub2QuitMinute}
               />
             )}
           </div>
@@ -893,7 +1158,12 @@ export function SubmitResultView({
 
         <button
           type="submit"
-          disabled={missingGame1Proof || missingGame2Proof}
+          disabled={
+            missingGame1Proof ||
+            missingGame2Proof ||
+            invalidGame1Quit ||
+            invalidGame2Quit
+          }
           className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-black shadow-lg shadow-emerald-900/30"
         >
           {secondGameActive

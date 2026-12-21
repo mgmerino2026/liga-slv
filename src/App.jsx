@@ -12,6 +12,7 @@ import {
 
 import AboutView from './components/AboutView';
 import AdminControls from './components/AdminControls';
+import AdminEarlyQuitAlert from './components/AdminEarlyQuitAlert';
 import AuthModal from './components/AuthModal';
 import EditMatchModal from './components/EditMatchModal';
 import Flag from './components/Flag';
@@ -43,6 +44,11 @@ import {
   normalizeLeagueFixtures,
 } from './lib/stats';
 import {
+  applyEarlyQuitScore,
+  calculateEarlyQuitPenalty,
+  encodeSubmittedByWithEarlyQuit,
+} from './lib/earlyQuit';
+import {
   autoLinkMemberByEmail,
   claimMemberProfile,
   confirmMatchResult,
@@ -59,6 +65,7 @@ import {
   formatSupabaseError,
   getActiveAuthUser,
   isSupabaseConfigured,
+  markMatchEarlyQuitReviewed,
   restoreLeagueMatches,
   sanitizeProofUrl,
   saveLeagueFixtures,
@@ -316,6 +323,9 @@ export default function App() {
   const [ocrLoading, setOcrLoading] = useState(false);
   const [ocrStatus, setOcrStatus] = useState('');
   const [ocrMeta, setOcrMeta] = useState(null);
+  const [subEarlyQuit, setSubEarlyQuit] = useState(false);
+  const [subQuitSide, setSubQuitSide] = useState('away');
+  const [subQuitMinute, setSubQuitMinute] = useState('45');
 
   // Optional paired Game 2 (return leg) upload state
   const [includeSecondGame, setIncludeSecondGame] = useState(false);
@@ -327,6 +337,9 @@ export default function App() {
   const [ocr2Loading, setOcr2Loading] = useState(false);
   const [ocr2Status, setOcr2Status] = useState('');
   const [ocr2Meta, setOcr2Meta] = useState(null);
+  const [sub2EarlyQuit, setSub2EarlyQuit] = useState(false);
+  const [sub2QuitSide, setSub2QuitSide] = useState('away');
+  const [sub2QuitMinute, setSub2QuitMinute] = useState('45');
 
   // Modals & Auth
   const [proofViewerMatch, setProofViewerMatch] = useState(null);
@@ -2339,7 +2352,7 @@ export default function App() {
     }
   };
 
-  const resetSecondGameState = () => {
+  const resetSecondGameState = (defaultQuitSide = 'away') => {
     setIncludeSecondGame(false);
     setSub2HomeScore(0);
     setSub2AwayScore(0);
@@ -2349,9 +2362,24 @@ export default function App() {
     setOcr2Loading(false);
     setOcr2Status('');
     setOcr2Meta(null);
+    setSub2EarlyQuit(false);
+    setSub2QuitSide(defaultQuitSide);
+    setSub2QuitMinute('45');
   };
 
   const applyFixtureSelection = (fx) => {
+    const defaultQuitSide =
+      currentUser && fx.homeId === currentUser.id
+        ? 'away'
+        : currentUser && fx.awayId === currentUser.id
+          ? 'home'
+          : 'away';
+    const defaultReturnQuitSide =
+      currentUser && fx.homeId === currentUser.id
+        ? 'home'
+        : currentUser && fx.awayId === currentUser.id
+          ? 'away'
+          : 'away';
     setSubHomeId(fx.homeId);
     setSubAwayId(fx.awayId);
     setSubGw(fx.gw);
@@ -2359,7 +2387,10 @@ export default function App() {
     setSubAwayScore(0);
     setOcrStatus('');
     setOcrMeta(null);
-    resetSecondGameState();
+    setSubEarlyQuit(false);
+    setSubQuitSide(defaultQuitSide);
+    setSubQuitMinute('45');
+    resetSecondGameState(defaultReturnQuitSide);
   };
 
   const openSubmitForFixture = (fx) => {
@@ -2783,6 +2814,78 @@ export default function App() {
       }
     }
 
+    let finalHomeScore = Number(subHomeScore);
+    let finalAwayScore = Number(subAwayScore);
+    let game1EarlyQuitMeta = {
+      earlyQuit: false,
+      quitSide: '',
+      quitMinute: null,
+      penaltyGoals: 0,
+      adminReviewStatus: '',
+    };
+    if (subEarlyQuit) {
+      const q1 = calculateEarlyQuitPenalty(subQuitMinute);
+      if (!q1.valid) {
+        showToast(
+          lang === 'es'
+            ? 'Ingresa un minuto válido de abandono (0–90) para el Partido 1.'
+            : 'Please enter a valid quit minute (0–90) for Game 1.'
+        );
+        return;
+      }
+      const adjusted1 = applyEarlyQuitScore(
+        subHomeScore,
+        subAwayScore,
+        subQuitSide,
+        q1.penaltyGoals
+      );
+      finalHomeScore = adjusted1.finalHomeScore;
+      finalAwayScore = adjusted1.finalAwayScore;
+      game1EarlyQuitMeta = {
+        earlyQuit: true,
+        quitSide: subQuitSide === 'home' ? 'home' : 'away',
+        quitMinute: q1.quitMinute,
+        penaltyGoals: q1.penaltyGoals,
+        adminReviewStatus: 'pending',
+      };
+    }
+
+    let final2HomeScore = Number(sub2HomeScore);
+    let final2AwayScore = Number(sub2AwayScore);
+    let game2EarlyQuitMeta = {
+      earlyQuit: false,
+      quitSide: '',
+      quitMinute: null,
+      penaltyGoals: 0,
+      adminReviewStatus: '',
+    };
+    if (submittingSecond && sub2EarlyQuit) {
+      const q2 = calculateEarlyQuitPenalty(sub2QuitMinute);
+      if (!q2.valid) {
+        showToast(
+          lang === 'es'
+            ? 'Ingresa un minuto válido de abandono (0–90) para el Partido 2.'
+            : 'Please enter a valid quit minute (0–90) for Game 2.'
+        );
+        return;
+      }
+      const adjusted2 = applyEarlyQuitScore(
+        sub2HomeScore,
+        sub2AwayScore,
+        sub2QuitSide,
+        q2.penaltyGoals
+      );
+      final2HomeScore = adjusted2.finalHomeScore;
+      final2AwayScore = adjusted2.finalAwayScore;
+      game2EarlyQuitMeta = {
+        earlyQuit: true,
+        quitSide: sub2QuitSide === 'home' ? 'home' : 'away',
+        quitMinute: q2.quitMinute,
+        penaltyGoals: q2.penaltyGoals,
+        adminReviewStatus: 'pending',
+      };
+    }
+
     const uploadMeta = await fetchClientUploadMeta();
     const submittedAt =
       uploadMeta.timestamp || subUploadTimestamp || new Date().toISOString();
@@ -2798,10 +2901,15 @@ export default function App() {
       uploadIp,
       homeId: subHomeId,
       awayId: subAwayId,
-      homeScore: Number(subHomeScore),
-      awayScore: Number(subAwayScore),
-      status: league.twoPartyVerify ? 'pending' : 'approved',
+      homeScore: finalHomeScore,
+      awayScore: finalAwayScore,
+      status: game1EarlyQuitMeta.earlyQuit
+        ? 'pending'
+        : league.twoPartyVerify
+          ? 'pending'
+          : 'approved',
       submittedBy: currentUser?.gamertag || 'Player',
+      ...game1EarlyQuitMeta,
       proofUrl,
       proofLoaded: true,
     };
@@ -2816,10 +2924,15 @@ export default function App() {
           uploadIp,
           homeId: pairedSecondFixture.homeId,
           awayId: pairedSecondFixture.awayId,
-          homeScore: Number(sub2HomeScore),
-          awayScore: Number(sub2AwayScore),
-          status: league.twoPartyVerify ? 'pending' : 'approved',
+          homeScore: final2HomeScore,
+          awayScore: final2AwayScore,
+          status: game2EarlyQuitMeta.earlyQuit
+            ? 'pending'
+            : league.twoPartyVerify
+              ? 'pending'
+              : 'approved',
           submittedBy: currentUser?.gamertag || 'Player',
+          ...game2EarlyQuitMeta,
           proofUrl: proof2Url,
           proofLoaded: true,
         }
@@ -2885,37 +2998,77 @@ export default function App() {
       }
     }
 
+    const anyEarlyQuit = Boolean(
+      game1EarlyQuitMeta.earlyQuit || game2EarlyQuitMeta.earlyQuit
+    );
+    setSubEarlyQuit(false);
+    setSubQuitMinute('45');
     resetSecondGameState();
     setSubFixtureLocked(false);
     showToast(
-      newMatch2
-        ? league.twoPartyVerify
-          ? lang === 'es'
-            ? 'Ambos partidos enviados. Pendientes de confirmación del rival.'
-            : 'Both matches submitted — awaiting opponent confirmation.'
-          : lang === 'es'
-            ? 'Ambos partidos aprobados y tabla actualizada.'
-            : 'Both matches approved & standings updated!'
-        : league.twoPartyVerify
-          ? lang === 'es'
-            ? 'Resultado enviado. Pendiente de confirmación del rival.'
-            : 'Result submitted — awaiting opponent confirmation.'
-          : lang === 'es'
-            ? 'Resultado aprobado y tabla actualizada.'
-            : 'Result approved & standings updated.'
+      anyEarlyQuit
+        ? lang === 'es'
+          ? 'Resultado con abandono temprano enviado. Se activó una alerta para revisión de administradores.'
+          : 'Early-quit result submitted with penalty goals — admin review alert triggered.'
+        : newMatch2
+          ? league.twoPartyVerify
+            ? lang === 'es'
+              ? 'Ambos partidos enviados. Pendientes de confirmación del rival.'
+              : 'Both matches submitted — awaiting opponent confirmation.'
+            : lang === 'es'
+              ? 'Ambos partidos aprobados y tabla actualizada.'
+              : 'Both matches approved & standings updated!'
+          : league.twoPartyVerify
+            ? lang === 'es'
+              ? 'Resultado enviado. Pendiente de confirmación del rival.'
+              : 'Result submitted — awaiting opponent confirmation.'
+            : lang === 'es'
+              ? 'Resultado aprobado y tabla actualizada.'
+              : 'Result approved & standings updated.'
     );
     setActiveTab(submitReturnTab || 'pending');
   };
 
+  const earlyQuitAlertMatches = useMemo(
+    () => matches.filter((mt) => mt.earlyQuit && mt.adminReviewStatus === 'pending'),
+    [matches]
+  );
+
   const handleConfirmMatch = async (matchId, approve) => {
     const previousMatches = matches;
+    const targetMatch = matches.find((mt) => mt.id === matchId);
+    const shouldClearAdminAlert = Boolean(
+      approve &&
+        isAdmin &&
+        targetMatch?.earlyQuit &&
+        targetMatch?.adminReviewStatus === 'pending'
+    );
+    const submittedByEncoded = shouldClearAdminAlert
+      ? encodeSubmittedByWithEarlyQuit(targetMatch.submittedBy, {
+          ...targetMatch,
+          adminReviewStatus: 'reviewed',
+        })
+      : undefined;
+
     setMatches((prev) =>
       approve
-        ? prev.map((mt) => (mt.id === matchId ? { ...mt, status: 'approved' } : mt))
+        ? prev.map((mt) =>
+            mt.id === matchId
+              ? {
+                  ...mt,
+                  status: 'approved',
+                  ...(shouldClearAdminAlert ? { adminReviewStatus: 'reviewed' } : {}),
+                }
+              : mt
+          )
         : prev.filter((mt) => mt.id !== matchId)
     );
 
-    const { error } = await confirmMatchResult(matchId, approve);
+    const { error } = await confirmMatchResult(
+      matchId,
+      approve,
+      submittedByEncoded ? { submittedByEncoded } : {}
+    );
     if (error) {
       setMatches(previousMatches);
       showToast(formatSupabaseError(error, lang));
@@ -2924,12 +3077,39 @@ export default function App() {
 
     showToast(
       approve
-        ? lang === 'es'
-          ? 'Partido aprobado y tabla actualizada.'
-          : 'Match approved & standings updated!'
+        ? shouldClearAdminAlert
+          ? lang === 'es'
+            ? 'Partido aprobado y alerta de abandono temprano marcada como revisada.'
+            : 'Match approved & early-quit admin alert cleared.'
+          : lang === 'es'
+            ? 'Partido aprobado y tabla actualizada.'
+            : 'Match approved & standings updated!'
         : lang === 'es'
           ? 'Partido disputado y devuelto a pendientes.'
           : 'Match disputed & returned to fixtures.'
+    );
+  };
+
+  const handleMarkEarlyQuitReviewed = async (mt) => {
+    if (!isAdmin || !mt?.id) return;
+    const previousMatches = matches;
+    setMatches((prev) =>
+      prev.map((item) =>
+        item.id === mt.id ? { ...item, adminReviewStatus: 'reviewed' } : item
+      )
+    );
+
+    const { error } = await markMatchEarlyQuitReviewed(mt);
+    if (error) {
+      setMatches(previousMatches);
+      showToast(formatSupabaseError(error, lang));
+      return;
+    }
+
+    showToast(
+      lang === 'es'
+        ? 'Revisión de abandono temprano completada.'
+        : 'Early-quit review marked as complete.'
     );
   };
 
@@ -3056,6 +3236,25 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
         <main className="w-full px-3 sm:px-5 md:px-8 py-5 sm:py-6 space-y-6">
+          {/* Admin Early-Quit Review Alert Banner */}
+          {isAdmin && earlyQuitAlertMatches.length > 0 && (
+            <AdminEarlyQuitAlert
+              flaggedMatches={earlyQuitAlertMatches}
+              leagues={leagues}
+              getMember={getMember}
+              lang={lang}
+              isLight={isLight}
+              surfaceBg={surfaceBg}
+              mutedText={mutedText}
+              onViewProof={(mt, list) =>
+                openProofViewer(mt, list || earlyQuitAlertMatches)
+              }
+              onEditMatch={setEditingMatch}
+              onConfirmMatch={handleConfirmMatch}
+              onMarkReviewed={handleMarkEarlyQuitReviewed}
+            />
+          )}
+
           {/* Admin Controls Bar, Manage Leagues Tab & Admin Modals */}
           {isAdmin && (
             <AdminControls
@@ -3813,6 +4012,12 @@ export default function App() {
                 ocrLoading={ocrLoading}
                 ocrStatus={ocrStatus}
                 ocrMeta={ocrMeta}
+                subEarlyQuit={subEarlyQuit}
+                setSubEarlyQuit={setSubEarlyQuit}
+                subQuitSide={subQuitSide}
+                setSubQuitSide={setSubQuitSide}
+                subQuitMinute={subQuitMinute}
+                setSubQuitMinute={setSubQuitMinute}
                 pairedSecondFixture={pairedSecondFixture}
                 includeSecondGame={includeSecondGame}
                 setIncludeSecondGame={setIncludeSecondGame}
@@ -3827,6 +4032,12 @@ export default function App() {
                 ocr2Loading={ocr2Loading}
                 ocr2Status={ocr2Status}
                 ocr2Meta={ocr2Meta}
+                sub2EarlyQuit={sub2EarlyQuit}
+                setSub2EarlyQuit={setSub2EarlyQuit}
+                sub2QuitSide={sub2QuitSide}
+                setSub2QuitSide={setSub2QuitSide}
+                sub2QuitMinute={sub2QuitMinute}
+                setSub2QuitMinute={setSub2QuitMinute}
                 onSelectFixture={applyFixtureSelection}
                 onProofFileChange={handleProofFileChange}
                 onAutoDetectOCR={handleAutoDetectOCR}
@@ -3834,6 +4045,8 @@ export default function App() {
                 onAutoDetectOCR2={handleAutoDetectOCR2}
                 onSubmitMatch={handleSubmitMatch}
                 onBack={() => {
+                  setSubEarlyQuit(false);
+                  setSubQuitMinute('45');
                   resetSecondGameState();
                   setSubFixtureLocked(false);
                   setActiveTab(submitReturnTab || 'pending');

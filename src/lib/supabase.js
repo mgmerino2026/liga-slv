@@ -1,4 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
+import {
+  encodeSubmittedByWithEarlyQuit,
+  parseSubmittedByWithEarlyQuit,
+} from './earlyQuit';
 import { normalizeTimezone } from './timezones';
 
 const rawSupabaseUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
@@ -594,6 +598,9 @@ export function mapMatchFromDb(row) {
   const hasProofColumn =
     Object.prototype.hasOwnProperty.call(row, 'proof_url') ||
     Object.prototype.hasOwnProperty.call(row, 'proofUrl');
+  const parsedSubmit = parseSubmittedByWithEarlyQuit(
+    row.submitted_by ?? row.submittedBy ?? 'Player'
+  );
   return {
     id: String(row.id),
     leagueId: String(row.league_id ?? row.leagueId ?? ''),
@@ -604,7 +611,12 @@ export function mapMatchFromDb(row) {
     homeScore: Math.max(0, Number(row.home_score ?? row.homeScore) || 0),
     awayScore: Math.max(0, Number(row.away_score ?? row.awayScore) || 0),
     status: row.status === 'approved' ? 'approved' : 'pending',
-    submittedBy: String(row.submitted_by ?? row.submittedBy ?? 'Player'),
+    submittedBy: parsedSubmit.submittedBy,
+    earlyQuit: parsedSubmit.earlyQuit,
+    quitSide: parsedSubmit.quitSide,
+    quitMinute: parsedSubmit.quitMinute,
+    penaltyGoals: parsedSubmit.penaltyGoals,
+    adminReviewStatus: parsedSubmit.adminReviewStatus,
     submittedAt: sanitizeIsoTimestamp(row.submitted_at ?? row.submittedAt ?? row.created_at ?? ''),
     uploadIp: sanitizeIpString(row.upload_ip ?? row.uploadIp ?? ''),
     proofUrl: hasProofColumn ? sanitizeProofUrl(row.proof_url ?? row.proofUrl ?? '') : '',
@@ -623,7 +635,7 @@ export function mapMatchToDb(match) {
     home_score: Math.min(99, Math.max(0, Number(match.homeScore) || 0)),
     away_score: Math.min(99, Math.max(0, Number(match.awayScore) || 0)),
     status: match.status === 'approved' ? 'approved' : 'pending',
-    submitted_by: String(match.submittedBy || 'Player'),
+    submitted_by: encodeSubmittedByWithEarlyQuit(match.submittedBy || 'Player', match),
     submitted_at: sanitizeIsoTimestamp(match.submittedAt) || new Date().toISOString(),
     upload_ip: sanitizeIpString(match.uploadIp),
     proof_url: sanitizeProofUrl(match.proofUrl || ''),
@@ -1398,15 +1410,19 @@ export async function submitMatchResult(match) {
   }
 }
 
-export async function confirmMatchResult(matchId, approve) {
+export async function confirmMatchResult(matchId, approve, options = {}) {
   if (!supabase) {
     return { data: null, error: null, skipped: true };
   }
   try {
     if (approve) {
+      const payload = { status: 'approved' };
+      if (options?.submittedByEncoded) {
+        payload.submitted_by = String(options.submittedByEncoded);
+      }
       const { data, error } = await runAdaptiveUpdate(
         'matches',
-        { status: 'approved' },
+        payload,
         'id',
         String(matchId)
       );
@@ -1417,6 +1433,34 @@ export async function confirmMatchResult(matchId, approve) {
       .delete()
       .eq('id', String(matchId));
     return { data: null, error, skipped: false };
+  } catch (error) {
+    return { data: null, error, skipped: false };
+  }
+}
+
+export async function markMatchEarlyQuitReviewed(match) {
+  if (!match?.id) {
+    return { data: null, error: new Error('Missing match id'), skipped: false };
+  }
+  const encoded = encodeSubmittedByWithEarlyQuit(match.submittedBy || 'Player', {
+    ...match,
+    adminReviewStatus: 'reviewed',
+  });
+  if (!supabase) {
+    return {
+      data: { ...match, adminReviewStatus: 'reviewed' },
+      error: null,
+      skipped: true,
+    };
+  }
+  try {
+    const { data, error } = await runAdaptiveUpdate(
+      'matches',
+      { submitted_by: encoded },
+      'id',
+      String(match.id)
+    );
+    return { data: data ? mapMatchFromDb(data) : null, error, skipped: false };
   } catch (error) {
     return { data: null, error, skipped: false };
   }

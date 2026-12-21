@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -754,6 +755,33 @@ export function SubmittedMatchesReview({
                         <span>
                           {lang === 'es' ? 'IP de carga:' : 'Upload IP:'} {mt.uploadIp}
                         </span>
+                      </p>
+                    )}
+                    {mt.earlyQuit && (
+                      <p className="text-[11px] font-bold text-rose-400 flex items-center gap-1.5 flex-wrap pt-0.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {lang === 'es'
+                            ? `Abandono al min ${mt.quitMinute}' (${
+                                mt.quitSide === 'home'
+                                  ? homeMember?.gamertag || mt.homeId
+                                  : awayMember?.gamertag || mt.awayId
+                              }) · +${mt.penaltyGoals} ${
+                                mt.penaltyGoals === 1 ? 'gol' : 'goles'
+                              } de penalización`
+                            : `Early Quit at ${mt.quitMinute}' (${
+                                mt.quitSide === 'home'
+                                  ? homeMember?.gamertag || mt.homeId
+                                  : awayMember?.gamertag || mt.awayId
+                              }) · +${mt.penaltyGoals} penalty ${
+                                mt.penaltyGoals === 1 ? 'goal' : 'goals'
+                              }`}
+                        </span>
+                        {mt.adminReviewStatus === 'pending' && (
+                          <span className="text-amber-400">
+                            · {lang === 'es' ? 'Revisión Admin Pendiente' : 'Admin Review Pending'}
+                          </span>
+                        )}
                       </p>
                     )}
                   </div>
