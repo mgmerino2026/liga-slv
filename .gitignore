@@ -1,0 +1,14 @@
+# Dependencies & build output
+node_modules/
+dist/
+.vercel/
+
+# Local environment & generated runtime config files
+.env
+.env.local
+.env.*.local
+firebase-applet-config.json
+
+# OS & editor files
+.DS_Store
+*.log
