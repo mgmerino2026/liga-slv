@@ -10,6 +10,8 @@ export function StandingsTable({
   leagueTitle = '',
   leagueSeason = '',
   isActiveLeague = true,
+  isHybridPlayoffs = false,
+  playoffQualification = null,
   defaultCollapsed = false,
   onSelectLeague,
   lang,
@@ -26,6 +28,7 @@ export function StandingsTable({
   const winText = isLight ? 'text-emerald-700' : 'text-emerald-400';
   const drawText = isLight ? 'text-amber-700' : 'text-amber-400';
   const lossText = isLight ? 'text-rose-700' : 'text-rose-400';
+  const playInText = isLight ? 'text-sky-700 font-black' : 'text-sky-400 font-black';
 
   const firstPlaceRowBg = isLight
     ? 'bg-amber-50/90 hover:bg-amber-100/80'
@@ -33,19 +36,49 @@ export function StandingsTable({
   const secondPlaceRowBg = isLight
     ? 'bg-slate-200/65 hover:bg-slate-200/90'
     : 'bg-slate-400/[0.11] hover:bg-slate-400/[0.17]';
+  const playInRowBg = isLight
+    ? 'bg-sky-50/65 hover:bg-sky-100/70'
+    : 'bg-sky-500/[0.06] hover:bg-sky-500/[0.12]';
   const standardRowBg = isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/50';
   const rowBorder = isLight ? 'border-slate-100' : 'border-slate-800/60';
 
   const firstPlaceText = isLight ? 'text-amber-700 font-black' : 'text-amber-400 font-black';
   const secondPlaceText = isLight ? 'text-slate-700 font-black' : 'text-slate-200 font-black';
 
-  const getRowTone = (idx) => {
+  const seedByMemberId = React.useMemo(() => {
+    const map = new Map();
+    if (playoffQualification?.seeds) {
+      playoffQualification.seeds.forEach((s) => map.set(String(s.id), s));
+    }
+    return map;
+  }, [playoffQualification]);
+
+  const getRowTone = (idx, rowId) => {
+    if (isHybridPlayoffs && seedByMemberId.size > 0) {
+      const seedInfo = seedByMemberId.get(String(rowId));
+      if (seedInfo?.seed === 1) return firstPlaceRowBg;
+      if (seedInfo?.seed === 2) return secondPlaceRowBg;
+      if (seedInfo && seedInfo.seed >= 3 && seedInfo.seed <= 6) return playInRowBg;
+      return standardRowBg;
+    }
     if (idx === 0) return firstPlaceRowBg;
     if (idx === 1) return secondPlaceRowBg;
+    if (isHybridPlayoffs && idx >= 2 && idx <= 5) return playInRowBg;
     return standardRowBg;
   };
 
-  const getRankLabel = (idx) => {
+  const getRankLabel = (idx, rowId) => {
+    if (isHybridPlayoffs) {
+      const seedInfo = seedByMemberId.size > 0 ? seedByMemberId.get(String(rowId)) : null;
+      const effectiveSeed = seedInfo ? seedInfo.seed : idx + 1;
+      if (effectiveSeed === 1 || effectiveSeed === 2) {
+        return lang === 'es' ? 'Pase Directo a Semifinal (BYE)' : 'Direct Semifinal Bye';
+      }
+      if (effectiveSeed >= 3 && effectiveSeed <= 6) {
+        return lang === 'es' ? 'Zona de Play-In (#3–#6)' : 'Play-In Qualification (#3–#6)';
+      }
+      return '';
+    }
     if (idx === 0) {
       return lang === 'es' ? '1.° Lugar · Premio' : '1st Place · Prize';
     }
@@ -80,21 +113,35 @@ export function StandingsTable({
             </span>
           )}
           {!collapsed && standings.length > 0 && (
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold">
-              <span className={mutedText} aria-hidden="true">·</span>
-              <span className={`inline-flex items-center gap-1 ${firstPlaceText}`}>
-                <Trophy className="w-3 h-3 shrink-0" />
-                <span>{lang === 'es' ? '1.°' : '1st'}</span>
+            isHybridPlayoffs ? (
+              <span className="inline-flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                <span className={mutedText} aria-hidden="true">·</span>
+                <span className={`inline-flex items-center gap-1 ${firstPlaceText}`}>
+                  <Trophy className="w-3 h-3 shrink-0" />
+                  <span>{lang === 'es' ? '#1–#2 Semifinal (BYE)' : '#1–#2 Semifinal Bye'}</span>
+                </span>
+                <span className={mutedText} aria-hidden="true">·</span>
+                <span className={`inline-flex items-center gap-1 ${playInText}`}>
+                  <span>{lang === 'es' ? '#3–#6 Play-In' : '#3–#6 Play-In'}</span>
+                </span>
               </span>
-              <span className={mutedText} aria-hidden="true">&amp;</span>
-              <span className={`inline-flex items-center gap-1 ${secondPlaceText}`}>
-                <Medal className="w-3 h-3 shrink-0" />
-                <span>{lang === 'es' ? '2.°' : '2nd'}</span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold">
+                <span className={mutedText} aria-hidden="true">·</span>
+                <span className={`inline-flex items-center gap-1 ${firstPlaceText}`}>
+                  <Trophy className="w-3 h-3 shrink-0" />
+                  <span>{lang === 'es' ? '1.°' : '1st'}</span>
+                </span>
+                <span className={mutedText} aria-hidden="true">&amp;</span>
+                <span className={`inline-flex items-center gap-1 ${secondPlaceText}`}>
+                  <Medal className="w-3 h-3 shrink-0" />
+                  <span>{lang === 'es' ? '2.°' : '2nd'}</span>
+                </span>
+                <span className={mutedText}>
+                  {lang === 'es' ? 'Premios' : 'Prize Spots'}
+                </span>
               </span>
-              <span className={mutedText}>
-                {lang === 'es' ? 'Premios' : 'Prize Spots'}
-              </span>
-            </span>
+            )
           )}
           {collapsed && standings.length > 0 && (
             <span className={`text-[11px] font-semibold ${mutedText}`}>
@@ -173,7 +220,8 @@ export function StandingsTable({
                 <div>
                   {standings.map((row, idx) => {
                     const matchedTeam = row.team ? findTeamByName(row.team) : null;
-                    const prizeLabel = getRankLabel(idx);
+                    const prizeLabel = getRankLabel(idx, row.id);
+                    const isPlayInSpot = isHybridPlayoffs && idx >= 2 && idx <= 5;
 
                     return (
                       <button
@@ -181,7 +229,8 @@ export function StandingsTable({
                         type="button"
                         onClick={() => onInspectMember(row.id)}
                         className={`w-full text-left px-1.5 py-2.5 min-h-[52px] border-b transition-colors active:scale-[0.995] ${rowBorder} ${getRowTone(
-                          idx
+                          idx,
+                          row.id
                         )}`}
                       >
                         <div className="grid grid-cols-[22px_minmax(0,1fr)_20px_50px_26px_28px] sm:grid-cols-[28px_minmax(0,1fr)_28px_64px_34px_36px] items-center gap-1 sm:gap-2">
@@ -191,7 +240,9 @@ export function StandingsTable({
                                 ? firstPlaceText
                                 : idx === 1
                                   ? secondPlaceText
-                                  : `font-bold ${mutedText}`
+                                  : isPlayInSpot
+                                    ? playInText
+                                    : `font-bold ${mutedText}`
                             }`}
                           >
                             {idx === 0 && (
@@ -381,7 +432,8 @@ export function StandingsTable({
                 ) : (
                   standings.map((row, idx) => {
                     const matchedTeam = row.team ? findTeamByName(row.team) : null;
-                    const prizeLabel = getRankLabel(idx);
+                    const prizeLabel = getRankLabel(idx, row.id);
+                    const isPlayInSpot = isHybridPlayoffs && idx >= 2 && idx <= 5;
 
                     return (
                       <tr
@@ -399,7 +451,8 @@ export function StandingsTable({
                               : 'Double-click to inspect player stats'
                         }
                         className={`border-b transition-colors cursor-pointer ${rowBorder} ${getRowTone(
-                          idx
+                          idx,
+                          row.id
                         )}`}
                       >
                         <td
@@ -408,7 +461,9 @@ export function StandingsTable({
                               ? firstPlaceText
                               : idx === 1
                                 ? secondPlaceText
-                                : 'font-bold text-slate-400'
+                                : isPlayInSpot
+                                  ? playInText
+                                  : 'font-bold text-slate-400'
                           }`}
                         >
                           <span className="inline-flex items-center gap-1">

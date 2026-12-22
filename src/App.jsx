@@ -37,11 +37,14 @@ import {
 } from './data/seed';
 import {
   compareMatchesBySubmittedDesc,
+  computeLeaguePlayoffBracket,
   computeLeagueStandings,
   computeTournamentBracket,
   computeTrophyCaseData,
   formatLeagueFormatSummary,
+  formatPlayoffRoundBadge,
   generateLeagueFixtures,
+  isPlayoffMatchGw,
   normalizeLeagueFixtures,
 } from './lib/stats';
 import {
@@ -62,6 +65,7 @@ import {
   confirmMatchResult,
   createCustomAward,
   createMemberProfile,
+  DEFAULT_PLAYOFF_CONFIG,
   deleteCustomAward,
   deleteFixturesByIds,
   deleteMatchesByIds,
@@ -1417,7 +1421,9 @@ export default function App() {
     const bracketChampId =
       targetLeague.format === 'bracket'
         ? computeTournamentBracket(targetLeague, matches, fixtures, members)?.championId || ''
-        : '';
+        : targetLeague.format === 'league_playoffs' && targetLeague.playoffConfig?.started
+          ? computeLeaguePlayoffBracket(targetLeague, matches, fixtures, members)?.championId || ''
+          : '';
     const resolvedChampionId =
       String(championIdOverride || '').trim() || bracketChampId || table[0]?.id || '';
     const updatedLeague = {
@@ -1534,13 +1540,212 @@ export default function App() {
     return true;
   };
 
-  const activeBracket = useMemo(
-    () =>
-      league?.format === 'bracket'
-        ? computeTournamentBracket(league, matches, normalizedLeagueFixtures, members)
-        : null,
-    [league, matches, normalizedLeagueFixtures, members]
-  );
+  const handleStartPlayoffs = async (targetLeagueOrId = league) => {
+    const targetLeague =
+      typeof targetLeagueOrId === 'string'
+        ? leagues.find((lg) => lg.id === targetLeagueOrId) || league
+        : targetLeagueOrId || league;
+    if (!isAdmin || !targetLeague || targetLeague.format !== 'league_playoffs') return false;
+
+    const previewBracket = computeLeaguePlayoffBracket(
+      targetLeague,
+      matches,
+      fixtures,
+      members
+    );
+    const seedIds = (previewBracket?.qualification?.seeds || [])
+      .slice(0, 6)
+      .map((s) => String(s.id));
+
+    if (seedIds.length < 4) {
+      showToast(
+        lang === 'es'
+          ? 'Se necesitan al menos 4 jugadores elegibles en la tabla para iniciar Playoffs.'
+          : 'At least 4 eligible players in the standings are required to start Playoffs.'
+      );
+      return false;
+    }
+
+    const baseCfg = {
+      ...DEFAULT_PLAYOFF_CONFIG,
+      ...targetLeague.playoffConfig,
+    };
+    const updatedLeague = {
+      ...targetLeague,
+      playoffConfig: {
+        ...baseCfg,
+        started: true,
+        lockedSeeds: seedIds,
+        startedAt: new Date().toISOString(),
+      },
+    };
+
+    const previousLeagues = leagues;
+    setLeagues((prev) =>
+      prev.map((lg) => (lg.id === targetLeague.id ? updatedLeague : lg))
+    );
+
+    const { data, error } = await saveLeagueSettings(updatedLeague);
+    if (error) {
+      setLeagues(previousLeagues);
+      showToast(formatSupabaseError(error, lang));
+      return false;
+    }
+
+    const finalLeague = data ? { ...updatedLeague, ...data } : updatedLeague;
+    if (data) {
+      setLeagues((prev) =>
+        prev.map((lg) => (lg.id === targetLeague.id ? finalLeague : lg))
+      );
+    }
+
+    const { generatedCount } = await handleGenerateFixtures(finalLeague, {
+      silentIfNone: true,
+    });
+    showToast(
+      lang === 'es'
+        ? `¡Playoffs iniciados! Top ${seedIds.length} bloqueado (#1 y #2 pasan directo a Semifinales)${generatedCount > 0 ? ` · ${generatedCount} partidos de Play-In creados` : ''}.`
+        : `Playoffs started! Top ${seedIds.length} locked (#1 & #2 earn Semifinal Byes)${generatedCount > 0 ? ` · ${generatedCount} Play-In fixtures generated` : ''}.`
+    );
+    return true;
+  };
+
+  const handleUnlockPlayoffs = async (targetLeagueOrId = league) => {
+    const targetLeague =
+      typeof targetLeagueOrId === 'string'
+        ? leagues.find((lg) => lg.id === targetLeagueOrId) || league
+        : targetLeagueOrId || league;
+    if (!isAdmin || !targetLeague || targetLeague.format !== 'league_playoffs') return false;
+
+    const hasPlayoffMatches = matches.some(
+      (mt) => mt.leagueId === targetLeague.id && isPlayoffMatchGw(mt.gw)
+    );
+    if (hasPlayoffMatches) {
+      showToast(
+        lang === 'es'
+          ? 'No se puede volver a fase regular porque ya existen partidos de Playoffs registrados.'
+          : 'Cannot unlock League Phase because playoff matches have already been played.'
+      );
+      return false;
+    }
+
+    const playoffFixtureIds = fixtures
+      .filter((fx) => fx.leagueId === targetLeague.id && isPlayoffMatchGw(fx.gw))
+      .map((fx) => fx.id);
+
+    if (playoffFixtureIds.length > 0) {
+      const { error: delErr } = await deleteFixturesByIds(playoffFixtureIds);
+      if (delErr) {
+        showToast(formatSupabaseError(delErr, lang));
+        return false;
+      }
+      const delSet = new Set(playoffFixtureIds);
+      fixturesRef.current = (fixturesRef.current || []).filter((fx) => !delSet.has(fx.id));
+      setFixtures((prev) => prev.filter((fx) => !delSet.has(fx.id)));
+    }
+
+    const baseCfg = {
+      ...DEFAULT_PLAYOFF_CONFIG,
+      ...targetLeague.playoffConfig,
+    };
+    const updatedLeague = {
+      ...targetLeague,
+      playoffConfig: {
+        ...baseCfg,
+        started: false,
+        lockedSeeds: [],
+        startedAt: '',
+      },
+    };
+
+    const previousLeagues = leagues;
+    setLeagues((prev) =>
+      prev.map((lg) => (lg.id === targetLeague.id ? updatedLeague : lg))
+    );
+
+    const { data, error } = await saveLeagueSettings(updatedLeague);
+    if (error) {
+      setLeagues(previousLeagues);
+      showToast(formatSupabaseError(error, lang));
+      return false;
+    }
+    if (data) {
+      setLeagues((prev) =>
+        prev.map((lg) => (lg.id === targetLeague.id ? { ...updatedLeague, ...data } : lg))
+      );
+    }
+
+    showToast(
+      lang === 'es'
+        ? 'Llave desbloqueada: de vuelta a la Fase Regular (vista proyectada).'
+        : 'Playoffs unlocked — returned to Regular Season live preview.'
+    );
+    return true;
+  };
+
+  const handleTogglePlayoffSeedingMode = async (targetLeagueOrId = league, nextMode) => {
+    const targetLeague =
+      typeof targetLeagueOrId === 'string'
+        ? leagues.find((lg) => lg.id === targetLeagueOrId) || league
+        : targetLeagueOrId || league;
+    if (!isAdmin || !targetLeague || targetLeague.format !== 'league_playoffs') return false;
+
+    const normalizedMode = nextMode === 'reseed' ? 'reseed' : 'fixed';
+    const baseCfg = {
+      ...DEFAULT_PLAYOFF_CONFIG,
+      ...targetLeague.playoffConfig,
+    };
+    if (baseCfg.seedingMode === normalizedMode) return true;
+
+    const updatedLeague = {
+      ...targetLeague,
+      playoffConfig: {
+        ...baseCfg,
+        seedingMode: normalizedMode,
+      },
+    };
+
+    const previousLeagues = leagues;
+    setLeagues((prev) =>
+      prev.map((lg) => (lg.id === targetLeague.id ? updatedLeague : lg))
+    );
+
+    const { data, error } = await saveLeagueSettings(updatedLeague);
+    if (error) {
+      setLeagues(previousLeagues);
+      showToast(formatSupabaseError(error, lang));
+      return false;
+    }
+    if (data) {
+      setLeagues((prev) =>
+        prev.map((lg) => (lg.id === targetLeague.id ? { ...updatedLeague, ...data } : lg))
+      );
+    }
+
+    showToast(
+      normalizedMode === 'reseed'
+        ? lang === 'es'
+          ? 'Semifinales configuradas en modo Re-Siembrado (#1 vs peor sembrado restante).'
+          : 'Semifinals switched to Re-Seeded (#1 faces lowest remaining seed).'
+        : lang === 'es'
+          ? 'Semifinales configuradas en modo Llave Fija (#1 vs Ganador #4/#5, #2 vs Ganador #3/#6).'
+          : 'Semifinals switched to Fixed Bracket (#1 vs #4/#5 winner, #2 vs #3/#6 winner).'
+    );
+    return true;
+  };
+
+  const activeBracket = useMemo(() => {
+    if (!league) return null;
+    if (league.format === 'bracket') {
+      return computeTournamentBracket(league, matches, normalizedLeagueFixtures, members);
+    }
+    if (league.format === 'league_playoffs') {
+      return computeLeaguePlayoffBracket(league, matches, normalizedLeagueFixtures, members);
+    }
+    return null;
+  }, [league, matches, normalizedLeagueFixtures, members]);
+
+  const playoffAutoGenSigRef = useRef('');
 
   const userMemberLeagues = useMemo(() => {
     if (!currentUser) return [];
@@ -1572,6 +1777,9 @@ export default function App() {
 
   const missingFixtureCount = useMemo(() => {
     if (!league || league.status === 'completed' || league.format === 'bracket') {
+      return 0;
+    }
+    if (league.format === 'league_playoffs' && league.playoffConfig?.started) {
       return 0;
     }
     if ((league.memberIds?.length || 0) < 2) return 0;
@@ -1629,15 +1837,27 @@ export default function App() {
           members
         );
 
+        const isPlayoffMode =
+          targetLeague.format === 'bracket' ||
+          (targetLeague.format === 'league_playoffs' && targetLeague.playoffConfig?.started);
+
         if (newFixtures.length === 0) {
           if (!silentIfNone) {
-            if (targetLeague.format === 'bracket') {
-              const br = computeTournamentBracket(
-                targetLeague,
-                currentMatches,
-                cleanExistingFixtures,
-                members
-              );
+            if (isPlayoffMode) {
+              const br =
+                targetLeague.format === 'league_playoffs'
+                  ? computeLeaguePlayoffBracket(
+                      targetLeague,
+                      currentMatches,
+                      cleanExistingFixtures,
+                      members
+                    )
+                  : computeTournamentBracket(
+                      targetLeague,
+                      currentMatches,
+                      cleanExistingFixtures,
+                      members
+                    );
               showToast(
                 br?.championId
                   ? lang === 'es'
@@ -1680,10 +1900,10 @@ export default function App() {
               ? lang === 'es'
                 ? `Plantilla sincronizada: se generaron ${addedCount} nuevos partidos pendientes.`
                 : `Roster synced: generated ${addedCount} new pending games!`
-              : targetLeague.format === 'bracket'
+              : isPlayoffMode
                 ? lang === 'es'
-                  ? `Se generaron ${addedCount} partidos de llaves para ${targetLeague.name}.`
-                  : `Generated ${addedCount} bracket fixtures for ${targetLeague.name}!`
+                  ? `Se generaron ${addedCount} partidos de llaves de Playoffs para ${targetLeague.name}.`
+                  : `Generated ${addedCount} Playoff bracket fixtures for ${targetLeague.name}!`
                 : lang === 'es'
                   ? `Se generaron ${addedCount} partidos para ${targetLeague.name}.`
                   : `Generated ${addedCount} fixtures for ${targetLeague.name}!`
@@ -2290,7 +2510,8 @@ export default function App() {
       !isAdmin ||
       !league ||
       league.status === 'completed' ||
-      league.format === 'bracket'
+      league.format === 'bracket' ||
+      (league.format === 'league_playoffs' && league.playoffConfig?.started)
     ) {
       return;
     }
@@ -2353,6 +2574,28 @@ export default function App() {
       }
     }
   }, [initialDataReady, isAdmin, league, fixtures, matches, missingFixtureCount]);
+
+  // Automatically create unlocked Semifinal / Grand Final playoff fixtures as ties finish
+  useEffect(() => {
+    if (
+      !initialDataReady ||
+      !isAdmin ||
+      !league ||
+      league.status === 'completed' ||
+      !activeBracket?.isHybridPlayoffs ||
+      activeBracket.isProjected ||
+      !(activeBracket.readyFixturesToGenerate > 0)
+    ) {
+      return;
+    }
+
+    const sig = `${league.id}|${activeBracket.seedingMode}|${activeBracket.readyFixturesToGenerate}|${(activeBracket.missingFixtures || [])
+      .map((fx) => `${fx.gw}:${fx.homeId}-${fx.awayId}`)
+      .join(',')}`;
+    if (playoffAutoGenSigRef.current === sig) return;
+    playoffAutoGenSigRef.current = sig;
+    handleGenerateFixtures(league, { silentIfNone: true });
+  }, [initialDataReady, isAdmin, league, activeBracket]);
 
   const handleCleanupDuplicateFixtures = async (targetLeagueOrId = league) => {
     if (cleaningDuplicates) return;
@@ -3630,9 +3873,11 @@ export default function App() {
                               {getMember(myNextFixture.awayId)?.gamertag}
                             </p>
                             <p className={`text-[11px] ${mutedText}`}>
-                              {lang === 'es'
-                                ? `Jornada ${myNextFixture.gw}`
-                                : `Matchday ${myNextFixture.gw}`}{' '}
+                              {isPlayoffMatchGw(myNextFixture.gw)
+                                ? formatPlayoffRoundBadge(myNextFixture.gw, lang)
+                                : lang === 'es'
+                                  ? `Jornada ${myNextFixture.gw}`
+                                  : `Matchday ${myNextFixture.gw}`}{' '}
                               •{' '}
                               {myNextFixture.scheduledAt
                                 ? formatDateTimeInTimezone(
@@ -3699,8 +3944,9 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Interactive Knockout Bracket Tree (for Tournament Bracket leagues) */}
-              {league.format === 'bracket' && (
+              {/* Interactive Bracket Tree (Above Standings for pure Bracket OR once League + Playoffs has started) */}
+              {(league.format === 'bracket' ||
+                (league.format === 'league_playoffs' && league.playoffConfig?.started)) && (
                 <TournamentBracketView
                   league={league}
                   bracket={activeBracket}
@@ -3719,6 +3965,9 @@ export default function App() {
                   onOpenSchedule={handleOpenScheduleFixture}
                   onGenerateFixtures={handleGenerateFixtures}
                   onCompleteLeague={handleCompleteLeagueSeason}
+                  onStartPlayoffs={handleStartPlayoffs}
+                  onUnlockPlayoffs={handleUnlockPlayoffs}
+                  onTogglePlayoffSeedingMode={handleTogglePlayoffSeedingMode}
                 />
               )}
 
@@ -3730,6 +3979,8 @@ export default function App() {
                   leagueTitle={entry.league.name}
                   leagueSeason={entry.league.season}
                   isActiveLeague
+                  isHybridPlayoffs={entry.league.format === 'league_playoffs'}
+                  playoffQualification={activeBracket?.qualification || null}
                   lang={lang}
                   isLight={isLight}
                   surfaceBg={surfaceBg}
@@ -3740,6 +3991,32 @@ export default function App() {
                   }}
                 />
               ))}
+
+              {/* Live Projected Playoff Picture (Shown below Standings during League + Playoffs Regular Season) */}
+              {league.format === 'league_playoffs' && !league.playoffConfig?.started && (
+                <TournamentBracketView
+                  league={league}
+                  bracket={activeBracket}
+                  members={members}
+                  currentUser={currentUser}
+                  isAdmin={isAdmin}
+                  lang={lang}
+                  isLight={isLight}
+                  surfaceBg={surfaceBg}
+                  mutedText={mutedText}
+                  onSelectMember={(memberId) => {
+                    setInspectMemberId(memberId);
+                    setStatsTab('ratings');
+                  }}
+                  onSubmitFixture={openSubmitForFixture}
+                  onOpenSchedule={handleOpenScheduleFixture}
+                  onGenerateFixtures={handleGenerateFixtures}
+                  onCompleteLeague={handleCompleteLeagueSeason}
+                  onStartPlayoffs={handleStartPlayoffs}
+                  onUnlockPlayoffs={handleUnlockPlayoffs}
+                  onTogglePlayoffSeedingMode={handleTogglePlayoffSeedingMode}
+                />
+              )}
 
               {/* Submitted Matches & Proof / Media Review (Collapsible) */}
               <SubmittedMatchesReview
@@ -3980,7 +4257,12 @@ export default function App() {
                             </p>
                             <p className={`text-[11px] flex items-center gap-1.5 flex-wrap ${mutedText}`}>
                               <span>
-                                {lang === 'es' ? `Jornada ${fx.gw}` : `Matchday ${fx.gw}`} •{' '}
+                                {isPlayoffMatchGw(fx.gw)
+                                  ? formatPlayoffRoundBadge(fx.gw, lang)
+                                  : lang === 'es'
+                                    ? `Jornada ${fx.gw}`
+                                    : `Matchday ${fx.gw}`}{' '}
+                                •{' '}
                                 {fx.scheduledAt
                                   ? formatDateTimeInTimezone(
                                       fx.scheduledAt,

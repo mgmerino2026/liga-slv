@@ -26,6 +26,8 @@ import Flag from './Flag';
 import {
   compareMatchesBySubmittedAsc,
   compareMatchesBySubmittedDesc,
+  formatPlayoffRoundBadge,
+  isPlayoffMatchGw,
 } from '../lib/stats';
 import { detectLocalTimezone, formatDateTimeInTimezone } from '../lib/timezones';
 
@@ -819,7 +821,11 @@ export function SubmittedMatchesReview({
 
                     <p className={`text-[11px] flex items-center gap-1.5 flex-wrap ${mutedText}`}>
                       <span>
-                        {lang === 'es' ? `Jornada ${mt.gw}` : `Matchday ${mt.gw}`}
+                        {isPlayoffMatchGw(mt.gw)
+                          ? formatPlayoffRoundBadge(mt.gw, lang)
+                          : lang === 'es'
+                            ? `Jornada ${mt.gw}`
+                            : `Matchday ${mt.gw}`}
                       </span>
                       <span>•</span>
                       <span>

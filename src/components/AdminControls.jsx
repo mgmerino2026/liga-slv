@@ -65,9 +65,15 @@ function LeagueFormatSelector({
   format,
   matchLegs,
   finalLegs,
+  playoffSeedingMode = 'fixed',
+  playoffLegs = 'home_away',
+  playoffEnforceMinGames = true,
   onChangeFormat,
   onChangeMatchLegs,
   onChangeFinalLegs,
+  onChangePlayoffSeedingMode,
+  onChangePlayoffLegs,
+  onChangePlayoffEnforceMinGames,
   lang,
   isLight,
   mutedText,
@@ -81,6 +87,10 @@ function LeagueFormatSelector({
           : 'border-slate-800 bg-slate-900/70 hover:border-slate-700'
     }`;
 
+  const isBracket = format === 'bracket';
+  const isLeaguePlayoffs = format === 'league_playoffs';
+  const isRoundRobin = !isBracket && !isLeaguePlayoffs;
+
   return (
     <div
       className={`p-3.5 rounded-xl border space-y-3 ${
@@ -92,59 +102,83 @@ function LeagueFormatSelector({
         <label className={`block text-[11px] font-black uppercase tracking-wider mb-1.5 ${mutedText}`}>
           {lang === 'es' ? 'Formato de Competencia' : 'Competition Format'}
         </label>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <button
             type="button"
             onClick={() => onChangeFormat('round_robin')}
-            className={cardClass(format !== 'bracket')}
+            className={cardClass(isRoundRobin)}
           >
             <div className="flex items-center gap-2 font-black text-xs">
               <Table2
                 className={`w-4 h-4 shrink-0 ${
-                  format !== 'bracket' ? 'text-emerald-400' : mutedText
+                  isRoundRobin ? 'text-emerald-400' : mutedText
                 }`}
               />
-              <span>{lang === 'es' ? 'Liga (Todos contra Todos)' : 'Round Robin League'}</span>
+              <span>{lang === 'es' ? 'Solo Liga' : 'Round Robin'}</span>
             </div>
             <p className={`text-[10px] mt-1 leading-snug ${mutedText}`}>
               {lang === 'es'
-                ? 'Todos juegan contra todos sumando puntos en la tabla.'
-                : 'Everyone plays everyone for points on the standings table.'}
+                ? 'Todos contra todos; campeón por puntos en la tabla.'
+                : 'Everyone plays everyone; champion decided by table points.'}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onChangeFormat('league_playoffs')}
+            className={cardClass(isLeaguePlayoffs)}
+          >
+            <div className="flex items-center gap-2 font-black text-xs">
+              <Trophy
+                className={`w-4 h-4 shrink-0 ${
+                  isLeaguePlayoffs ? 'text-amber-400' : mutedText
+                }`}
+              />
+              <span>{lang === 'es' ? 'Liga + Playoffs' : 'League + Playoffs'}</span>
+            </div>
+            <p className={`text-[10px] mt-1 leading-snug ${mutedText}`}>
+              {lang === 'es'
+                ? 'Tabla de liga → Top 6 a llaves (#1 y #2 Bye, #3–#6 Play-In).'
+                : 'League table → Top 6 bracket (#1 & #2 Bye, #3–#6 Play-In).'}
             </p>
           </button>
 
           <button
             type="button"
             onClick={() => onChangeFormat('bracket')}
-            className={cardClass(format === 'bracket')}
+            className={cardClass(isBracket)}
           >
             <div className="flex items-center gap-2 font-black text-xs">
               <GitBranch
                 className={`w-4 h-4 shrink-0 ${
-                  format === 'bracket' ? 'text-emerald-400' : mutedText
+                  isBracket ? 'text-emerald-400' : mutedText
                 }`}
               />
-              <span>{lang === 'es' ? 'Torneo de Llaves' : 'Tournament Bracket'}</span>
+              <span>{lang === 'es' ? 'Solo Llaves' : 'Knockout Bracket'}</span>
             </div>
             <p className={`text-[10px] mt-1 leading-snug ${mutedText}`}>
               {lang === 'es'
-                ? 'Eliminación directa con llaves y avance automático.'
-                : 'Knockout elimination tree with automatic round progression.'}
+                ? 'Eliminación directa desde el inicio con avance automático.'
+                : 'Direct knockout elimination tree from round one.'}
             </p>
           </button>
         </div>
       </div>
 
-      {/* 2. Match Legs (1-Way vs Home & Away) */}
+      {/* 2. Regular Season / Knockout Match Legs */}
       <div>
         <label className={`block text-[11px] font-black uppercase tracking-wider mb-1.5 ${mutedText}`}>
-          {format === 'bracket'
+          {isBracket
             ? lang === 'es'
               ? 'Partidos por Ronda (Eliminatorias)'
               : 'Knockout Rounds Format'
-            : lang === 'es'
-              ? 'Formato de Partidos'
-              : 'Match Schedule Format'}
+            : isLeaguePlayoffs
+              ? lang === 'es'
+                ? 'Fase de Liga (Todos contra Todos)'
+                : 'Regular Season League Format'
+              : lang === 'es'
+                ? 'Formato de Partidos'
+                : 'Match Schedule Format'}
         </label>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <button
@@ -157,7 +191,7 @@ function LeagueFormatSelector({
               <span>{lang === 'es' ? '1 Partido (Solo Ida)' : '1-Way (Single Game)'}</span>
             </div>
             <p className={`text-[10px] mt-0.5 ${mutedText}`}>
-              {format === 'bracket'
+              {isBracket
                 ? lang === 'es'
                   ? 'Eliminación a partido único en cada ronda.'
                   : 'Single-elimination match per round.'
@@ -181,7 +215,7 @@ function LeagueFormatSelector({
               <span>{lang === 'es' ? 'Ida y Vuelta (2 Partidos)' : 'Home & Away (2 Legs)'}</span>
             </div>
             <p className={`text-[10px] mt-0.5 ${mutedText}`}>
-              {format === 'bracket'
+              {isBracket
                 ? lang === 'es'
                   ? 'Cruces a ida y vuelta por marcador global.'
                   : 'Two-legged ties decided on aggregate score.'
@@ -193,8 +227,104 @@ function LeagueFormatSelector({
         </div>
       </div>
 
-      {/* 3. Final Format (only when Tournament Bracket is selected) */}
-      {format === 'bracket' && (
+      {/* 2B. Top-6 Playoff Bracket Rules (only when League + Playoffs is selected) */}
+      {isLeaguePlayoffs && (
+        <div className="pt-2.5 border-t border-slate-800/40 space-y-3">
+          <div>
+            <label className={`block text-[11px] font-black uppercase tracking-wider mb-1.5 flex items-center gap-1.5 ${mutedText}`}>
+              <GitBranch className="w-3.5 h-3.5 text-amber-400" />
+              {lang === 'es'
+                ? 'Cruces de Semifinales (Top 6 · #1 y #2 Bye)'
+                : 'Semifinal Seeding Rule (Top 6 · #1 & #2 Bye)'}
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onChangePlayoffSeedingMode?.('fixed')}
+                className={cardClass(playoffSeedingMode !== 'reseed')}
+              >
+                <div className="font-bold text-xs">
+                  {lang === 'es' ? 'Semifinales Fijas (Por Defecto)' : 'Fixed Semifinals (Default)'}
+                </div>
+                <p className={`text-[10px] mt-0.5 leading-snug ${mutedText}`}>
+                  {lang === 'es'
+                    ? '#1 vs Ganador (#4 vs #5) · #2 vs Ganador (#3 vs #6).'
+                    : '#1 vs Winner (#4 vs #5) · #2 vs Winner (#3 vs #6).'}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onChangePlayoffSeedingMode?.('reseed')}
+                className={cardClass(playoffSeedingMode === 'reseed')}
+              >
+                <div className="font-bold text-xs">
+                  {lang === 'es' ? 'Semifinales Re-Sembradas' : 'Re-Seeded Semifinals'}
+                </div>
+                <p className={`text-[10px] mt-0.5 leading-snug ${mutedText}`}>
+                  {lang === 'es'
+                    ? '#1 enfrenta al peor clasificado restante; #2 al mejor restante.'
+                    : '#1 always plays the lowest remaining seed; #2 plays the highest.'}
+                </p>
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className={`block text-[11px] font-black uppercase tracking-wider mb-1.5 ${mutedText}`}>
+              {lang === 'es' ? 'Partidos en Play-In y Semifinales' : 'Play-In & Semifinals Format'}
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onChangePlayoffLegs?.('home_away')}
+                className={cardClass(playoffLegs !== 'single')}
+              >
+                <div className="font-bold text-xs">
+                  {lang === 'es' ? 'Ida y Vuelta (Global)' : 'Home & Away (Aggregate)'}
+                </div>
+                <p className={`text-[10px] mt-0.5 ${mutedText}`}>
+                  {lang === 'es'
+                    ? 'Mejor clasificado cierra de local (regla oficial).'
+                    : 'Higher seed hosts the 2nd leg (Official Rules).'}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onChangePlayoffLegs?.('single')}
+                className={cardClass(playoffLegs === 'single')}
+              >
+                <div className="font-bold text-xs">
+                  {lang === 'es' ? 'Partido Único' : 'Single-Game Knockout'}
+                </div>
+                <p className={`text-[10px] mt-0.5 ${mutedText}`}>
+                  {lang === 'es'
+                    ? 'Eliminatoria directa a 1 solo partido por llave.'
+                    : 'One winner-takes-all game per playoff tie.'}
+                </p>
+              </button>
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 cursor-pointer text-[11px] font-semibold">
+            <input
+              type="checkbox"
+              checked={playoffEnforceMinGames !== false}
+              onChange={(e) => onChangePlayoffEnforceMinGames?.(e.target.checked)}
+              className="rounded accent-emerald-500"
+            />
+            <span>
+              {lang === 'es'
+                ? 'Exigir >50% de partidos de liga jugados para clasificar a Playoffs (Regla Oficial)'
+                : 'Require >50% of league matches played to qualify for Playoffs (Official Rule)'}
+            </span>
+          </label>
+        </div>
+      )}
+
+      {/* 3. Final Format (when Tournament Bracket or League + Playoffs is selected) */}
+      {(isBracket || isLeaguePlayoffs) && (
         <div className="pt-2 border-t border-slate-800/40">
           <label className={`block text-[11px] font-black uppercase tracking-wider mb-1.5 flex items-center gap-1.5 ${mutedText}`}>
             <Trophy className="w-3.5 h-3.5 text-amber-400" />
@@ -299,6 +429,9 @@ export function AdminControls({
   const [newLeagueFormat, setNewLeagueFormat] = useState('round_robin');
   const [newLeagueMatchLegs, setNewLeagueMatchLegs] = useState('single');
   const [newLeagueFinalLegs, setNewLeagueFinalLegs] = useState('single');
+  const [newLeaguePlayoffSeeding, setNewLeaguePlayoffSeeding] = useState('fixed');
+  const [newLeaguePlayoffLegs, setNewLeaguePlayoffLegs] = useState('home_away');
+  const [newLeaguePlayoffMinGames, setNewLeaguePlayoffMinGames] = useState(true);
   const [newLeagueNoShow, setNewLeagueNoShow] = useState(true);
   const [newLeagueTwoParty, setNewLeagueTwoParty] = useState(true);
   const [newLeagueAiOcr, setNewLeagueAiOcr] = useState(true);
@@ -695,9 +828,23 @@ export function AdminControls({
       startDate: newLeagueStartDate || '',
       endDate: newLeagueEndDate || '',
       maxClubs: maxClubsNum,
-      format: newLeagueFormat === 'bracket' ? 'bracket' : 'round_robin',
+      format:
+        newLeagueFormat === 'bracket'
+          ? 'bracket'
+          : newLeagueFormat === 'league_playoffs'
+            ? 'league_playoffs'
+            : 'round_robin',
       matchLegs: newLeagueMatchLegs === 'home_away' ? 'home_away' : 'single',
       finalLegs: newLeagueFinalLegs === 'home_away' ? 'home_away' : 'single',
+      playoffConfig: {
+        qualifiers: 6,
+        seedingMode: newLeaguePlayoffSeeding === 'reseed' ? 'reseed' : 'fixed',
+        playoffLegs: newLeaguePlayoffLegs === 'single' ? 'single' : 'home_away',
+        started: false,
+        lockedSeeds: [],
+        enforceMinGames: newLeaguePlayoffMinGames,
+        startedAt: '',
+      },
       noShowPenalty: newLeagueNoShow,
       twoPartyVerify: newLeagueTwoParty,
       aiScoreOcr: newLeagueAiOcr,
@@ -723,6 +870,9 @@ export function AdminControls({
     setNewLeagueFormat('round_robin');
     setNewLeagueMatchLegs('single');
     setNewLeagueFinalLegs('single');
+    setNewLeaguePlayoffSeeding('fixed');
+    setNewLeaguePlayoffLegs('home_away');
+    setNewLeaguePlayoffMinGames(true);
     setNewLeagueAiOcr(true);
     setNewLeagueMemberIds([]);
     setCreateLocationFilter('all');
@@ -1980,6 +2130,9 @@ export function AdminControls({
                 format={activeDraft.format || 'round_robin'}
                 matchLegs={activeDraft.matchLegs || 'single'}
                 finalLegs={activeDraft.finalLegs || 'single'}
+                playoffSeedingMode={activeDraft.playoffConfig?.seedingMode || 'fixed'}
+                playoffLegs={activeDraft.playoffConfig?.playoffLegs || 'home_away'}
+                playoffEnforceMinGames={activeDraft.playoffConfig?.enforceMinGames !== false}
                 onChangeFormat={(val) =>
                   setSettingsDraft((prev) => ({ ...(prev || activeDraft), format: val }))
                 }
@@ -1988,6 +2141,33 @@ export function AdminControls({
                 }
                 onChangeFinalLegs={(val) =>
                   setSettingsDraft((prev) => ({ ...(prev || activeDraft), finalLegs: val }))
+                }
+                onChangePlayoffSeedingMode={(val) =>
+                  setSettingsDraft((prev) => ({
+                    ...(prev || activeDraft),
+                    playoffConfig: {
+                      ...(prev || activeDraft).playoffConfig,
+                      seedingMode: val,
+                    },
+                  }))
+                }
+                onChangePlayoffLegs={(val) =>
+                  setSettingsDraft((prev) => ({
+                    ...(prev || activeDraft),
+                    playoffConfig: {
+                      ...(prev || activeDraft).playoffConfig,
+                      playoffLegs: val,
+                    },
+                  }))
+                }
+                onChangePlayoffEnforceMinGames={(val) =>
+                  setSettingsDraft((prev) => ({
+                    ...(prev || activeDraft),
+                    playoffConfig: {
+                      ...(prev || activeDraft).playoffConfig,
+                      enforceMinGames: val,
+                    },
+                  }))
                 }
                 lang={lang}
                 isLight={isLight}
@@ -2296,9 +2476,15 @@ export function AdminControls({
                   format={newLeagueFormat}
                   matchLegs={newLeagueMatchLegs}
                   finalLegs={newLeagueFinalLegs}
+                  playoffSeedingMode={newLeaguePlayoffSeeding}
+                  playoffLegs={newLeaguePlayoffLegs}
+                  playoffEnforceMinGames={newLeaguePlayoffMinGames}
                   onChangeFormat={setNewLeagueFormat}
                   onChangeMatchLegs={setNewLeagueMatchLegs}
                   onChangeFinalLegs={setNewLeagueFinalLegs}
+                  onChangePlayoffSeedingMode={setNewLeaguePlayoffSeeding}
+                  onChangePlayoffLegs={setNewLeaguePlayoffLegs}
+                  onChangePlayoffEnforceMinGames={setNewLeaguePlayoffMinGames}
                   lang={lang}
                   isLight={isLight}
                   mutedText={mutedText}
