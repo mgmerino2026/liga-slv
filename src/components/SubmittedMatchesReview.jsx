@@ -71,7 +71,7 @@ export function SubmittedMatchesReview({
   mode = 'dashboard',
 }) {
   const [selectedLeagueFilter, setSelectedLeagueFilter] = useState(
-    mode === 'tab' ? 'all_my_leagues' : activeLeague?.id || 'all_my_leagues'
+    activeLeague?.id || 'all_my_leagues'
   );
   const [statusFilter, setStatusFilter] = useState('all');
   const [onlyMyGames, setOnlyMyGames] = useState(false);
@@ -82,6 +82,13 @@ export function SubmittedMatchesReview({
   const [collapsed, setCollapsed] = useState(false);
   const [sortOrder, setSortOrder] = useState('newest'); // 'newest' | 'oldest'
   const [highlightedMatchId, setHighlightedMatchId] = useState('');
+
+  // Keep match feed aligned with active tournament whenever user switches tournaments
+  useEffect(() => {
+    if (activeLeague?.id) {
+      setSelectedLeagueFilter(activeLeague.id);
+    }
+  }, [activeLeague?.id]);
 
   useEffect(() => {
     if (!focusedMatchId) return;
@@ -159,6 +166,9 @@ export function SubmittedMatchesReview({
       accessibleLeagueIds.has(selectedLeagueFilter)
     ) {
       return selectedLeagueFilter;
+    }
+    if (activeLeague?.id && accessibleLeagueIds.has(activeLeague.id)) {
+      return activeLeague.id;
     }
     return accessibleLeagues.length === 1
       ? accessibleLeagues[0].id

@@ -14,11 +14,15 @@ import {
   Calendar,
   Clock,
   Info,
+  Sparkles,
 } from 'lucide-react';
 import { APP_THEMES, getThemeConfig } from '../lib/themes';
+import { formatLeagueOptionLabel, isUltimateTeamLeague } from '../lib/gameEditions';
 
 export function Sidebar({
   league,
+  leagues = [],
+  onSelectLeague,
   lang,
   setLang,
   theme = 'dark',
@@ -61,7 +65,15 @@ export function Sidebar({
             <Trophy className="w-5 h-5 text-white" />
           </div>
           <div className="min-w-0">
-            <h1 className="text-sm font-extrabold tracking-tight truncate">{league.name}</h1>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <h1 className="text-sm font-extrabold tracking-tight truncate">{league.name}</h1>
+              {isUltimateTeamLeague(league) && (
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-400 text-[9px] font-black uppercase shrink-0">
+                  <Sparkles className="w-2.5 h-2.5" />
+                  UT
+                </span>
+              )}
+            </div>
             <p className={`text-[10px] truncate ${mutedText}`}>
               {league.season} · {league.game}
             </p>
@@ -145,6 +157,38 @@ export function Sidebar({
           )}
         </div>
       </div>
+
+      {/* Parallel Tournament Switcher (when multiple tournaments exist) */}
+      {leagues.length > 1 && onSelectLeague && (
+        <div
+          className={`px-3 py-2.5 border-b ${
+            isLight ? 'border-slate-200 bg-slate-50/70' : 'border-slate-800/70 bg-slate-950/40'
+          }`}
+        >
+          <label
+            htmlFor="sidebar-tournament-select"
+            className={`block text-[10px] font-bold uppercase tracking-wider mb-1 ${mutedText}`}
+          >
+            {lang === 'es' ? 'Torneo Activo' : 'Active Tournament'}
+          </label>
+          <select
+            id="sidebar-tournament-select"
+            value={league?.id || ''}
+            onChange={(e) => onSelectLeague(e.target.value)}
+            className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold truncate ${
+              isLight
+                ? 'bg-white border-slate-300 text-slate-900'
+                : 'bg-slate-900 border-slate-700 text-slate-100'
+            }`}
+          >
+            {leagues.map((lg) => (
+              <option key={lg.id} value={lg.id}>
+                {formatLeagueOptionLabel(lg, lang)}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* Navigation */}
       <nav className="p-3 flex-1 flex flex-row md:flex-col gap-1.5 overflow-x-auto md:overflow-x-visible">

@@ -1458,14 +1458,46 @@ export function computeLeagueAwards(
 }
 
 /**
- * Aggregates all completed-season championships, podiums (1st/2nd/3rd),
- * admin custom plaques, and career milestones across every league.
+ * Aggregates completed-season championships, podiums (1st/2nd/3rd),
+ * admin custom plaques, and milestones.
+ * When `options.scopeLeagueId` is provided, every calculation is strictly
+ * isolated to that single tournament and its enrolled members (no mixing across
+ * parallel tournaments).
  */
-export function computeTrophyCaseData(leagues, matches, members, customAwards = []) {
-  const memberList = (members || []).filter((m) => m.id !== 'm0');
+export function computeTrophyCaseData(
+  leagues,
+  matches,
+  members,
+  customAwards = [],
+  options = {}
+) {
+  const scopeLeagueId = String(options?.scopeLeagueId || '').trim();
+  const scopedLeagues = scopeLeagueId
+    ? (leagues || []).filter((lg) => String(lg.id) === scopeLeagueId)
+    : leagues || [];
+
+  const scopedCustomAwards = scopeLeagueId
+    ? (customAwards || []).filter((aw) => String(aw.leagueId || '') === scopeLeagueId)
+    : customAwards || [];
+
+  const scopedAllowedMemberIds = scopeLeagueId
+    ? new Set([
+        ...scopedLeagues.flatMap((lg) => (lg.memberIds || []).map(String)),
+        ...scopedLeagues.map((lg) => String(lg.championId || '')).filter(Boolean),
+        ...scopedCustomAwards.map((aw) => String(aw.memberId || '')).filter(Boolean),
+      ])
+    : null;
+
+  const memberList = (members || []).filter((m) => {
+    if (m.id === 'm0') return false;
+    if (scopedAllowedMemberIds) {
+      return scopedAllowedMemberIds.has(String(m.id));
+    }
+    return true;
+  });
   const memberMap = new Map(memberList.map((m) => [m.id, m]));
   const rosterByLeagueId = new Map(
-    (leagues || []).map((lg) => [
+    scopedLeagues.map((lg) => [
       lg.id,
       new Set((lg.memberIds || []).map(String).filter(Boolean)),
     ])
@@ -1473,11 +1505,12 @@ export function computeTrophyCaseData(leagues, matches, members, customAwards = 
   const approvedAll = (matches || [])
     .filter((mt) => {
       if (mt.status !== 'approved') return false;
+      if (scopeLeagueId && String(mt.leagueId) !== scopeLeagueId) return false;
       const rosterSet = rosterByLeagueId.get(mt.leagueId);
       if (rosterSet && rosterSet.size > 0) {
         return rosterSet.has(String(mt.homeId)) && rosterSet.has(String(mt.awayId));
       }
-      return true;
+      return !scopeLeagueId;
     })
     .sort((a, b) => String(a.date).localeCompare(String(b.date)) || Number(a.gw) - Number(b.gw));
 
@@ -1508,7 +1541,7 @@ export function computeTrophyCaseData(leagues, matches, members, customAwards = 
     };
   });
 
-  // 1. Career stats across all approved matches
+  // 1. Stats across approved matches in scope
   approvedAll.forEach((mt) => {
     const h = honorsByMemberId[mt.homeId]?.careerStats;
     const a = honorsByMemberId[mt.awayId]?.careerStats;
@@ -1554,7 +1587,7 @@ export function computeTrophyCaseData(leagues, matches, members, customAwards = 
 
   // 2. Completed seasons podiums & championships
   const completedSeasons = [];
-  (leagues || [])
+  scopedLeagues
     .filter((lg) => lg.status === 'completed')
     .forEach((lg) => {
       const leagueStandings = computeLeagueStandings(lg, matches, members);
@@ -1651,8 +1684,8 @@ export function computeTrophyCaseData(leagues, matches, members, customAwards = 
       });
     });
 
-  // 3. Attach admin-granted custom plaques
-  (customAwards || []).forEach((aw) => {
+  // 3. Attach admin-granted custom plaques for this scope
+  scopedCustomAwards.forEach((aw) => {
     if (honorsByMemberId[aw.memberId]) {
       honorsByMemberId[aw.memberId].customAwards.push(aw);
     }
@@ -1670,7 +1703,7 @@ export function computeTrophyCaseData(leagues, matches, members, customAwards = 
         a.member.gamertag.localeCompare(b.member.gamertag)
     );
 
-  // 5. Milestone ledger across all players
+  // 5. Milestone ledger across scoped players
   const milestoneSummary = CAREER_MILESTONES.map((ms) => {
     const entries = Object.values(honorsByMemberId).map((h) => ({
       member: h.member,
@@ -1691,10 +1724,12 @@ export function computeTrophyCaseData(leagues, matches, members, customAwards = 
   });
 
   return {
+    scopeLeagueId,
     completedSeasons,
     honorsByMemberId,
     championsPlaque,
     milestoneSummary,
+    customAwards: scopedCustomAwards,
     totalTitlesAwarded: completedSeasons.filter((s) => s.champion).length,
   };
 }

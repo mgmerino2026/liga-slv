@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import {
   Camera,
   Check,
@@ -14,6 +14,7 @@ import {
   Plus,
   Search,
   Shield,
+  Sparkles,
   Trash2,
   Unlink,
   UserPlus,
@@ -24,6 +25,7 @@ import DivisionBadge from './DivisionBadge';
 import Flag from './Flag';
 import WhatsAppIcon from './WhatsAppIcon';
 import { DIVISION_OPTIONS, normalizeDivision } from '../lib/divisions';
+import { formatLeagueOptionLabel, isUltimateTeamLeague } from '../lib/gameEditions';
 import { compressAvatarDataUrl } from '../lib/imageCompression';
 import { BASE_PLAYER_OVR, formatFormLabel, formatFormLetter } from '../lib/stats';
 import {
@@ -108,6 +110,8 @@ export function MembersDirectory({
   members,
   standings,
   honorsByMemberId = {},
+  leagues = [],
+  activeLeague = null,
   leagueName = 'Liga Salvadoreña',
   leagueId = 'lg1',
   isAdmin,
@@ -126,11 +130,13 @@ export function MembersDirectory({
   onUpdatePassword,
 }) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [rosterScope, setRosterScope] = useState(() => activeLeague?.id || leagueId || 'all');
   const [roleFilter, setRoleFilter] = useState('all');
   const [divisionFilter, setDivisionFilter] = useState('all'); // 'all' | '1' | '2' | 'none'
   const [claimFilter, setClaimFilter] = useState('all'); // 'all' | 'claimed' | 'unclaimed'
   const [editingMember, setEditingMember] = useState(null); // member object or { isNew: true }
   const [draft, setDraft] = useState(EMPTY_DRAFT);
+  const [enrollInActiveLeague, setEnrollInActiveLeague] = useState(true);
   const [saving, setSaving] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [formError, setFormError] = useState('');
@@ -141,13 +147,35 @@ export function MembersDirectory({
   const [passwordSuccess, setPasswordSuccess] = useState('');
   const avatarInputRef = useRef(null);
 
+  // Sync roster scope when active tournament switches
+  useEffect(() => {
+    if (activeLeague?.id) {
+      setRosterScope(activeLeague.id);
+    }
+  }, [activeLeague?.id]);
+
+  const scopedLeague = useMemo(() => {
+    if (rosterScope === 'all') return null;
+    return (
+      (leagues || []).find((lg) => lg.id === rosterScope) ||
+      (activeLeague?.id === rosterScope ? activeLeague : null) ||
+      null
+    );
+  }, [rosterScope, leagues, activeLeague]);
+
+  const rosterBaseMembers = useMemo(() => {
+    const activeMembers = (members || []).filter((m) => m.id !== 'm0');
+    if (!scopedLeague) return activeMembers;
+    const rosterSet = new Set((scopedLeague.memberIds || []).map(String));
+    return activeMembers.filter((m) => rosterSet.has(String(m.id)));
+  }, [members, scopedLeague]);
+
   const { claimedCount, unclaimedCount, div1Count, div2Count } = useMemo(() => {
-    const activeMembers = members.filter((m) => m.id !== 'm0');
     let claimed = 0;
     let unclaimed = 0;
     let div1 = 0;
     let div2 = 0;
-    for (const m of activeMembers) {
+    for (const m of rosterBaseMembers) {
       if (m.authUserId) claimed += 1;
       else unclaimed += 1;
       const div = normalizeDivision(m.division);
@@ -160,12 +188,11 @@ export function MembersDirectory({
       div1Count: div1,
       div2Count: div2,
     };
-  }, [members]);
+  }, [rosterBaseMembers]);
 
   const visibleMembers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return members
-      .filter((m) => m.id !== 'm0')
+    return rosterBaseMembers
       .filter((m) => {
         if (roleFilter === 'admin' && m.role !== 'admin') return false;
         if (roleFilter === 'player' && m.role === 'admin') return false;
@@ -187,7 +214,7 @@ export function MembersDirectory({
           (m.twitchUsername || '').toLowerCase().includes(q)
         );
       });
-  }, [members, searchQuery, roleFilter, divisionFilter, claimFilter, isAdmin]);
+  }, [rosterBaseMembers, searchQuery, roleFilter, divisionFilter, claimFilter, isAdmin]);
 
   const buildClaimLink = (memberId) => {
     const base =
@@ -235,6 +262,7 @@ export function MembersDirectory({
     setPasswordError('');
     setPasswordSuccess('');
     setEditingMember({ isNew: true });
+    setEnrollInActiveLeague(Boolean(scopedLeague || activeLeague));
     setDraft({
       ...EMPTY_DRAFT,
       timezone: detectLocalTimezone(),
@@ -360,7 +388,12 @@ export function MembersDirectory({
         rating: BASE_PLAYER_OVR,
       };
       if (editingMember?.isNew) {
-        const res = await onCreateMemberProfile?.(payload);
+        const targetEnrollLeagueId =
+          enrollInActiveLeague ? (scopedLeague?.id || activeLeague?.id || '') : '';
+        const res = await onCreateMemberProfile?.({
+          ...payload,
+          ...(targetEnrollLeagueId ? { enrollLeagueId: targetEnrollLeagueId } : {}),
+        });
         if (res && typeof res === 'object') {
           if (res.ok) closeModal();
           else setFormError(res.error || 'Failed to create member.');
@@ -417,24 +450,64 @@ export function MembersDirectory({
         <div className="flex items-center gap-2.5">
           <Users className="w-5 h-5 text-emerald-400" />
           <div>
-            <h2 className="text-base font-black">
-              {lang === 'es'
-                ? `Jugadores y Perfiles (${visibleMembers.length})`
-                : `Members & Profiles (${visibleMembers.length})`}
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-black">
+                {lang === 'es'
+                  ? `Jugadores y Perfiles (${visibleMembers.length})`
+                  : `Members & Profiles (${visibleMembers.length})`}
+              </h2>
+              {scopedLeague && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold ${
+                    isUltimateTeamLeague(scopedLeague)
+                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-400'
+                      : isLight
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                        : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
+                  }`}
+                >
+                  {isUltimateTeamLeague(scopedLeague) && <Sparkles className="w-3 h-3" />}
+                  {scopedLeague.name}
+                </span>
+              )}
+            </div>
             <p className={`text-[11px] ${mutedText}`}>
               {isAdmin
                 ? lang === 'es'
-                  ? 'Como administrador puedes crear o modificar perfiles y roles. Doble clic para ver estadísticas.'
-                  : 'As an admin you can create or edit member profiles and roles. Double-click any card to inspect full stats.'
+                  ? 'Mostrando la plantilla del torneo seleccionado. Puedes cambiar de torneo o ver el directorio global.'
+                  : 'Showing the selected tournament roster. Switch tournaments or view the global directory anytime.'
                 : lang === 'es'
-                  ? 'Doble clic en cualquier jugador para inspeccionar sus estadísticas completas.'
-                  : 'Double-click any player card to inspect full tracked statistics.'}
+                  ? 'Doble clic en cualquier jugador de este torneo para inspeccionar sus estadísticas completas.'
+                  : 'Double-click any player in this tournament to inspect full tracked statistics.'}
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {((leagues || []).length > 1 || isAdmin) && (
+            <select
+              value={rosterScope}
+              onChange={(e) => setRosterScope(e.target.value)}
+              aria-label={lang === 'es' ? 'Filtrar por torneo' : 'Filter by tournament'}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
+                isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
+              }`}
+            >
+              {(leagues || []).map((lg) => (
+                <option key={lg.id} value={lg.id}>
+                  {formatLeagueOptionLabel(lg, lang)} ({(lg.memberIds || []).length})
+                </option>
+              ))}
+              {isAdmin && (
+                <option value="all">
+                  {lang === 'es'
+                    ? `Directorio Global (${(members || []).filter((m) => m.id !== 'm0').length})`
+                    : `All Members Directory (${(members || []).filter((m) => m.id !== 'm0').length})`}
+                </option>
+              )}
+            </select>
+          )}
+
           <div className="relative">
             <Search
               className={`w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 ${mutedText}`}
@@ -1443,6 +1516,36 @@ export function MembersDirectory({
                   ))}
                 </div>
               </div>
+
+              {/* Enroll newly created player directly into active tournament */}
+              {isAdmin && editingMember?.isNew && (scopedLeague || activeLeague) && (
+                <label
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs cursor-pointer ${
+                    isLight
+                      ? 'bg-emerald-50/70 border-emerald-200 text-slate-800'
+                      : 'bg-emerald-500/10 border-emerald-500/30 text-slate-100'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={enrollInActiveLeague}
+                    onChange={(e) => setEnrollInActiveLeague(e.target.checked)}
+                    className="mt-0.5 rounded accent-emerald-500"
+                  />
+                  <span>
+                    <span className="font-bold block">
+                      {lang === 'es'
+                        ? `Inscribir automáticamente en ${(scopedLeague || activeLeague).name}`
+                        : `Automatically enroll in ${(scopedLeague || activeLeague).name}`}
+                    </span>
+                    <span className={`text-[11px] ${mutedText}`}>
+                      {lang === 'es'
+                        ? 'El jugador aparecerá de inmediato solo en la plantilla de este torneo.'
+                        : 'The player will be added directly to this tournament’s separate roster.'}
+                    </span>
+                  </span>
+                </label>
+              )}
 
               {formError && (
                 <div className="p-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-300 text-xs font-bold">

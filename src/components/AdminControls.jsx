@@ -39,6 +39,11 @@ import {
 } from '../lib/imageCompression';
 import { formatLeagueFormatSummary } from '../lib/stats';
 import {
+  GAME_EDITION_OPTIONS,
+  GAME_EDITION_STANDARD,
+  isUltimateTeamLeague,
+} from '../lib/gameEditions';
+import {
   buildClaimMailtoUrl,
   SUPABASE_BILINGUAL_EMAIL_TEMPLATES,
 } from '../lib/claimInvite';
@@ -928,6 +933,12 @@ export function AdminControls({
                         <span className={`px-2 py-0.5 rounded-md border text-[10px] font-black uppercase ${statusBadge.className}`}>
                           {statusBadge.label}
                         </span>
+                        {isUltimateTeamLeague(item) && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-500/40 bg-amber-500/15 text-amber-400 text-[10px] font-black uppercase">
+                            <Sparkles className="w-3 h-3" />
+                            Ultimate Team
+                          </span>
+                        )}
                         {isSelected && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-400 text-[10px] font-black uppercase">
                             <CheckCircle2 className="w-3 h-3" />
@@ -1895,12 +1906,34 @@ export function AdminControls({
                   />
                 </div>
                 <div>
-                  <label className={`block font-bold mb-1 ${mutedText}`}>{lang === 'es' ? 'Juego' : 'Game'}</label>
-                  <input
-                    value={activeDraft.game}
-                    onChange={(e) => setSettingsDraft((prev) => ({ ...(prev || activeDraft), game: e.target.value }))}
-                    className={`w-full px-3 py-2 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                  />
+                  <label className={`block font-bold mb-1 ${mutedText}`}>
+                    {lang === 'es' ? 'Juego / Edición' : 'Game / Edition'}
+                  </label>
+                  <select
+                    value={
+                      GAME_EDITION_OPTIONS.some((opt) => opt.value === activeDraft.game)
+                        ? activeDraft.game
+                        : isUltimateTeamLeague(activeDraft.game)
+                          ? GAME_EDITION_OPTIONS[1].value
+                          : activeDraft.game || GAME_EDITION_STANDARD
+                    }
+                    onChange={(e) =>
+                      setSettingsDraft((prev) => ({ ...(prev || activeDraft), game: e.target.value }))
+                    }
+                    className={`w-full px-3 py-2 rounded-xl border font-bold ${
+                      isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
+                    }`}
+                  >
+                    {GAME_EDITION_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {lang === 'es' ? opt.labelEs : opt.labelEn}
+                      </option>
+                    ))}
+                    {activeDraft.game &&
+                      !GAME_EDITION_OPTIONS.some((opt) => opt.value === activeDraft.game) && (
+                        <option value={activeDraft.game}>{activeDraft.game}</option>
+                      )}
+                  </select>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -2181,12 +2214,30 @@ export function AdminControls({
                     />
                   </div>
                   <div>
-                    <label className={`block font-bold mb-1 ${mutedText}`}>{lang === 'es' ? 'Juego' : 'Game'}</label>
-                    <input
+                    <label className={`block font-bold mb-1 ${mutedText}`}>
+                      {lang === 'es' ? 'Juego / Edición' : 'Game / Edition'}
+                    </label>
+                    <select
                       value={newLeagueGame}
                       onChange={(e) => setNewLeagueGame(e.target.value)}
-                      className={`w-full px-3 py-2 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'}`}
-                    />
+                      className={`w-full px-3 py-2 rounded-xl border font-bold ${
+                        isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
+                      }`}
+                    >
+                      {GAME_EDITION_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {lang === 'es' ? opt.labelEs : opt.labelEn}
+                        </option>
+                      ))}
+                    </select>
+                    {isUltimateTeamLeague(newLeagueGame) && (
+                      <p className="mt-1 text-[10px] font-semibold text-amber-400 flex items-center gap-1">
+                        <Sparkles className="w-3 h-3 shrink-0" />
+                        {lang === 'es'
+                          ? 'Modo Ultimate Team: los jugadores usan su nombre de plantilla FUT y sus trofeos se mantienen separados.'
+                          : 'Ultimate Team mode: players use custom FUT squad names and trophies stay isolated to this tournament.'}
+                      </p>
+                    )}
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2457,11 +2508,19 @@ export function AdminControls({
             >
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-base font-black flex items-center gap-2">
+                  <h3 className="text-base font-black flex flex-wrap items-center gap-2">
                     <Users className="w-4 h-4 text-emerald-400" />
-                    {lang === 'es'
-                      ? `Gestionar Plantilla — ${modalLeague.name} (${modalLeague.memberIds.length}/${Math.max(modalLeague.maxClubs, modalLeague.memberIds.length)})`
-                      : `Manage Roster — ${modalLeague.name} (${modalLeague.memberIds.length}/${Math.max(modalLeague.maxClubs, modalLeague.memberIds.length)})`}
+                    <span>
+                      {lang === 'es'
+                        ? `Gestionar Plantilla — ${modalLeague.name} (${modalLeague.memberIds.length}/${Math.max(modalLeague.maxClubs, modalLeague.memberIds.length)})`
+                        : `Manage Roster — ${modalLeague.name} (${modalLeague.memberIds.length}/${Math.max(modalLeague.maxClubs, modalLeague.memberIds.length)})`}
+                    </span>
+                    {isUltimateTeamLeague(modalLeague) && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-500/40 bg-amber-500/15 text-amber-400 text-[10px] font-black uppercase">
+                        <Sparkles className="w-3 h-3" />
+                        Ultimate Team
+                      </span>
+                    )}
                   </h3>
                   {modalLeague.status !== 'completed' && modalLeague.format !== 'bracket' && (
                     <p className={`text-[11px] mt-0.5 ${mutedText}`}>
@@ -2528,17 +2587,36 @@ export function AdminControls({
                         <span className={mutedText}>({m.displayName})</span>
                       </div>
                       {inLeague && (
-                        <FcTeamPicker
-                          value={modalLeague.teamNames?.[m.id] || ''}
-                          onChange={(nextTeam) => handleSelectMemberTeam(m.id, nextTeam)}
-                          teams={fcTeams}
-                          loading={fcTeamsLoading}
-                          takenByMap={takenByMap}
-                          currentMemberId={m.id}
-                          lang={lang}
-                          isLight={isLight}
-                          mutedText={mutedText}
-                        />
+                        isUltimateTeamLeague(modalLeague) ? (
+                          <input
+                            type="text"
+                            maxLength={48}
+                            value={modalLeague.teamNames?.[m.id] || ''}
+                            onChange={(e) => handleSelectMemberTeam(m.id, e.target.value)}
+                            placeholder={
+                              lang === 'es'
+                                ? 'Nombre de Club Ultimate Team...'
+                                : 'Ultimate Team Squad Name...'
+                            }
+                            className={`w-full sm:w-56 px-2.5 py-1.5 rounded-lg border text-xs font-semibold ${
+                              isLight
+                                ? 'bg-white border-amber-300 text-slate-900 placeholder:text-slate-400'
+                                : 'bg-slate-900 border-amber-500/40 text-slate-100 placeholder:text-slate-500'
+                            }`}
+                          />
+                        ) : (
+                          <FcTeamPicker
+                            value={modalLeague.teamNames?.[m.id] || ''}
+                            onChange={(nextTeam) => handleSelectMemberTeam(m.id, nextTeam)}
+                            teams={fcTeams}
+                            loading={fcTeamsLoading}
+                            takenByMap={takenByMap}
+                            currentMemberId={m.id}
+                            lang={lang}
+                            isLight={isLight}
+                            mutedText={mutedText}
+                          />
+                        )
                       )}
                     </div>
                   );

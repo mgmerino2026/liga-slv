@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Award, BarChart3, Camera, Check, Shield, Trash2, X } from 'lucide-react';
+import { Award, BarChart3, Camera, Check, Shield, Sparkles, Trash2, X } from 'lucide-react';
 import DivisionBadge from './DivisionBadge';
 import Flag from './Flag';
 import WhatsAppIcon from './WhatsAppIcon';
@@ -11,6 +11,7 @@ import {
   formatFormLetter,
   formatRecord,
 } from '../lib/stats';
+import { isUltimateTeamLeague } from '../lib/gameEditions';
 import { getShortTimezoneLabel } from '../lib/timezones';
 import { compressAvatarDataUrl } from '../lib/imageCompression';
 import { buildLeagueWhatsAppMessage, buildWhatsAppUrl } from '../lib/whatsapp';
@@ -744,9 +745,22 @@ export function PlayerStatsModal({
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-black text-amber-400">
-                    {lang === 'es' ? 'Placa de Títulos y Podios' : 'Championships & Podium Plaque'}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-xs font-black text-amber-400">
+                      {lang === 'es' ? 'Placa de Títulos y Podios' : 'Championships & Podium Plaque'}
+                    </p>
+                    {league?.name && (
+                      <span className={`text-[11px] font-bold ${mutedText}`}>
+                        · {league.name} ({league.season})
+                      </span>
+                    )}
+                    {isUltimateTeamLeague(league) && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-amber-400 text-[9px] font-black uppercase">
+                        <Sparkles className="w-2.5 h-2.5" />
+                        Ultimate Team
+                      </span>
+                    )}
+                  </div>
                   <div className="flex items-center gap-3 text-xs font-bold tabular-nums">
                     <span className="text-amber-400">
                       🏆 {playerHonors?.goldCount || 0} {lang === 'es' ? '1.º' : '1st'}
@@ -782,8 +796,8 @@ export function PlayerStatsModal({
                 ) : (
                   <p className={`text-xs ${mutedText}`}>
                     {lang === 'es'
-                      ? 'Sin títulos de torneo grabados todavía.'
-                      : 'No completed tournament titles engraved yet.'}
+                      ? 'Sin títulos grabados todavía en este torneo.'
+                      : 'No completed titles engraved yet for this tournament.'}
                   </p>
                 )}
               </div>
@@ -792,7 +806,7 @@ export function PlayerStatsModal({
               {playerHonors?.customAwards && playerHonors.customAwards.length > 0 && (
                 <div className="space-y-2">
                   <p className="text-xs font-black">
-                    {lang === 'es' ? 'Placas Especiales' : 'Special Plaques'}
+                    {lang === 'es' ? 'Placas Especiales del Torneo' : 'Tournament Special Plaques'}
                   </p>
                   <div className="space-y-2">
                     {playerHonors.customAwards.map((aw) => (
@@ -812,11 +826,11 @@ export function PlayerStatsModal({
                 </div>
               )}
 
-              {/* Career Milestones */}
+              {/* Tournament Milestones */}
               {playerHonors?.milestones && playerHonors.milestones.length > 0 && (
                 <div className="space-y-2">
                   <p className="text-xs font-black">
-                    {lang === 'es' ? 'Hitos de Carrera Desbloqueados' : 'Unlocked Career Milestones'}
+                    {lang === 'es' ? 'Hitos del Torneo Desbloqueados' : 'Unlocked Tournament Milestones'}
                   </p>
                   <div className="flex flex-wrap gap-2 text-xs">
                     {playerHonors.milestones.map((ms) => (

@@ -7,7 +7,6 @@ import {
   Clock,
   Lock,
   LogIn,
-  Trophy,
 } from 'lucide-react';
 
 import AboutView from './components/AboutView';
@@ -681,8 +680,9 @@ export default function App() {
 
   const handleCreateMemberProfile = async (payload) => {
     if (!isAdmin) return { ok: false, error: 'Admin permission required.' };
+    const { enrollLeagueId = '', ...memberPayload } = payload || {};
     const newId = `m-${Date.now()}`;
-    const optimisticMember = { id: newId, ...payload, authUserId: null };
+    const optimisticMember = { id: newId, ...memberPayload, authUserId: null };
     const previousMembers = members;
     setMembers((prev) => [...prev, optimisticMember]);
 
@@ -693,15 +693,50 @@ export default function App() {
       showToast(msg);
       return { ok: false, error: msg };
     }
+    const createdId = data?.id || newId;
     if (data) {
       setMembers((prev) =>
         prev.map((m) => (m.id === newId ? { ...m, ...data } : m))
       );
     }
+
+    let enrolledLeagueName = '';
+    if (enrollLeagueId) {
+      const targetLg = leagues.find((lg) => lg.id === enrollLeagueId);
+      if (targetLg && !(targetLg.memberIds || []).includes(createdId)) {
+        const nextMemberIds = [...(targetLg.memberIds || []), createdId];
+        const nextMaxClubs = Math.max(Number(targetLg.maxClubs) || 20, nextMemberIds.length);
+        const previousLeagues = leagues;
+        setLeagues((prev) =>
+          prev.map((lg) =>
+            lg.id === targetLg.id
+              ? { ...lg, memberIds: nextMemberIds, maxClubs: nextMaxClubs }
+              : lg
+          )
+        );
+        const { error: rosterErr } = await saveLeagueRoster(
+          targetLg.id,
+          nextMemberIds,
+          targetLg.teamNames || {},
+          nextMaxClubs,
+          targetLg.removedPlayers
+        );
+        if (rosterErr) {
+          setLeagues(previousLeagues);
+        } else {
+          enrolledLeagueName = targetLg.name;
+        }
+      }
+    }
+
     showToast(
-      lang === 'es'
-        ? `Miembro ${payload.gamertag} agregado.`
-        : `Member ${payload.gamertag} added!`
+      enrolledLeagueName
+        ? lang === 'es'
+          ? `Miembro ${memberPayload.gamertag} agregado e inscrito en ${enrolledLeagueName}.`
+          : `Member ${memberPayload.gamertag} added & enrolled in ${enrolledLeagueName}!`
+        : lang === 'es'
+          ? `Miembro ${memberPayload.gamertag} agregado.`
+          : `Member ${memberPayload.gamertag} added!`
     );
     return { ok: true };
   };
@@ -1317,8 +1352,11 @@ export default function App() {
   );
 
   const trophyCaseData = useMemo(
-    () => computeTrophyCaseData(leagues, matches, members, customAwards),
-    [leagues, matches, members, customAwards]
+    () =>
+      computeTrophyCaseData(leagues, matches, members, customAwards, {
+        scopeLeagueId: league?.id,
+      }),
+    [leagues, matches, members, customAwards, league?.id]
   );
 
   const handleCreateCustomAward = async (payload) => {
@@ -1511,24 +1549,26 @@ export default function App() {
     );
   }, [leagues, currentUser]);
 
-  const dashboardStandingsList = useMemo(() => {
-    const orderedLeagues =
-      userMemberLeagues.length > 1
-        ? [league, ...userMemberLeagues.filter((lg) => lg.id !== league.id)]
-        : [league];
+  // When a non-admin player logs in, route them directly to their enrolled tournament
+  // if the currently selected tournament does not include them.
+  useEffect(() => {
+    if (!currentUser || isAdmin) return;
+    if (userMemberLeagues.length === 0) return;
+    const isInActive = userMemberLeagues.some((lg) => lg.id === activeLeagueId);
+    if (!isInActive) {
+      setActiveLeagueId(userMemberLeagues[0].id);
+    }
+  }, [currentUser, isAdmin, userMemberLeagues, activeLeagueId]);
 
-    const seen = new Set();
-    return orderedLeagues
-      .filter((lg) => {
-        if (!lg?.id || seen.has(lg.id)) return false;
-        seen.add(lg.id);
-        return true;
-      })
-      .map((lg) => ({
-        league: lg,
-        standings: computeLeagueStandings(lg, matches, members),
-      }));
-  }, [league, userMemberLeagues, matches, members]);
+  const dashboardStandingsList = useMemo(() => {
+    if (!league?.id) return [];
+    return [
+      {
+        league,
+        standings: computeLeagueStandings(league, matches, members),
+      },
+    ];
+  }, [league, matches, members]);
 
   const missingFixtureCount = useMemo(() => {
     if (!league || league.status === 'completed' || league.format === 'bracket') {
@@ -3316,6 +3356,8 @@ export default function App() {
       {/* Left Sidebar Navigation */}
       <Sidebar
         league={league}
+        leagues={leagues}
+        onSelectLeague={setActiveLeagueId}
         lang={lang}
         setLang={setLang}
         theme={theme}
@@ -3680,39 +3722,14 @@ export default function App() {
                 />
               )}
 
-              {/* League Standings Table(s) — immediately visible under KPI cards */}
-              {dashboardStandingsList.length > 1 ? (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-sm font-black uppercase tracking-wider text-emerald-400 flex items-center gap-2">
-                      <Trophy className="w-4 h-4" />
-                      {lang === 'es'
-                        ? `Tablas de Tus Ligas (${dashboardStandingsList.length})`
-                        : `Your League Standings (${dashboardStandingsList.length})`}
-                    </h2>
-                  </div>
-                  {dashboardStandingsList.map((entry) => (
-                    <StandingsTable
-                      key={entry.league.id}
-                      standings={entry.standings}
-                      leagueTitle={entry.league.name}
-                      leagueSeason={entry.league.season}
-                      isActiveLeague={entry.league.id === league.id}
-                      onSelectLeague={() => setActiveLeagueId(entry.league.id)}
-                      lang={lang}
-                      isLight={isLight}
-                      surfaceBg={surfaceBg}
-                      mutedText={mutedText}
-                      onInspectMember={(memberId) => {
-                        setInspectMemberId(memberId);
-                        setStatsTab('ratings');
-                      }}
-                    />
-                  ))}
-                </div>
-              ) : (
+              {/* Active Tournament Standings Table — strictly isolated per tournament */}
+              {dashboardStandingsList.map((entry) => (
                 <StandingsTable
-                  standings={standings}
+                  key={entry.league.id}
+                  standings={entry.standings}
+                  leagueTitle={entry.league.name}
+                  leagueSeason={entry.league.season}
+                  isActiveLeague
                   lang={lang}
                   isLight={isLight}
                   surfaceBg={surfaceBg}
@@ -3722,7 +3739,7 @@ export default function App() {
                     setStatsTab('ratings');
                   }}
                 />
-              )}
+              ))}
 
               {/* Submitted Matches & Proof / Media Review (Collapsible) */}
               <SubmittedMatchesReview
@@ -4244,6 +4261,7 @@ export default function App() {
               onCreateCustomAward={handleCreateCustomAward}
               onDeleteCustomAward={handleDeleteCustomAward}
               onCompleteLeagueSeason={handleCompleteLeagueSeason}
+              onSelectLeague={setActiveLeagueId}
             />
           )}
 
@@ -4274,6 +4292,8 @@ export default function App() {
               members={members}
               standings={standings}
               honorsByMemberId={trophyCaseData.honorsByMemberId}
+              leagues={leagues}
+              activeLeague={league}
               leagueName={league.name}
               leagueId={league.id}
               isAdmin={isAdmin}

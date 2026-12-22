@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
   CheckCircle2,
@@ -14,7 +14,13 @@ import {
 } from 'lucide-react';
 import Flag from './Flag';
 import { AWARDS_LIST } from '../data/seed';
-import { computeLeagueAwards, computeLeagueStandings, formatRecord } from '../lib/stats';
+import {
+  computeLeagueAwards,
+  computeLeagueStandings,
+  computeTrophyCaseData,
+  formatRecord,
+} from '../lib/stats';
+import { formatLeagueOptionLabel, isUltimateTeamLeague } from '../lib/gameEditions';
 
 const PLAQUE_PRESETS = [
   { category: 'mvp', en: 'Tournament MVP', es: 'MVP del Torneo' },
@@ -41,16 +47,26 @@ export function TrophyCaseView({
   onCreateCustomAward,
   onDeleteCustomAward,
   onCompleteLeagueSeason,
+  onSelectLeague,
 }) {
-  const [selectedAwardScope, setSelectedAwardScope] = useState(
-    () => activeLeague?.id || 'all'
+  const [selectedTournamentId, setSelectedTournamentId] = useState(
+    () => activeLeague?.id || leagues?.[0]?.id || ''
   );
   const [showCustomModal, setShowCustomModal] = useState(false);
   const [showCompleteModal, setShowCompleteModal] = useState(false);
 
+  // Keep Trophy Case synchronized when user switches active tournament
+  useEffect(() => {
+    if (activeLeague?.id) {
+      setSelectedTournamentId(activeLeague.id);
+    }
+  }, [activeLeague?.id]);
+
   // Custom plaque form state
   const [plaqueMemberId, setPlaqueMemberId] = useState('');
-  const [plaqueLeagueId, setPlaqueLeagueId] = useState(() => activeLeague?.id || '');
+  const [plaqueLeagueId, setPlaqueLeagueId] = useState(
+    () => activeLeague?.id || leagues?.[0]?.id || ''
+  );
   const [plaqueCategory, setPlaqueCategory] = useState('mvp');
   const [plaqueTitle, setPlaqueTitle] = useState('');
   const [plaqueNote, setPlaqueNote] = useState('');
@@ -84,15 +100,61 @@ export function TrophyCaseView({
     [leagues]
   );
 
-  const activeScopeLeague = useMemo(() => {
-    if (selectedAwardScope === 'all') return null;
-    return leagueMap.get(selectedAwardScope) || activeLeague || null;
-  }, [selectedAwardScope, leagueMap, activeLeague]);
+  const selectedTournament = useMemo(
+    () =>
+      leagueMap.get(selectedTournamentId) ||
+      activeLeague ||
+      (leagues || [])[0] ||
+      null,
+    [selectedTournamentId, leagueMap, activeLeague, leagues]
+  );
+
+  const isSelectedUltimateTeam = isUltimateTeamLeague(selectedTournament);
+
+  // Strict per-tournament trophy computation (zero mixing across parallel tournaments)
+  const scopedTrophyData = useMemo(() => {
+    if (!selectedTournament?.id) return trophyCaseData;
+    return computeTrophyCaseData(leagues, matches, members, customAwards, {
+      scopeLeagueId: selectedTournament.id,
+    });
+  }, [selectedTournament?.id, leagues, matches, members, customAwards, trophyCaseData]);
 
   const leagueAwardsSummary = useMemo(
-    () => computeLeagueAwards(activeScopeLeague, matches, members, leagues, lang),
-    [activeScopeLeague, matches, members, leagues, lang]
+    () => computeLeagueAwards(selectedTournament, matches, members, leagues, lang),
+    [selectedTournament, matches, members, leagues, lang]
   );
+
+  const plaqueTargetLeague = useMemo(
+    () => leagueMap.get(plaqueLeagueId) || selectedTournament || null,
+    [leagueMap, plaqueLeagueId, selectedTournament]
+  );
+
+  const plaqueRosterMembers = useMemo(() => {
+    const ids = plaqueTargetLeague?.memberIds;
+    if (Array.isArray(ids) && ids.length > 0) {
+      const rosterSet = new Set(ids.map(String));
+      const enrolled = memberList.filter((m) => rosterSet.has(String(m.id)));
+      if (enrolled.length > 0) return enrolled;
+    }
+    return memberList;
+  }, [plaqueTargetLeague, memberList]);
+
+  useEffect(() => {
+    if (!showCustomModal) return;
+    if (
+      plaqueRosterMembers.length > 0 &&
+      !plaqueRosterMembers.some((m) => m.id === plaqueMemberId)
+    ) {
+      setPlaqueMemberId(plaqueRosterMembers[0].id);
+    }
+  }, [showCustomModal, plaqueRosterMembers, plaqueMemberId]);
+
+  const handleTournamentChange = (nextId) => {
+    setSelectedTournamentId(nextId);
+    if (nextId && nextId !== activeLeague?.id) {
+      onSelectLeague?.(nextId);
+    }
+  };
 
   const targetCompleteLeague = useMemo(
     () =>
@@ -111,9 +173,15 @@ export function TrophyCaseView({
   );
 
   const openCustomPlaqueModal = () => {
+    const defaultLeague = selectedTournament || activeLeague || (leagues || [])[0] || null;
+    const defaultRosterIds = new Set((defaultLeague?.memberIds || []).map(String));
+    const defaultRoster =
+      defaultRosterIds.size > 0
+        ? memberList.filter((m) => defaultRosterIds.has(String(m.id)))
+        : memberList;
     setPlaqueError('');
-    setPlaqueMemberId(memberList[0]?.id || '');
-    setPlaqueLeagueId(activeLeague?.id || '');
+    setPlaqueLeagueId(defaultLeague?.id || '');
+    setPlaqueMemberId(defaultRoster[0]?.id || memberList[0]?.id || '');
     setPlaqueCategory('mvp');
     setPlaqueTitle('');
     setPlaqueNote('');
@@ -122,8 +190,8 @@ export function TrophyCaseView({
 
   const openCompleteSeasonModal = () => {
     const initial =
-      activeLeague?.status !== 'completed'
-        ? activeLeague
+      selectedTournament?.status !== 'completed'
+        ? selectedTournament
         : completableLeagues[0] || null;
     setTargetCompleteLeagueId(initial?.id || '');
     setOverrideChampionId('');
@@ -133,11 +201,12 @@ export function TrophyCaseView({
   const handleSaveCustomPlaque = async (e) => {
     e.preventDefault();
     const trimmedTitle = plaqueTitle.trim();
-    if (!plaqueMemberId || !trimmedTitle) {
+    const resolvedLeagueId = plaqueLeagueId || selectedTournament?.id || '';
+    if (!plaqueMemberId || !trimmedTitle || !resolvedLeagueId) {
       setPlaqueError(
         lang === 'es'
-          ? 'Selecciona un jugador e ingresa el título de la placa.'
-          : 'Please select a player and enter a plaque title.'
+          ? 'Selecciona un torneo, un jugador e ingresa el título de la placa.'
+          : 'Please select a tournament, a player, and enter a plaque title.'
       );
       return;
     }
@@ -146,7 +215,7 @@ export function TrophyCaseView({
     try {
       const res = await onCreateCustomAward?.({
         memberId: plaqueMemberId,
-        leagueId: plaqueLeagueId,
+        leagueId: resolvedLeagueId,
         category: plaqueCategory,
         title: trimmedTitle,
         note: plaqueNote.trim(),
@@ -170,7 +239,7 @@ export function TrophyCaseView({
     try {
       const ok = await onCompleteLeagueSeason?.(targetCompleteLeague, chosenChampionId);
       if (ok !== false) {
-        setSelectedAwardScope(targetCompleteLeague.id);
+        handleTournamentChange(targetCompleteLeague.id);
         setShowCompleteModal(false);
       }
     } finally {
@@ -196,57 +265,84 @@ export function TrophyCaseView({
     return lang === 'es' ? 'Honor Especial' : 'Special Honour';
   };
 
-  const championsPlaque = trophyCaseData?.championsPlaque || [];
-  const completedSeasons = trophyCaseData?.completedSeasons || [];
-  const milestoneSummary = trophyCaseData?.milestoneSummary || [];
+  const championsPlaque = scopedTrophyData?.championsPlaque || [];
+  const completedSeasons = scopedTrophyData?.completedSeasons || [];
+  const milestoneSummary = scopedTrophyData?.milestoneSummary || [];
+  const scopedCustomAwards = scopedTrophyData?.customAwards || [];
 
   return (
     <div className="space-y-8">
       {/* ==================== PAGE HEADER ==================== */}
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-1">
-          <h2 className="text-xl font-black tracking-tight flex items-center gap-2.5">
-            <Trophy className="w-5 h-5 text-amber-400 shrink-0" />
-            <span>
-              {lang === 'es' ? 'Vitrina de Trofeos y Premios' : 'Trophy Case & Awards'}
-            </span>
-          </h2>
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-xl font-black tracking-tight flex items-center gap-2.5">
+              <Trophy className="w-5 h-5 text-amber-400 shrink-0" />
+              <span>
+                {lang === 'es' ? 'Vitrina de Trofeos y Premios' : 'Trophy Case & Awards'}
+              </span>
+            </h2>
+            {isSelectedUltimateTeam && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-500/40 bg-amber-500/15 text-amber-400 text-[10px] font-black uppercase tracking-wide">
+                <Sparkles className="w-3 h-3" />
+                Ultimate Team
+              </span>
+            )}
+          </div>
           <div className={`flex flex-wrap items-center gap-2 text-xs tabular-nums ${mutedText}`}>
+            {selectedTournament && (
+              <>
+                <span className={`font-bold ${isLight ? 'text-slate-800' : 'text-slate-200'}`}>
+                  {selectedTournament.name} · {selectedTournament.season}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>{selectedTournament.game || 'EA Sports FC 27'}</span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
             <span>
-              {completedSeasons.length}{' '}
-              {lang === 'es'
-                ? completedSeasons.length === 1
-                  ? 'temporada completada'
-                  : 'temporadas completadas'
-                : completedSeasons.length === 1
-                  ? 'completed season'
-                  : 'completed seasons'}
+              {scopedTrophyData?.totalTitlesAwarded || 0}{' '}
+              {lang === 'es' ? 'título grabado' : 'title engraved'}
             </span>
             <span aria-hidden="true">·</span>
             <span>
-              {trophyCaseData?.totalTitlesAwarded || 0}{' '}
-              {lang === 'es' ? 'títulos grabados' : 'titles engraved'}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {(customAwards || []).length}{' '}
+              {scopedCustomAwards.length}{' '}
               {lang === 'es' ? 'placas especiales' : 'special plaques'}
             </span>
           </div>
         </div>
 
-        {isAdmin && (
-          <div className="flex flex-wrap items-center gap-2">
-            {completableLeagues.length > 0 && (
-              <button
-                type="button"
-                onClick={openCompleteSeasonModal}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold whitespace-nowrap transition-colors"
-              >
-                <Crown className="w-3.5 h-3.5" />
-                {lang === 'es' ? 'Finalizar Temporada' : 'Complete Season'}
-              </button>
-            )}
+        <div className="flex flex-wrap items-center gap-2">
+          {(leagues || []).length > 1 && (
+            <select
+              value={selectedTournament?.id || ''}
+              onChange={(e) => handleTournamentChange(e.target.value)}
+              aria-label={lang === 'es' ? 'Seleccionar torneo' : 'Select tournament'}
+              className={`px-3 py-2 rounded-xl border text-xs font-bold ${
+                isLight
+                  ? 'bg-white border-slate-300 text-slate-900'
+                  : 'bg-slate-900 border-slate-700 text-slate-100'
+              }`}
+            >
+              {(leagues || []).map((lg) => (
+                <option key={lg.id} value={lg.id}>
+                  {formatLeagueOptionLabel(lg, lang)}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {isAdmin && completableLeagues.length > 0 && (
+            <button
+              type="button"
+              onClick={openCompleteSeasonModal}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold whitespace-nowrap transition-colors"
+            >
+              <Crown className="w-3.5 h-3.5" />
+              {lang === 'es' ? 'Finalizar Temporada' : 'Complete Season'}
+            </button>
+          )}
+          {isAdmin && (
             <button
               type="button"
               onClick={openCustomPlaqueModal}
@@ -259,8 +355,8 @@ export function TrophyCaseView({
               <Plus className="w-3.5 h-3.5 text-amber-400" />
               {lang === 'es' ? 'Otorgar Placa Especial' : 'Grant Special Plaque'}
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* ==================== 1. ENGRAVED CHAMPIONSHIP PLAQUE (HALL OF FAME) ==================== */}
@@ -272,14 +368,18 @@ export function TrophyCaseView({
               {lang === 'es' ? 'Placa Oficial de Campeones' : 'Official Champions Plaque'}
             </p>
             <h3 className="text-lg font-black tracking-tight">
-              {lang === 'es'
-                ? 'Salón de la Fama — Títulos de Torneo'
-                : 'Hall of Fame — Tournament Titles & Podiums'}
+              {selectedTournament
+                ? `${selectedTournament.name} — ${
+                    lang === 'es' ? 'Campeón y Podio' : 'Champion & Podium'
+                  }`
+                : lang === 'es'
+                  ? 'Salón de la Fama — Títulos de Torneo'
+                  : 'Hall of Fame — Tournament Titles & Podiums'}
             </h3>
             <p className={`text-xs ${mutedText}`}>
               {lang === 'es'
-                ? 'Cada liga marcada como Completada graba automáticamente al campeón (1.º) y al podio (2.º y 3.º) en esta placa.'
-                : 'Every league marked Completed automatically engraves its champion (1st) and podium finishers (2nd & 3rd) onto this plaque.'}
+                ? 'Los trofeos y podios se mantienen separados para este torneo únicamente. Al finalizar, el 1.º, 2.º y 3.º lugar quedan grabados aquí.'
+                : 'Trophies and podiums are tracked exclusively for this tournament. Once completed, 1st, 2nd, and 3rd place are engraved here.'}
             </p>
           </div>
         </div>
@@ -452,30 +552,17 @@ export function TrophyCaseView({
             </p>
           </div>
 
-          <select
-            value={selectedAwardScope}
-            onChange={(e) => setSelectedAwardScope(e.target.value)}
-            aria-label={lang === 'es' ? 'Filtrar premios por liga' : 'Filter awards by league'}
-            className={`px-3 py-2 rounded-xl border text-xs font-bold ${
-              isLight
-                ? 'bg-white border-slate-300 text-slate-900'
-                : 'bg-slate-900 border-slate-700 text-slate-100'
-            }`}
-          >
-            {(leagues || []).map((lg) => (
-              <option key={lg.id} value={lg.id}>
-                {lg.name} — {lg.season}
-                {lg.status === 'completed'
-                  ? lang === 'es'
-                    ? ' (Finalizada)'
-                    : ' (Completed)'
-                  : ''}
-              </option>
-            ))}
-            <option value="all">
-              {lang === 'es' ? 'Todos los Torneos (Histórico)' : 'All Tournaments (All-Time)'}
-            </option>
-          </select>
+          {selectedTournament && (
+            <span
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
+                isLight
+                  ? 'bg-slate-50 border-slate-200 text-slate-700'
+                  : 'bg-slate-900/70 border-slate-800 text-slate-200'
+              }`}
+            >
+              {selectedTournament.name} · {selectedTournament.season}
+            </span>
+          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -639,15 +726,15 @@ export function TrophyCaseView({
             )}
           </div>
 
-          {!customAwards || customAwards.length === 0 ? (
+          {scopedCustomAwards.length === 0 ? (
             <p className={`text-xs py-4 ${mutedText}`}>
               {lang === 'es'
-                ? 'Aún no se han otorgado placas especiales.'
-                : 'No special plaques have been awarded yet.'}
+                ? 'Aún no se han otorgado placas especiales para este torneo.'
+                : 'No special plaques have been awarded for this tournament yet.'}
             </p>
           ) : (
             <div className={`divide-y ${subtleDivider}`}>
-              {customAwards.map((aw) => {
+              {scopedCustomAwards.map((aw) => {
                 const recipient = memberMap.get(aw.memberId);
                 const linkedLeague = aw.leagueId ? leagueMap.get(aw.leagueId) : null;
                 return (
@@ -715,16 +802,16 @@ export function TrophyCaseView({
             </h3>
             <p className={`text-[11px] ${mutedText}`}>
               {lang === 'es'
-                ? 'Podios oficiales de cada torneo finalizado.'
-                : 'Official 1st, 2nd, and 3rd place finishes from every completed tournament.'}
+                ? 'Podio oficial (1.º, 2.º y 3.º) de este torneo una vez finalizado.'
+                : 'Official 1st, 2nd, and 3rd place record for this tournament once completed.'}
             </p>
           </div>
 
           {completedSeasons.length === 0 ? (
             <p className={`text-xs py-4 ${mutedText}`}>
               {lang === 'es'
-                ? 'Ninguna temporada ha sido marcada como Completada todavía.'
-                : 'No completed seasons archived yet. Finish a league to lock its podium here.'}
+                ? 'Este torneo aún está en curso. Al marcarlo como Completado se archivará su podio aquí.'
+                : 'This tournament is still underway. Once marked Completed, its final podium will be archived here.'}
             </p>
           ) : (
             <div className={`divide-y ${subtleDivider}`}>
@@ -790,12 +877,12 @@ export function TrophyCaseView({
         <div>
           <h3 className="text-base font-black flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-emerald-400" />
-            {lang === 'es' ? 'Hitos de Carrera' : 'Career Milestone Honours'}
+            {lang === 'es' ? 'Hitos del Torneo' : 'Tournament Milestone Honours'}
           </h3>
           <p className={`text-xs ${mutedText}`}>
             {lang === 'es'
-              ? 'Placas acumuladas a través de todas las ligas y torneos jugados.'
-              : 'All-time career achievements tracked automatically across every league.'}
+              ? 'Placas calculadas automáticamente solo con los partidos y jugadores de este torneo.'
+              : 'Achievements tracked automatically from matches and players in this tournament only.'}
           </p>
         </div>
 
@@ -929,7 +1016,24 @@ export function TrophyCaseView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className={`block font-bold mb-1 ${mutedText}`}>
-                    {lang === 'es' ? 'Jugador *' : 'Recipient Player *'}
+                    {lang === 'es' ? 'Liga / Torneo *' : 'League / Tournament *'}
+                  </label>
+                  <select
+                    required
+                    value={plaqueLeagueId}
+                    onChange={(e) => setPlaqueLeagueId(e.target.value)}
+                    className={inputClass}
+                  >
+                    {(leagues || []).map((lg) => (
+                      <option key={lg.id} value={lg.id}>
+                        {formatLeagueOptionLabel(lg, lang)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className={`block font-bold mb-1 ${mutedText}`}>
+                    {lang === 'es' ? 'Jugador (Plantilla del Torneo) *' : 'Recipient Player (Tournament Roster) *'}
                   </label>
                   <select
                     required
@@ -937,28 +1041,9 @@ export function TrophyCaseView({
                     onChange={(e) => setPlaqueMemberId(e.target.value)}
                     className={inputClass}
                   >
-                    {memberList.map((m) => (
+                    {plaqueRosterMembers.map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.gamertag}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className={`block font-bold mb-1 ${mutedText}`}>
-                    {lang === 'es' ? 'Liga / Torneo' : 'League / Tournament'}
-                  </label>
-                  <select
-                    value={plaqueLeagueId}
-                    onChange={(e) => setPlaqueLeagueId(e.target.value)}
-                    className={inputClass}
-                  >
-                    <option value="">
-                      {lang === 'es' ? 'General / Todas las Ligas' : 'General / All-Time'}
-                    </option>
-                    {(leagues || []).map((lg) => (
-                      <option key={lg.id} value={lg.id}>
-                        {lg.name} ({lg.season})
                       </option>
                     ))}
                   </select>
