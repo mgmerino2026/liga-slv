@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpDown,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -22,6 +23,10 @@ import {
   X,
 } from 'lucide-react';
 import Flag from './Flag';
+import {
+  compareMatchesBySubmittedAsc,
+  compareMatchesBySubmittedDesc,
+} from '../lib/stats';
 import { detectLocalTimezone, formatDateTimeInTimezone } from '../lib/timezones';
 
 export function getProofMediaKind(rawUrl) {
@@ -75,6 +80,7 @@ export function SubmittedMatchesReview({
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [collapsed, setCollapsed] = useState(false);
+  const [sortOrder, setSortOrder] = useState('newest'); // 'newest' | 'oldest'
   const [highlightedMatchId, setHighlightedMatchId] = useState('');
 
   useEffect(() => {
@@ -181,12 +187,12 @@ export function SubmittedMatchesReview({
       return mt.leagueId === effectiveLeagueFilter;
     });
 
-    return [...list].sort((a, b) => {
-      const dateCmp = String(b.date || '').localeCompare(String(a.date || ''));
-      if (dateCmp !== 0) return dateCmp;
-      return (Number(b.gw) || 0) - (Number(a.gw) || 0);
-    });
-  }, [matches, mode, isRegisteredUser, accessibleLeagueIds, effectiveLeagueFilter]);
+    return [...list].sort(
+      sortOrder === 'oldest'
+        ? compareMatchesBySubmittedAsc
+        : compareMatchesBySubmittedDesc
+    );
+  }, [matches, mode, isRegisteredUser, accessibleLeagueIds, effectiveLeagueFilter, sortOrder]);
 
   const isMyMatch = (mt) =>
     Boolean(
@@ -341,6 +347,36 @@ export function SubmittedMatchesReview({
                 </option>
               ))}
             </select>
+          )}
+
+          {!collapsed && scopedMatches.length > 1 && (
+            <button
+              type="button"
+              onClick={() =>
+                setSortOrder((prev) => (prev === 'newest' ? 'oldest' : 'newest'))
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                isLight
+                  ? 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
+                  : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+              }`}
+              title={
+                lang === 'es'
+                  ? 'Cambiar orden por fecha y hora de envío'
+                  : 'Toggle sort order by submission time'
+              }
+            >
+              <ArrowUpDown className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>
+                {sortOrder === 'newest'
+                  ? lang === 'es'
+                    ? 'Más recientes primero'
+                    : 'Newest First'
+                  : lang === 'es'
+                    ? 'Más antiguos primero'
+                    : 'Oldest First'}
+              </span>
+            </button>
           )}
 
           <button

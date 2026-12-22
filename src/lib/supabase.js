@@ -699,14 +699,20 @@ async function fetchLightweightMatches() {
     'status',
     'submitted_by',
     'submitted_at',
+    'created_at',
     'upload_ip',
   ];
 
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const orderCol = cols.includes('submitted_at')
+      ? 'submitted_at'
+      : cols.includes('created_at')
+        ? 'created_at'
+        : 'date';
     const res = await supabase
       .from('matches')
       .select(cols.join(','))
-      .order('date', { ascending: false });
+      .order(orderCol, { ascending: false, nullsFirst: false });
 
     if (!res.error) {
       return { data: res.data, error: null, lightweight: true };

@@ -5,6 +5,50 @@
 
 export const BASE_PLAYER_OVR = 6.0;
 
+/**
+ * Extract the best available submission timestamp (ms since epoch) for a submitted match.
+ * Prefers exact ISO `submittedAt` (from DB `submitted_at` / `created_at`), then falls back to
+ * embedded epoch timestamps in `mt-<ms>` IDs, and finally `date` (YYYY-MM-DD).
+ */
+export function getMatchSubmittedTimestamp(mt) {
+  if (!mt) return 0;
+  if (mt.submittedAt) {
+    const ts = Date.parse(mt.submittedAt);
+    if (Number.isFinite(ts)) return ts;
+  }
+  const idStr = String(mt.id || '');
+  const idMatch = idStr.match(/^(?:mt|m)[-_](\d{12,15})\b/i);
+  if (idMatch) {
+    const idTs = Number(idMatch[1]);
+    if (Number.isFinite(idTs)) return idTs;
+  }
+  if (mt.date) {
+    const dateTs = Date.parse(`${String(mt.date).slice(0, 10)}T00:00:00Z`);
+    if (Number.isFinite(dateTs)) return dateTs;
+  }
+  return 0;
+}
+
+/**
+ * Sort submitted matches strictly in reverse submission order (most recently submitted first).
+ */
+export function compareMatchesBySubmittedDesc(a, b) {
+  const tsDiff = getMatchSubmittedTimestamp(b) - getMatchSubmittedTimestamp(a);
+  if (tsDiff !== 0) return tsDiff;
+  const idCmp = String(b?.id || '').localeCompare(String(a?.id || ''), undefined, {
+    numeric: true,
+  });
+  if (idCmp !== 0) return idCmp;
+  return (Number(b?.gw) || 0) - (Number(a?.gw) || 0);
+}
+
+/**
+ * Sort submitted matches in chronological submission order (oldest submitted first).
+ */
+export function compareMatchesBySubmittedAsc(a, b) {
+  return -compareMatchesBySubmittedDesc(a, b);
+}
+
 function applyOvrMatchDelta(currentOvr, scored, conceded) {
   if (scored > conceded) {
     return Math.min(9.9, currentOvr + 0.25 + Math.min(0.2, (scored - conceded) * 0.05));
@@ -42,7 +86,7 @@ export function computeLeagueStandings(league, matches, members) {
 
   const approvedMatches = (matches || [])
     .filter((mt) => mt.leagueId === league?.id && mt.status === 'approved')
-    .sort((a, b) => Number(a.gw) - Number(b.gw) || String(a.date).localeCompare(String(b.date)));
+    .sort(compareMatchesBySubmittedAsc);
 
   approvedMatches.forEach((mt) => {
     const h = map[mt.homeId];
@@ -114,7 +158,7 @@ export function computePlayerDetailedStats(member, leagueMatches, allLeagues, fi
 
   const memberMatches = (leagueMatches || [])
     .filter((mt) => mt.homeId === member.id || mt.awayId === member.id)
-    .sort((a, b) => Number(a.gw) - Number(b.gw) || String(a.date).localeCompare(String(b.date)));
+    .sort(compareMatchesBySubmittedAsc);
 
   const approved = memberMatches.filter((mt) => mt.status === 'approved');
   const pending = memberMatches.filter((mt) => mt.status === 'pending');

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import Flag from './Flag';
 import { FULL_MATCH_MINUTES } from '../lib/earlyQuit';
+import { compareMatchesBySubmittedDesc } from '../lib/stats';
 
 export function PlayerMatchAlerts({
   alertMatches = [],
@@ -51,9 +52,7 @@ export function PlayerMatchAlerts({
     const aPending = a.status === 'pending' ? 1 : 0;
     const bPending = b.status === 'pending' ? 1 : 0;
     if (aPending !== bPending) return bPending - aPending;
-    return String(b.submittedAt || b.date || '').localeCompare(
-      String(a.submittedAt || a.date || '')
-    );
+    return compareMatchesBySubmittedDesc(a, b);
   });
 
   const urgentCount = sortedAlerts.filter(isReportedQuitterForUser).length;

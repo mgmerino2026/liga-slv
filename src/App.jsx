@@ -37,6 +37,7 @@ import {
   INITIAL_MATCHES,
 } from './data/seed';
 import {
+  compareMatchesBySubmittedDesc,
   computeLeagueStandings,
   computeTournamentBracket,
   computeTrophyCaseData,
@@ -1220,16 +1221,18 @@ export default function App() {
   const completedLeagueMatches = useMemo(() => {
     const rosterIds = Array.isArray(league?.memberIds) ? league.memberIds : [];
     const rosterSet = rosterIds.length > 0 ? new Set(rosterIds.map(String)) : null;
-    return matches.filter((mt) => {
-      if (mt.leagueId !== league.id) return false;
-      if (
-        rosterSet &&
-        (!rosterSet.has(String(mt.homeId)) || !rosterSet.has(String(mt.awayId)))
-      ) {
-        return false;
-      }
-      return true;
-    });
+    return matches
+      .filter((mt) => {
+        if (mt.leagueId !== league.id) return false;
+        if (
+          rosterSet &&
+          (!rosterSet.has(String(mt.homeId)) || !rosterSet.has(String(mt.awayId)))
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .sort(compareMatchesBySubmittedDesc);
   }, [matches, league.id, league.memberIds]);
 
   const pendingMatches = useMemo(
@@ -3012,7 +3015,10 @@ export default function App() {
   };
 
   const earlyQuitAlertMatches = useMemo(
-    () => matches.filter((mt) => mt.earlyQuit && mt.adminReviewStatus === 'pending'),
+    () =>
+      matches
+        .filter((mt) => mt.earlyQuit && mt.adminReviewStatus === 'pending')
+        .sort(compareMatchesBySubmittedDesc),
     [matches]
   );
 

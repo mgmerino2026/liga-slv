@@ -129,7 +129,7 @@ export function ProofViewerModal({
 
   return (
     <div
-      className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[80] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
