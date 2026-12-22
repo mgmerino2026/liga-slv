@@ -146,7 +146,22 @@ function generateUuid() {
   });
 }
 
-async function runAdaptiveInsert(table, rawPayload) {
+const LIGHTWEIGHT_MATCH_COLUMNS = [
+  'id',
+  'league_id',
+  'gw',
+  'date',
+  'home_id',
+  'away_id',
+  'home_score',
+  'away_score',
+  'status',
+  'submitted_by',
+  'submitted_at',
+  'upload_ip',
+];
+
+async function runAdaptiveInsert(table, rawPayload, { selectColumns = '*' } = {}) {
   const idType = tableSchemaCache[table]?.idType;
   let working = adaptPayloadToObservedColumns(table, rawPayload);
 
@@ -163,6 +178,7 @@ async function runAdaptiveInsert(table, rawPayload) {
 
   let triedOmitId = !('id' in working);
   let triedGeneratedUuid = false;
+  let activeSelect = selectColumns;
   let attempts = 0;
 
   while (attempts < 10) {
@@ -170,15 +186,16 @@ async function runAdaptiveInsert(table, rawPayload) {
     const { data, error } = await supabase
       .from(table)
       .insert(working)
-      .select()
+      .select(activeSelect)
       .maybeSingle();
 
     if (!error) {
-      if (data) recordObservedSchema(table, [data]);
+      if (data && activeSelect === '*') recordObservedSchema(table, [data]);
+      else if (data) recordObservedSchema(table, [data], { idTypeOnly: true });
       return { data, error: null };
     }
 
-    // 1. Missing column in table schema -> strip that optional column and retry
+    // 1. Missing column in table schema -> strip that optional column (or fall back select to *)
     const missingCol = extractMissingColumn(error);
     if (missingCol && missingCol in working) {
       const next = { ...working };
@@ -187,6 +204,10 @@ async function runAdaptiveInsert(table, rawPayload) {
         return { data: null, error };
       }
       working = next;
+      continue;
+    }
+    if (missingCol && activeSelect !== '*') {
+      activeSelect = '*';
       continue;
     }
 
@@ -212,8 +233,15 @@ async function runAdaptiveInsert(table, rawPayload) {
   return { data: null, error: new Error(`Failed to insert into ${table}`) };
 }
 
-async function runAdaptiveUpdate(table, rawPayload, matchColumn, matchValue) {
+async function runAdaptiveUpdate(
+  table,
+  rawPayload,
+  matchColumn,
+  matchValue,
+  { selectColumns = '*' } = {}
+) {
   let working = adaptPayloadToObservedColumns(table, rawPayload);
+  let activeSelect = selectColumns;
   let attempts = 0;
 
   while (attempts < 10) {
@@ -222,11 +250,12 @@ async function runAdaptiveUpdate(table, rawPayload, matchColumn, matchValue) {
       .from(table)
       .update(working)
       .eq(matchColumn, matchValue)
-      .select()
+      .select(activeSelect)
       .maybeSingle();
 
     if (!error) {
-      if (data) recordObservedSchema(table, [data]);
+      if (data && activeSelect === '*') recordObservedSchema(table, [data]);
+      else if (data) recordObservedSchema(table, [data], { idTypeOnly: true });
       return { data, error: null };
     }
 
@@ -238,6 +267,10 @@ async function runAdaptiveUpdate(table, rawPayload, matchColumn, matchValue) {
         return { data: null, error };
       }
       working = next;
+      continue;
+    }
+    if (missingCol && activeSelect !== '*') {
+      activeSelect = '*';
       continue;
     }
 
@@ -1413,8 +1446,17 @@ export async function submitMatchResult(match) {
   }
   try {
     const payload = mapMatchToDb(match);
-    const { data, error } = await runAdaptiveInsert('matches', payload);
-    return { data: data ? mapMatchFromDb(data) : match, error, skipped: false };
+    const { data, error } = await runAdaptiveInsert('matches', payload, {
+      selectColumns: LIGHTWEIGHT_MATCH_COLUMNS.join(','),
+    });
+    const mapped = data
+      ? {
+          ...mapMatchFromDb(data),
+          proofUrl: sanitizeProofUrl(match.proofUrl || ''),
+          proofLoaded: true,
+        }
+      : match;
+    return { data: mapped, error, skipped: false };
   } catch (error) {
     return { data: null, error, skipped: false };
   }
@@ -1434,7 +1476,8 @@ export async function confirmMatchResult(matchId, approve, options = {}) {
         'matches',
         payload,
         'id',
-        String(matchId)
+        String(matchId),
+        { selectColumns: LIGHTWEIGHT_MATCH_COLUMNS.join(',') }
       );
       return { data: data ? mapMatchFromDb(data) : null, error, skipped: false };
     }
@@ -1468,11 +1511,35 @@ export async function markMatchEarlyQuitReviewed(match) {
       'matches',
       { submitted_by: encoded },
       'id',
-      String(match.id)
+      String(match.id),
+      { selectColumns: LIGHTWEIGHT_MATCH_COLUMNS.join(',') }
     );
     return { data: data ? mapMatchFromDb(data) : null, error, skipped: false };
   } catch (error) {
     return { data: null, error, skipped: false };
+  }
+}
+
+export async function updateMatchProofOnly(matchId, proofUrl) {
+  const safeUrl = sanitizeProofUrl(proofUrl || '');
+  if (!supabase) {
+    return { error: null, skipped: true };
+  }
+  try {
+    const { error } = await supabase
+      .from('matches')
+      .update({ proof_url: safeUrl })
+      .eq('id', String(matchId));
+    if (error && extractMissingColumn(error) === 'proof_url') {
+      const alt = await supabase
+        .from('matches')
+        .update({ proofUrl: safeUrl })
+        .eq('id', String(matchId));
+      return { error: alt.error, skipped: false };
+    }
+    return { error, skipped: false };
+  } catch (error) {
+    return { error, skipped: false };
   }
 }
 
@@ -1535,10 +1602,17 @@ export async function updateMatchResult(matchId, updates) {
       'matches',
       payload,
       'id',
-      String(matchId)
+      String(matchId),
+      { selectColumns: LIGHTWEIGHT_MATCH_COLUMNS.join(',') }
     );
+    const mapped = data
+      ? {
+          ...mapMatchFromDb(data),
+          ...(hasProofUpdate ? { proofUrl: nextProofUrl, proofLoaded: true } : {}),
+        }
+      : localUpdated;
     return {
-      data: data ? mapMatchFromDb(data) : localUpdated,
+      data: mapped,
       error,
       skipped: false,
     };

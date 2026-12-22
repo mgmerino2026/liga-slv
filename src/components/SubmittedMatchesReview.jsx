@@ -11,7 +11,6 @@ import {
   Film,
   Globe,
   Image as ImageIcon,
-  Loader2,
   Lock,
   LogIn,
   Pencil,
@@ -965,29 +964,56 @@ export function SubmittedMatchesReview({
                     <button
                       type="button"
                       onClick={() => onInspectProof?.(mt, filteredMatches)}
-                      className={`w-full rounded-xl border px-3 py-2.5 flex items-center justify-between gap-3 text-left transition-colors ${
+                      className={`w-full rounded-xl border px-3 py-2.5 flex items-center justify-between gap-3 text-left transition-colors group ${
                         isLight
-                          ? 'bg-white border-slate-200 hover:bg-slate-50'
-                          : 'bg-slate-900/80 border-slate-800 hover:bg-slate-900'
+                          ? 'bg-white border-slate-200 hover:bg-slate-50 hover:border-blue-300'
+                          : 'bg-slate-900/80 border-slate-800 hover:bg-slate-900 hover:border-blue-500/40'
                       }`}
                     >
-                      <span className={`flex items-center gap-2.5 text-xs font-semibold ${mutedText}`}>
-                        <Loader2 className="w-4 h-4 text-emerald-400 animate-spin shrink-0" />
-                        <span>
-                          {lang === 'es'
-                            ? 'Cargando vista previa... (clic para abrir ahora)'
-                            : 'Loading proof preview... (click to open now)'}
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-9 h-9 rounded-lg bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center shrink-0">
+                          <ImageIcon className="w-4 h-4 text-emerald-400" />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-xs font-bold group-hover:text-emerald-400 transition-colors truncate">
+                            {lang === 'es' ? 'Prueba / Captura del Partido' : 'Match Proof / Screenshot'}
+                          </span>
+                          <span className={`block text-[10px] truncate ${mutedText}`}>
+                            {lang === 'es'
+                              ? 'Clic para cargar y revisar la imagen'
+                              : 'Click to load & inspect proof image'}
+                          </span>
                         </span>
                       </span>
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600/20 text-blue-400 text-[11px] font-bold shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600/20 group-hover:bg-blue-600 text-blue-400 group-hover:text-white text-[11px] font-bold transition-colors shrink-0">
                         <Eye className="w-3.5 h-3.5" />
-                        {lang === 'es' ? 'Ver' : 'Open'}
+                        {lang === 'es' ? 'Ver Prueba' : 'View Proof'}
                       </span>
                     </button>
                   ) : (
-                    <p className={`text-[11px] ${mutedText}`}>
-                      {lang === 'es' ? 'Cargando evidencia...' : 'Loading proof...'}
-                    </p>
+                    <div
+                      className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-[11px] ${
+                        isLight
+                          ? 'bg-slate-100 border-slate-200 text-slate-600'
+                          : 'bg-slate-900/70 border-slate-800 text-slate-400'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        {lang === 'es'
+                          ? 'Prueba disponible solo para miembros de esta liga.'
+                          : 'Proof/media review is available to members of this league.'}
+                      </span>
+                      {!currentUser && onOpenAuthModal && (
+                        <button
+                          type="button"
+                          onClick={onOpenAuthModal}
+                          className="text-blue-400 hover:underline font-bold shrink-0"
+                        >
+                          {lang === 'es' ? 'Iniciar Sesión' : 'Sign In'}
+                        </button>
+                      )}
+                    </div>
                   )
                 ) : (
                   <p className={`text-[11px] italic ${mutedText}`}>

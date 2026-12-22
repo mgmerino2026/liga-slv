@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArchiveRestore,
@@ -6,8 +6,10 @@ import {
   CheckCircle2,
   Copy,
   GitBranch,
+  HardDrive,
   Image as ImageIcon,
   Link as LinkIcon,
+  Loader2,
   Mail,
   MapPin,
   Repeat,
@@ -21,12 +23,20 @@ import {
   Trophy,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import Flag from './Flag';
 import FcTeamPicker from './FcTeamPicker';
 import { INITIAL_LEAGUE } from '../data/seed';
 import { sendDiscordTestMessage } from '../lib/discord';
 import { normalizeClubKey, useFcTeamsCatalog } from '../lib/fcTeamsCatalog';
+import {
+  compressAvatarDataUrl,
+  compressProofImageDataUrl,
+  estimateStringBytes,
+  formatByteSize,
+  setCachedMatchProof,
+} from '../lib/imageCompression';
 import { formatLeagueFormatSummary } from '../lib/stats';
 import {
   buildClaimMailtoUrl,
@@ -36,11 +46,14 @@ import {
   createLeagueRecord,
   deleteLeagueAndReset,
   deleteLeagueRecord,
+  fetchMatchProofById,
   formatSupabaseError,
   resetLeagueMatches,
   sanitizeDiscordWebhook,
   saveLeagueRoster,
   saveLeagueSettings,
+  updateMatchProofOnly,
+  updateMemberAvatar,
 } from '../lib/supabase';
 
 function LeagueFormatSelector({
@@ -227,6 +240,7 @@ export function AdminControls({
   setLeagues,
   setActiveLeagueId,
   members,
+  setMembers,
   matches = [],
   fixtures = [],
   setMatches,
@@ -263,6 +277,10 @@ export function AdminControls({
   const [modalLeagueId, setModalLeagueId] = useState(null);
   const [settingsDraft, setSettingsDraft] = useState(null);
   const [testingDiscord, setTestingDiscord] = useState(false);
+  const [optimizingMode, setOptimizingMode] = useState(''); // '' | 'pageload' | 'proofs'
+  const [optimizeProgress, setOptimizeProgress] = useState({ current: 0, total: 0 });
+  const [optimizeReport, setOptimizeReport] = useState(null);
+  const stopOptimizeRef = useRef(false);
 
   // Create New League Form State
   const [newLeagueName, setNewLeagueName] = useState('');
@@ -1403,6 +1421,426 @@ export function AdminControls({
                     })}
                   </div>
                 )}
+              </div>
+            );
+          })()}
+
+          {/* Supabase Bandwidth & Media Optimizer */}
+          {(() => {
+            const avatarStats = (members || []).reduce(
+              (acc, m) => {
+                const url = String(m?.avatarUrl || '');
+                if (url.startsWith('data:image/')) {
+                  const len = estimateStringBytes(url);
+                  acc.totalBytes += len;
+                  if (len > 35_000) acc.oversized.push(m);
+                }
+                return acc;
+              },
+              { totalBytes: 0, oversized: [] }
+            );
+
+            const archiveStats = allLeagues.reduce(
+              (acc, lg) => {
+                const archived = Array.isArray(lg.removedPlayers) ? lg.removedPlayers : [];
+                let leagueHasOversized = false;
+                archived.forEach((entry) => {
+                  const av = String(entry?.avatarUrl || '');
+                  if (av.startsWith('data:image/')) {
+                    const len = estimateStringBytes(av);
+                    acc.totalBytes += len;
+                    if (len > 35_000) leagueHasOversized = true;
+                  }
+                  (entry?.matches || []).forEach((mt) => {
+                    const pu = String(mt?.proofUrl || '');
+                    if (pu.startsWith('data:')) {
+                      const len = estimateStringBytes(pu);
+                      acc.totalBytes += len;
+                      if (pu.startsWith('data:video/') || len > 75_000) {
+                        leagueHasOversized = true;
+                      }
+                    }
+                  });
+                });
+                if (leagueHasOversized) acc.oversizedLeagues.push(lg);
+                return acc;
+              },
+              { totalBytes: 0, oversizedLeagues: [] }
+            );
+
+            const handleOptimizePageLoadMedia = async () => {
+              if (optimizingMode) return;
+              stopOptimizeRef.current = false;
+              setOptimizingMode('pageload');
+              setOptimizeReport(null);
+
+              const totalTasks =
+                avatarStats.oversized.length + archiveStats.oversizedLeagues.length;
+              let done = 0;
+              let updatedCount = 0;
+              let bytesSaved = 0;
+              setOptimizeProgress({ current: 0, total: Math.max(1, totalTasks) });
+
+              try {
+                for (const m of avatarStats.oversized) {
+                  if (stopOptimizeRef.current) break;
+                  const orig = String(m.avatarUrl || '');
+                  const compressed = await compressAvatarDataUrl(orig);
+                  done += 1;
+                  setOptimizeProgress({ current: done, total: Math.max(1, totalTasks) });
+                  if (compressed && compressed.length < orig.length * 0.92) {
+                    const { error } = await updateMemberAvatar(m.id, compressed);
+                    if (!error) {
+                      bytesSaved += orig.length - compressed.length;
+                      updatedCount += 1;
+                      setMembers?.((prev) =>
+                        prev.map((item) =>
+                          item.id === m.id ? { ...item, avatarUrl: compressed } : item
+                        )
+                      );
+                    }
+                  }
+                }
+
+                for (const lg of archiveStats.oversizedLeagues) {
+                  if (stopOptimizeRef.current) break;
+                  let leagueChanged = false;
+                  const nextArchived = await Promise.all(
+                    (lg.removedPlayers || []).map(async (entry) => {
+                      let nextAvatar = entry.avatarUrl || '';
+                      if (
+                        typeof nextAvatar === 'string' &&
+                        nextAvatar.startsWith('data:image/') &&
+                        nextAvatar.length > 35_000
+                      ) {
+                        const c = await compressAvatarDataUrl(nextAvatar);
+                        if (c.length < nextAvatar.length * 0.92) {
+                          bytesSaved += nextAvatar.length - c.length;
+                          nextAvatar = c;
+                          leagueChanged = true;
+                        }
+                      }
+                      const nextMatches = await Promise.all(
+                        (entry.matches || []).map(async (mt) => {
+                          const pu = String(mt.proofUrl || '');
+                          if (pu.startsWith('data:video/')) {
+                            bytesSaved += pu.length;
+                            leagueChanged = true;
+                            return { ...mt, proofUrl: '' };
+                          }
+                          if (pu.startsWith('data:image/') && pu.length > 75_000) {
+                            const c = await compressProofImageDataUrl(pu, {
+                              maxDim: 720,
+                              initialQuality: 0.52,
+                              targetMaxChars: 65_000,
+                              minSkipChars: 45_000,
+                            });
+                            if (c.length < pu.length * 0.92) {
+                              bytesSaved += pu.length - c.length;
+                              leagueChanged = true;
+                              return { ...mt, proofUrl: c };
+                            }
+                          }
+                          return mt;
+                        })
+                      );
+                      return { ...entry, avatarUrl: nextAvatar, matches: nextMatches };
+                    })
+                  );
+                  done += 1;
+                  setOptimizeProgress({ current: done, total: Math.max(1, totalTasks) });
+                  if (leagueChanged) {
+                    const { error } = await saveLeagueRoster(
+                      lg.id,
+                      lg.memberIds || [],
+                      lg.teamNames || {},
+                      lg.maxClubs,
+                      nextArchived
+                    );
+                    if (!error) {
+                      updatedCount += 1;
+                      setLeagues((prev) =>
+                        prev.map((item) =>
+                          item.id === lg.id ? { ...item, removedPlayers: nextArchived } : item
+                        )
+                      );
+                    }
+                  }
+                }
+
+                setOptimizeReport({
+                  mode: 'pageload',
+                  updatedCount,
+                  bytesSaved,
+                  stopped: stopOptimizeRef.current,
+                });
+                showToast?.(
+                  updatedCount > 0
+                    ? lang === 'es'
+                      ? `Optimización completa: ${updatedCount} registros comprimidos (${formatByteSize(bytesSaved)} ahorrados por carga).`
+                      : `Optimization complete: ${updatedCount} records compressed (${formatByteSize(bytesSaved)} saved per page load).`
+                    : lang === 'es'
+                      ? 'Los avatares y archivos ya están optimizados.'
+                      : 'Avatars and archives are already optimized.'
+                );
+              } finally {
+                setOptimizingMode('');
+              }
+            };
+
+            const handleOptimizeExistingProofs = async () => {
+              if (optimizingMode) return;
+              const targetMatches = Array.isArray(matches) ? matches : [];
+              if (targetMatches.length === 0) return;
+
+              stopOptimizeRef.current = false;
+              setOptimizingMode('proofs');
+              setOptimizeReport(null);
+              setOptimizeProgress({ current: 0, total: targetMatches.length });
+
+              let updatedCount = 0;
+              let bytesSaved = 0;
+
+              try {
+                for (let idx = 0; idx < targetMatches.length; idx += 1) {
+                  if (stopOptimizeRef.current) break;
+                  const mt = targetMatches[idx];
+                  setOptimizeProgress({ current: idx + 1, total: targetMatches.length });
+
+                  let currentProof = String(mt.proofUrl || '');
+                  if (!currentProof && mt.proofLoaded === false) {
+                    const { proofUrl } = await fetchMatchProofById(mt.id);
+                    currentProof = String(proofUrl || '');
+                  }
+
+                  if (!currentProof.startsWith('data:image/') || currentProof.length <= 150_000) {
+                    continue;
+                  }
+
+                  const compressed = await compressProofImageDataUrl(currentProof);
+                  if (compressed && compressed.length < currentProof.length * 0.88) {
+                    const { error } = await updateMatchProofOnly(mt.id, compressed);
+                    if (!error) {
+                      bytesSaved += currentProof.length - compressed.length;
+                      updatedCount += 1;
+                      setCachedMatchProof(mt.id, compressed);
+                      setMatches?.((prev) =>
+                        prev.map((item) =>
+                          item.id === mt.id
+                            ? { ...item, proofUrl: compressed, proofLoaded: true }
+                            : item
+                        )
+                      );
+                    }
+                  }
+                }
+
+                setOptimizeReport({
+                  mode: 'proofs',
+                  updatedCount,
+                  bytesSaved,
+                  stopped: stopOptimizeRef.current,
+                });
+                showToast?.(
+                  updatedCount > 0
+                    ? lang === 'es'
+                      ? `${updatedCount} capturas de partidos comprimidas (${formatByteSize(bytesSaved)} ahorrados en Supabase).`
+                      : `Compressed ${updatedCount} match screenshots (${formatByteSize(bytesSaved)} saved in Supabase).`
+                    : lang === 'es'
+                      ? 'Todas las capturas de partidos ya están en tamaño compacto.'
+                      : 'All match screenshots are already compact.'
+                );
+              } finally {
+                setOptimizingMode('');
+              }
+            };
+
+            const pageLoadMediaBytes = avatarStats.totalBytes + archiveStats.totalBytes;
+
+            return (
+              <div className="pt-5 border-t border-slate-800/40 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-black flex items-center gap-2">
+                      <HardDrive className="w-4 h-4 text-sky-400" />
+                      {lang === 'es'
+                        ? 'Optimizador de Ancho de Banda (Supabase)'
+                        : 'Supabase Bandwidth & Media Optimizer'}
+                    </h3>
+                    <p className={`text-xs mt-0.5 ${mutedText}`}>
+                      {lang === 'es'
+                        ? 'Las fotos de partidos ahora solo se descargan cuando un usuario hace clic en "Ver Prueba". Usa estas herramientas para comprimir imágenes antiguas ya guardadas en la base de datos.'
+                        : 'Match proof images now load strictly on-demand when clicked. Use these tools to shrink older uncompressed avatars or screenshots already stored in your database.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div
+                  className={`p-4 rounded-2xl border space-y-3.5 ${
+                    isLight
+                      ? 'bg-slate-50 border-slate-200'
+                      : 'bg-slate-950/60 border-slate-800'
+                  }`}
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                    <div
+                      className={`p-3 rounded-xl border ${
+                        isLight ? 'bg-white border-slate-200' : 'bg-slate-900/70 border-slate-800'
+                      }`}
+                    >
+                      <p className={`text-[10px] font-bold uppercase ${mutedText}`}>
+                        {lang === 'es' ? 'Avatares + Archivos por Carga' : 'Page-Load Media Weight'}
+                      </p>
+                      <p className="text-sm font-black mt-0.5 tabular-nums">
+                        {formatByteSize(pageLoadMediaBytes)}
+                      </p>
+                      <p className={`text-[10px] mt-0.5 ${mutedText}`}>
+                        {avatarStats.oversized.length > 0 || archiveStats.oversizedLeagues.length > 0
+                          ? lang === 'es'
+                            ? `${avatarStats.oversized.length} avatares grandes detectados`
+                            : `${avatarStats.oversized.length} oversized avatar(s) found`
+                          : lang === 'es'
+                            ? 'Avatares optimizados'
+                            : 'Avatars look compact'}
+                      </p>
+                    </div>
+
+                    <div
+                      className={`p-3 rounded-xl border ${
+                        isLight ? 'bg-white border-slate-200' : 'bg-slate-900/70 border-slate-800'
+                      }`}
+                    >
+                      <p className={`text-[10px] font-bold uppercase ${mutedText}`}>
+                        {lang === 'es' ? 'Carga de Pruebas' : 'Match Proof Loading'}
+                      </p>
+                      <p className="text-sm font-black mt-0.5 text-emerald-400">
+                        {lang === 'es' ? 'Solo al hacer clic' : 'Click-to-Load Only'}
+                      </p>
+                      <p className={`text-[10px] mt-0.5 ${mutedText}`}>
+                        {lang === 'es'
+                          ? `${matches.length} partidos (0 KB hasta abrir)`
+                          : `${matches.length} matches (0 KB until opened)`}
+                      </p>
+                    </div>
+
+                    <div
+                      className={`p-3 rounded-xl border ${
+                        isLight ? 'bg-white border-slate-200' : 'bg-slate-900/70 border-slate-800'
+                      }`}
+                    >
+                      <p className={`text-[10px] font-bold uppercase ${mutedText}`}>
+                        {lang === 'es' ? 'Compresión Automática' : 'Auto Upload Compression'}
+                      </p>
+                      <p className="text-sm font-black mt-0.5 text-sky-400">
+                        WebP / JPEG
+                      </p>
+                      <p className={`text-[10px] mt-0.5 ${mutedText}`}>
+                        {lang === 'es'
+                          ? 'Avatares ~15 KB · Capturas ~80 KB'
+                          : 'Avatars ~15 KB · Proofs ~80 KB'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={Boolean(optimizingMode)}
+                      onClick={handleOptimizePageLoadMedia}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-bold transition-colors"
+                    >
+                      {optimizingMode === 'pageload' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Zap className="w-3.5 h-3.5" />
+                      )}
+                      {lang === 'es'
+                        ? 'Comprimir Avatares y Archivos Existentes'
+                        : 'Compress Existing Avatars & Archives'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={Boolean(optimizingMode) || matches.length === 0}
+                      onClick={handleOptimizeExistingProofs}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold disabled:opacity-50 transition-colors ${
+                        isLight
+                          ? 'border-slate-300 bg-white hover:bg-slate-100 text-slate-800'
+                          : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-100'
+                      }`}
+                    >
+                      {optimizingMode === 'proofs' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+                      ) : (
+                        <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
+                      )}
+                      {lang === 'es'
+                        ? `Comprimir Capturas Guardadas (${matches.length})`
+                        : `Compress Saved Match Proofs (${matches.length})`}
+                    </button>
+
+                    {optimizingMode && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          stopOptimizeRef.current = true;
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600 text-rose-400 hover:text-white text-xs font-bold transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        {lang === 'es' ? 'Detener' : 'Stop'}
+                      </button>
+                    )}
+                  </div>
+
+                  {optimizingMode && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-bold">
+                        <span>
+                          {optimizingMode === 'pageload'
+                            ? lang === 'es'
+                              ? 'Comprimiendo avatares y archivos...'
+                              : 'Compressing avatars & archives...'
+                            : lang === 'es'
+                              ? 'Revisando y comprimiendo capturas de partidos...'
+                              : 'Checking & compressing match screenshots...'}
+                        </span>
+                        <span className="tabular-nums text-sky-400">
+                          {optimizeProgress.current} / {optimizeProgress.total}
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full bg-sky-500 transition-all duration-200"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.round(
+                                (optimizeProgress.current / Math.max(1, optimizeProgress.total)) *
+                                  100
+                              )
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {optimizeReport && !optimizingMode && (
+                    <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>
+                        {optimizeReport.updatedCount > 0
+                          ? lang === 'es'
+                            ? `Se comprimieron ${optimizeReport.updatedCount} elementos y se redujeron ${formatByteSize(optimizeReport.bytesSaved)} en Supabase.`
+                            : `Compressed ${optimizeReport.updatedCount} item(s) and cut ${formatByteSize(optimizeReport.bytesSaved)} from Supabase payloads.`
+                          : lang === 'es'
+                            ? 'No se encontraron imágenes con exceso de tamaño.'
+                            : 'No oversized images found — everything checked is already compact.'}
+                      </span>
+                    </div>
+                  )}
+                </div>
               </div>
             );
           })()}

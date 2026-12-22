@@ -12,6 +12,7 @@ import {
   formatRecord,
 } from '../lib/stats';
 import { getShortTimezoneLabel } from '../lib/timezones';
+import { compressAvatarDataUrl } from '../lib/imageCompression';
 import { buildLeagueWhatsAppMessage, buildWhatsAppUrl } from '../lib/whatsapp';
 
 export function PlayerStatsModal({
@@ -107,8 +108,10 @@ export function PlayerStatsModal({
     }
     setUploadError('');
     const reader = new FileReader();
-    reader.onload = () => {
-      setAvatarPreview(String(reader.result || ''));
+    reader.onload = async () => {
+      const raw = String(reader.result || '');
+      const optimized = await compressAvatarDataUrl(raw);
+      setAvatarPreview(optimized);
     };
     reader.readAsDataURL(file);
   };

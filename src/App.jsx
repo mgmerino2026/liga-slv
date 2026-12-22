@@ -50,6 +50,13 @@ import {
   encodeSubmittedByWithEarlyQuit,
 } from './lib/earlyQuit';
 import {
+  compressAvatarDataUrl,
+  compressProofImageDataUrl,
+  getCachedMatchProof,
+  invalidateCachedMatchProof,
+  setCachedMatchProof,
+} from './lib/imageCompression';
+import {
   autoLinkMemberByEmail,
   claimMemberProfile,
   confirmMatchResult,
@@ -62,7 +69,6 @@ import {
   deleteMemberProfile,
   fetchInitialLeagueData,
   fetchMatchProofById,
-  fetchMatchProofsByIds,
   formatSupabaseError,
   getActiveAuthUser,
   isSupabaseConfigured,
@@ -605,8 +611,9 @@ export default function App() {
     });
   };
 
-  const handleUpdateMemberAvatar = async (memberId, avatarUrl) => {
+  const handleUpdateMemberAvatar = async (memberId, rawAvatarUrl) => {
     const previousMembers = members;
+    const avatarUrl = rawAvatarUrl ? await compressAvatarDataUrl(rawAvatarUrl) : '';
     setMembers((prev) =>
       prev.map((m) => (m.id === memberId ? { ...m, avatarUrl } : m))
     );
@@ -994,6 +1001,8 @@ export default function App() {
   // Hydrate Supabase tables & process invite/claim query params with safe fallbacks
   useEffect(() => {
     let cancelled = false;
+    let hydratedAuthUserId = '';
+    let initialHydrated = false;
     const params = new URLSearchParams(window.location.search);
     const joinLeagueId = params.get('join');
     const urlClaimId = String(params.get('claim') || '').trim();
@@ -1044,8 +1053,10 @@ export default function App() {
 
           const { user } = await getActiveAuthUser();
           if (cancelled) return;
+          initialHydrated = hydratedSuccessfully;
 
           if (user) {
+            hydratedAuthUserId = user.id;
             setSupabaseUser(user);
             await finalizeAuthenticatedMember(user, hydratedMembers, initialClaimId);
             return;
@@ -1103,15 +1114,26 @@ export default function App() {
       if (cancelled) return;
       const authUser = session?.user || null;
       setSupabaseUser(authUser);
+      if (event === 'SIGNED_OUT') {
+        hydratedAuthUserId = '';
+        return;
+      }
       if (event === 'PASSWORD_RECOVERY') {
         setPasswordRecoveryMode(true);
         setShowAuthModal(true);
       }
       if (!authUser) return;
       if (event === 'SIGNED_IN') {
-        // Re-fetch league data after sign-in so RLS-protected matches & proof media load immediately
+        // Avoid redundant full-database re-fetches when Supabase emits SIGNED_IN on tab focus/token refresh
+        if (initialHydrated && hydratedAuthUserId === authUser.id) {
+          finalizeAuthenticatedMember(authUser, membersRef.current, pendingClaimRef.current);
+          return;
+        }
+        hydratedAuthUserId = authUser.id;
+        // Re-fetch league data after an actual sign-in so RLS-protected rows load immediately
         fetchInitialLeagueData(leagueIdRef.current || joinLeagueId).then(({ data }) => {
           if (cancelled || !data) return;
+          initialHydrated = true;
           const refreshedMembers = data.members || membersRef.current;
           if (data.members) setMembers(data.members);
           if (data.leagues && data.leagues.length > 0) {
@@ -1147,6 +1169,10 @@ export default function App() {
     ]);
     if (idsSet.size === 0) return;
 
+    Object.entries(proofsById || {}).forEach(([id, url]) => {
+      setCachedMatchProof(id, url);
+    });
+
     const patchMatch = (mt) => {
       if (!mt || !idsSet.has(String(mt.id))) return mt;
       const fetchedUrl = Object.prototype.hasOwnProperty.call(proofsById || {}, String(mt.id))
@@ -1165,10 +1191,18 @@ export default function App() {
     setProofViewerList((prev) => (prev.length > 0 ? prev.map(patchMatch) : prev));
   };
 
-  // Fetch a single match's proof immediately when opened in ProofViewerModal
+  // Strictly on-demand proof loader: only queries Supabase when a user explicitly opens a proof,
+  // and serves from browser session cache on repeat views to minimize Supabase egress bandwidth.
   const ensureSingleMatchProofLoaded = async (matchObj) => {
     if (!matchObj || !isSupabaseConfigured || matchObj.proofLoaded !== false) return;
     const id = String(matchObj.id);
+
+    const cached = getCachedMatchProof(id);
+    if (cached !== null) {
+      applyFetchedProofs({ [id]: cached }, [id]);
+      return;
+    }
+
     if (proofInFlightRef.current.has(id)) return;
     proofInFlightRef.current.add(id);
     try {
@@ -1182,40 +1216,6 @@ export default function App() {
       proofInFlightRef.current.delete(id);
     }
   };
-
-  // Stream match proof images in small background batches after fast initial scores render
-  useEffect(() => {
-    if (!isSupabaseConfigured || !initialDataReady) return;
-    if (proofInFlightRef.current.size > 0) return;
-
-    const unloaded = matches.filter((mt) => mt.proofLoaded === false);
-    if (unloaded.length === 0) return;
-
-    // Prioritize active league matches first so visible proofs appear fastest
-    const prioritized = [...unloaded].sort((a, b) => {
-      const aActive = a.leagueId === league?.id ? 0 : 1;
-      const bActive = b.leagueId === league?.id ? 0 : 1;
-      if (aActive !== bActive) return aActive - bActive;
-      return String(b.date || '').localeCompare(String(a.date || ''));
-    });
-
-    const BATCH_SIZE = 6;
-    const batchIds = prioritized.slice(0, BATCH_SIZE).map((mt) => String(mt.id));
-    batchIds.forEach((id) => proofInFlightRef.current.add(id));
-
-    (async () => {
-      let proofsById = {};
-      try {
-        const res = await fetchMatchProofsByIds(batchIds);
-        if (!res.error && res.proofsById) {
-          proofsById = res.proofsById;
-        }
-      } finally {
-        batchIds.forEach((id) => proofInFlightRef.current.delete(id));
-      }
-      applyFetchedProofs(proofsById, batchIds);
-    })();
-  }, [initialDataReady, matches, league?.id]);
 
   const completedLeagueMatches = useMemo(() => {
     const rosterIds = Array.isArray(league?.memberIds) ? league.memberIds : [];
@@ -1788,25 +1788,34 @@ export default function App() {
           mt.leagueId === targetLeague.id &&
           (String(mt.homeId) === removedIdStr || String(mt.awayId) === removedIdStr)
       );
-      // Ensure any unloaded match proof images are fetched before archiving
-      const unloadedArchiveIds = matchesToArchive
-        .filter((mt) => mt.proofLoaded === false)
-        .map((mt) => String(mt.id));
-      if (isSupabaseConfigured && unloadedArchiveIds.length > 0) {
-        const { proofsById } = await fetchMatchProofsByIds(unloadedArchiveIds);
-        if (proofsById && Object.keys(proofsById).length > 0) {
-          matchesToArchive = matchesToArchive.map((mt) =>
-            Object.prototype.hasOwnProperty.call(proofsById, String(mt.id))
-              ? { ...mt, proofUrl: proofsById[String(mt.id)], proofLoaded: true }
-              : mt
-          );
-        }
-      }
+      // Keep archived matches lightweight so leagues.team_names never bloats initial page load egress
+      matchesToArchive = await Promise.all(
+        matchesToArchive.map(async (mt) => {
+          const url = String(mt.proofUrl || '');
+          if (url.startsWith('data:video/')) {
+            return { ...mt, proofUrl: '' };
+          }
+          if (url.startsWith('data:image/')) {
+            const compact = await compressProofImageDataUrl(url, {
+              maxDim: 720,
+              initialQuality: 0.52,
+              targetMaxChars: 65_000,
+              minSkipChars: 45_000,
+            });
+            return { ...mt, proofUrl: compact };
+          }
+          return mt;
+        })
+      );
       const fixturesToRemove = (fixturesRef.current || []).filter(
         (fx) =>
           fx.leagueId === targetLeague.id &&
           (String(fx.homeId) === removedIdStr || String(fx.awayId) === removedIdStr)
       );
+
+      const compactAvatar = memberObj?.avatarUrl
+        ? await compressAvatarDataUrl(memberObj.avatarUrl)
+        : '';
 
       const archiveEntry = {
         id: `rm-${targetLeague.id}-${removedIdStr}-${Date.now()}`,
@@ -1814,7 +1823,7 @@ export default function App() {
         gamertag: memberObj?.gamertag || removedIdStr,
         displayName: memberObj?.displayName || '',
         country: memberObj?.country || 'SV',
-        avatarUrl: memberObj?.avatarUrl || '',
+        avatarUrl: compactAvatar,
         teamName: targetLeague.teamNames?.[removedIdStr] || '',
         removedAt: new Date().toISOString(),
         removedBy: currentUser?.gamertag || 'Admin',
@@ -2125,19 +2134,11 @@ export default function App() {
         let orphanMatchObjects = (matchesRef.current || []).filter(
           (mt) => mt.leagueId === targetLeagueId && mtTargetSet.has(mt.id)
         );
-        const unloadedOrphanIds = orphanMatchObjects
-          .filter((mt) => mt.proofLoaded === false)
-          .map((mt) => String(mt.id));
-        if (isSupabaseConfigured && unloadedOrphanIds.length > 0) {
-          const { proofsById } = await fetchMatchProofsByIds(unloadedOrphanIds);
-          if (proofsById && Object.keys(proofsById).length > 0) {
-            orphanMatchObjects = orphanMatchObjects.map((mt) =>
-              Object.prototype.hasOwnProperty.call(proofsById, String(mt.id))
-                ? { ...mt, proofUrl: proofsById[String(mt.id)], proofLoaded: true }
-                : mt
-            );
-          }
-        }
+        // Keep archived orphan matches lightweight (never pull/embed heavy base64 proofs into leagues table)
+        orphanMatchObjects = orphanMatchObjects.map((mt) => ({
+          ...mt,
+          proofUrl: String(mt.proofUrl || '').startsWith('data:') ? '' : mt.proofUrl || '',
+        }));
 
         let archiveSaved = true;
         if (targetLeagueObj && orphanMatchObjects.length > 0) {
@@ -2164,7 +2165,9 @@ export default function App() {
               gamertag: memberObj?.gamertag || missingId,
               displayName: memberObj?.displayName || '',
               country: memberObj?.country || 'SV',
-              avatarUrl: memberObj?.avatarUrl || '',
+              avatarUrl: String(memberObj?.avatarUrl || '').startsWith('data:')
+                ? ''
+                : memberObj?.avatarUrl || '',
               teamName: targetLeagueObj.teamNames?.[missingId] || '',
               removedAt: new Date().toISOString(),
               removedBy: 'Auto-Sync',
@@ -2623,37 +2626,6 @@ export default function App() {
     }
   };
 
-  const compressProofImageDataUrl = (rawDataUrl) =>
-    new Promise((resolve) => {
-      // Keep small images untouched; compress large screenshots so DB & page loads stay fast
-      if (!rawDataUrl || !rawDataUrl.startsWith('data:image/') || rawDataUrl.length < 360_000) {
-        resolve(rawDataUrl);
-        return;
-      }
-      const img = new Image();
-      img.onload = () => {
-        try {
-          const maxDim = 1600;
-          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, Math.round((img.width || 1) * scale));
-          canvas.height = Math.max(1, Math.round((img.height || 1) * scale));
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(rawDataUrl);
-            return;
-          }
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          const compressed = canvas.toDataURL('image/jpeg', 0.82);
-          resolve(compressed.length < rawDataUrl.length ? compressed : rawDataUrl);
-        } catch {
-          resolve(rawDataUrl);
-        }
-      };
-      img.onerror = () => resolve(rawDataUrl);
-      img.src = rawDataUrl;
-    });
-
   const processProofUpload = (
     file,
     { setFile, setStatus, setMeta, setPreview, onImageReady }
@@ -2681,13 +2653,13 @@ export default function App() {
       };
       reader.readAsDataURL(file);
     } else if (file.type.startsWith('video/')) {
-      const maxVideoBytes = 8 * 1024 * 1024;
+      const maxVideoBytes = 2 * 1024 * 1024;
       if (file.size > maxVideoBytes) {
         setPreview('');
         showToast(
           lang === 'es'
-            ? 'El video supera 8 MB. Pega un enlace de YouTube, Twitch o clip para compartirlo.'
-            : 'Video exceeds 8 MB. Paste a YouTube, Twitch, or clip link instead.'
+            ? 'El video supera 2 MB. Para ahorrar ancho de banda, pega un enlace de YouTube, Twitch o clip.'
+            : 'Video exceeds 2 MB. To save bandwidth, paste a YouTube, Twitch, or clip link instead.'
         );
         return;
       }
@@ -2955,6 +2927,9 @@ export default function App() {
       setMatches((prev) =>
         prev.map((mt) => (mt.id === newMatch.id ? { ...mt, ...data } : mt))
       );
+      setCachedMatchProof(data.id, newMatch.proofUrl);
+    } else {
+      setCachedMatchProof(newMatch.id, newMatch.proofUrl);
     }
 
     if (newMatch2) {
@@ -2970,6 +2945,9 @@ export default function App() {
         setMatches((prev) =>
           prev.map((mt) => (mt.id === newMatch2.id ? { ...mt, ...data2 } : mt))
         );
+        setCachedMatchProof(data2.id, newMatch2.proofUrl);
+      } else {
+        setCachedMatchProof(newMatch2.id, newMatch2.proofUrl);
       }
     }
 
@@ -3245,15 +3223,27 @@ export default function App() {
       return false;
     }
 
+    if (hasProofUpdate) {
+      if (sanitizedProof) {
+        setCachedMatchProof(matchId, sanitizedProof);
+      } else {
+        invalidateCachedMatchProof(matchId);
+      }
+    }
+
     if (data) {
-      setMatches((prev) =>
-        prev.map((mt) => (mt.id === matchId ? { ...mt, ...data } : mt))
-      );
-      setProofViewerMatch((prev) =>
-        prev && prev.id === matchId ? { ...prev, ...data } : prev
-      );
+      // Preserve loaded proofUrl if DB update returned lightweight columns without proof_url
+      const mergeUpdated = (mt) => ({
+        ...mt,
+        ...data,
+        ...(data.proofLoaded === false
+          ? { proofUrl: mt.proofUrl, proofLoaded: mt.proofLoaded }
+          : {}),
+      });
+      setMatches((prev) => prev.map((mt) => (mt.id === matchId ? mergeUpdated(mt) : mt)));
+      setProofViewerMatch((prev) => (prev && prev.id === matchId ? mergeUpdated(prev) : prev));
       setProofViewerList((prev) =>
-        prev.map((mt) => (mt.id === matchId ? { ...mt, ...data } : mt))
+        prev.map((mt) => (mt.id === matchId ? mergeUpdated(mt) : mt))
       );
     }
 
@@ -3392,6 +3382,7 @@ export default function App() {
               setLeagues={setLeagues}
               setActiveLeagueId={setActiveLeagueId}
               members={members}
+              setMembers={setMembers}
               matches={matches}
               fixtures={fixtures}
               setMatches={setMatches}

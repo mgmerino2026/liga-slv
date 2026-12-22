@@ -20,37 +20,11 @@ import {
 import Flag from './Flag';
 import ScoreWheelPicker from './ScoreWheelPicker';
 import { fetchMatchProofById, sanitizeProofUrl } from '../lib/supabase';
-
-function compressProofImage(rawDataUrl) {
-  return new Promise((resolve) => {
-    if (!rawDataUrl || !rawDataUrl.startsWith('data:image/') || rawDataUrl.length < 360_000) {
-      resolve(rawDataUrl);
-      return;
-    }
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const maxDim = 1600;
-        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round((img.width || 1) * scale));
-        canvas.height = Math.max(1, Math.round((img.height || 1) * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(rawDataUrl);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const compressed = canvas.toDataURL('image/jpeg', 0.82);
-        resolve(compressed.length < rawDataUrl.length ? compressed : rawDataUrl);
-      } catch {
-        resolve(rawDataUrl);
-      }
-    };
-    img.onerror = () => resolve(rawDataUrl);
-    img.src = rawDataUrl;
-  });
-}
+import {
+  compressProofImageDataUrl,
+  getCachedMatchProof,
+  setCachedMatchProof,
+} from '../lib/imageCompression';
 
 function isVideoProof(url) {
   return /^data:video\//i.test(String(url || '')) || /\.(mp4|webm|mov|m4v)(\?|$)/i.test(String(url || ''));
@@ -120,20 +94,31 @@ export function EditMatchModal({
     setFormError('');
 
     if (!existingUrl && match.proofLoaded === false) {
-      setLoadingProof(true);
-      fetchMatchProofById(match.id)
-        .then(({ proofUrl }) => {
-          if (cancelled) return;
-          const loaded = String(proofUrl || '');
-          setOriginalProofUrl(loaded);
-          setProofPreview((prev) => prev || loaded);
-          if (loaded && !loaded.startsWith('data:')) {
-            setProofLinkInput((prev) => prev || loaded);
-          }
-        })
-        .finally(() => {
-          if (!cancelled) setLoadingProof(false);
-        });
+      const cached = getCachedMatchProof(match.id);
+      if (cached !== null) {
+        setOriginalProofUrl(cached);
+        setProofPreview(cached);
+        if (cached && !cached.startsWith('data:')) {
+          setProofLinkInput(cached);
+        }
+        setLoadingProof(false);
+      } else {
+        setLoadingProof(true);
+        fetchMatchProofById(match.id)
+          .then(({ proofUrl }) => {
+            if (cancelled) return;
+            const loaded = String(proofUrl || '');
+            setCachedMatchProof(match.id, loaded);
+            setOriginalProofUrl(loaded);
+            setProofPreview((prev) => prev || loaded);
+            if (loaded && !loaded.startsWith('data:')) {
+              setProofLinkInput((prev) => prev || loaded);
+            }
+          })
+          .finally(() => {
+            if (!cancelled) setLoadingProof(false);
+          });
+      }
     } else {
       setLoadingProof(false);
     }
@@ -224,7 +209,7 @@ export function EditMatchModal({
       reader.onload = async () => {
         try {
           const raw = String(reader.result || '');
-          const optimized = await compressProofImage(raw);
+          const optimized = await compressProofImageDataUrl(raw);
           setProofPreview(optimized);
           setProofLinkInput('');
           setProofChanged(true);
@@ -245,12 +230,12 @@ export function EditMatchModal({
     }
 
     if (file.type.startsWith('video/')) {
-      const maxVideoBytes = 8 * 1024 * 1024;
+      const maxVideoBytes = 2 * 1024 * 1024;
       if (file.size > maxVideoBytes) {
         setFormError(
           lang === 'es'
-            ? 'El video supera 8 MB. Pega un enlace de video en su lugar.'
-            : 'Video exceeds 8 MB. Paste a video link instead.'
+            ? 'El video supera 2 MB. Para ahorrar ancho de banda, pega un enlace de video.'
+            : 'Video exceeds 2 MB. To save bandwidth, paste a video link instead.'
         );
         return;
       }

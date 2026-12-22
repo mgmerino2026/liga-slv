@@ -24,6 +24,7 @@ import DivisionBadge from './DivisionBadge';
 import Flag from './Flag';
 import WhatsAppIcon from './WhatsAppIcon';
 import { DIVISION_OPTIONS, normalizeDivision } from '../lib/divisions';
+import { compressAvatarDataUrl } from '../lib/imageCompression';
 import { BASE_PLAYER_OVR, formatFormLabel, formatFormLetter } from '../lib/stats';
 import {
   isValidE164Phone,
@@ -301,8 +302,10 @@ export function MembersDirectory({
     }
     setFormError('');
     const reader = new FileReader();
-    reader.onload = () => {
-      setDraft((prev) => ({ ...prev, avatarUrl: String(reader.result || '') }));
+    reader.onload = async () => {
+      const raw = String(reader.result || '');
+      const optimized = await compressAvatarDataUrl(raw);
+      setDraft((prev) => ({ ...prev, avatarUrl: optimized }));
     };
     reader.readAsDataURL(file);
   };
