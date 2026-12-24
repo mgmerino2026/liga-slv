@@ -13,12 +13,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import { formatLeagueFormatSummary } from '../lib/stats';
-
-function formatFlag(country) {
-  if (country === 'SV') return '🇸🇻';
-  if (country === 'US') return '🇺🇸';
-  return '🌎';
-}
+import Flag from './Flag';
 
 function BracketPlayerRow({
   player,
@@ -87,7 +82,7 @@ function BracketPlayerRow({
             onClick={() => onSelectMember?.(player.id)}
             className="min-w-0 flex-1 text-left group flex items-center gap-1.5"
           >
-            <span className="text-xs shrink-0">{formatFlag(player.country)}</span>
+            <Flag country={player.country} />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <span
@@ -836,7 +831,7 @@ export default function TournamentBracketView({
                         onClick={() => onSelectMember?.(championMember.id)}
                         className="text-base font-bold hover:text-amber-400 transition-colors inline-flex items-center gap-1.5"
                       >
-                        <span>{formatFlag(championMember.country)}</span>
+                        <Flag country={championMember.country} />
                         <span>{championMember.gamertag}</span>
                       </button>
                       {league.teamNames?.[championMember.id] && (

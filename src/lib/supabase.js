@@ -427,7 +427,8 @@ export function mapMemberFromDb(row) {
   const lastName = String(row.last_name ?? row.lastName ?? '').trim();
   const fullName = [firstName, lastName].filter(Boolean).join(' ');
 
-  const country = row.country === 'US' ? 'US' : 'SV';
+  const rawCountry = String(row.country || '').trim().toUpperCase();
+  const country = rawCountry === 'US' || rawCountry === 'HN' ? rawCountry : 'SV';
   const parsedPlatformDiv = parsePlatformWithDivision(
     row.platform,
     row.division ?? row.player_division ?? row.playerDivision ?? ''
@@ -1852,7 +1853,7 @@ const ALLOWED_PLATFORMS = new Set([
   'Mobile',
   'Other',
 ]);
-const ALLOWED_COUNTRIES = new Set(['SV', 'US']);
+const ALLOWED_COUNTRIES = new Set(['SV', 'US', 'HN']);
 
 function sanitizeHandle(raw, maxLen = 40) {
   return String(raw || '')

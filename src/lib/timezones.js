@@ -46,7 +46,9 @@ export function isValidTimezone(tz) {
 export function normalizeTimezone(tz, country = 'SV') {
   const value = String(tz || '').trim();
   if (value && isValidTimezone(value)) return value;
-  return country === 'US' ? 'America/New_York' : 'America/El_Salvador';
+  if (country === 'US') return 'America/New_York';
+  if (country === 'HN') return 'America/Tegucigalpa';
+  return 'America/El_Salvador';
 }
 
 export function getShortTimezoneLabel(tz) {

@@ -2539,6 +2539,7 @@ export function AdminControls({
                           {lang === 'es' ? 'Todas las Ubicaciones' : 'All Locations'}
                         </option>
                         <option value="SV">El Salvador (SV)</option>
+                        <option value="HN">Honduras (HN)</option>
                         <option value="US">United States (US)</option>
                       </select>
                     </div>
@@ -2736,6 +2737,7 @@ export function AdminControls({
                       {lang === 'es' ? 'Todas las Ubicaciones' : 'All Locations'}
                     </option>
                     <option value="SV">El Salvador (SV)</option>
+                    <option value="HN">Honduras (HN)</option>
                     <option value="US">United States (US)</option>
                   </select>
                 </div>

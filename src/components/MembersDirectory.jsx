@@ -246,7 +246,7 @@ export function MembersDirectory({
       quote: member.quote || '',
       phone: member.phone || '',
       role: member.role === 'admin' ? 'admin' : 'player',
-      country: member.country === 'US' ? 'US' : 'SV',
+      country: member.country === 'US' || member.country === 'HN' ? member.country : 'SV',
       timezone: normalizeTimezone(member.timezone, member.country),
       rating: BASE_PLAYER_OVR,
       color: member.color || '#10b981',
@@ -1383,12 +1383,12 @@ export function MembersDirectory({
                   value={draft.phone}
                   onChange={(e) => setDraft((prev) => ({ ...prev, phone: e.target.value }))}
                   className={inputClass}
-                  placeholder="+15551234567 or +50371234567"
+                  placeholder="+15551234567, +50371234567, or +50491234567"
                 />
                 <p className={`mt-1 text-[10px] ${mutedText}`}>
                   {lang === 'es'
-                    ? 'Incluye código de país con signo + (ej. +50371234567, +15551234567).'
-                    : 'Include "+" and country code with digits only (e.g. +15551234567, +50371234567).'}
+                    ? 'Incluye código de país con signo + (ej. +50371234567, +50491234567, +15551234567).'
+                    : 'Include "+" and country code with digits only (e.g. +15551234567, +50371234567, +50491234567).'}
                 </p>
               </div>
 
@@ -1423,6 +1423,7 @@ export function MembersDirectory({
                     className={inputClass}
                   >
                     <option value="SV">El Salvador (SV)</option>
+                    <option value="HN">Honduras (HN)</option>
                     <option value="US">United States (US)</option>
                   </select>
                 </div>
