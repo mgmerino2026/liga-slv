@@ -242,12 +242,17 @@ function persistActiveTab(tab) {
 
 function readInitialLang() {
   try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const saved = window.localStorage.getItem(ACTIVE_LANG_STORAGE_KEY);
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const urlLang = String(params.get('lang') || '').trim().toLowerCase();
+      if (urlLang === 'en' || urlLang === 'es') return urlLang;
+      const saved = window.localStorage?.getItem(ACTIVE_LANG_STORAGE_KEY);
       if (saved === 'en' || saved === 'es') return saved;
+      const browserLang = String(window.navigator?.language || '').toLowerCase();
+      if (browserLang.startsWith('es')) return 'es';
     }
   } catch {
-    // Ignore storage errors
+    // Ignore storage/URL errors
   }
   return 'en';
 }
@@ -4750,6 +4755,7 @@ export default function App() {
       <AuthModal
         open={showAuthModal}
         lang={lang}
+        onChangeLang={setLang}
         isLight={isLight}
         surfaceBg={surfaceBg}
         mutedText={mutedText}
