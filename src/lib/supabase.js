@@ -498,7 +498,66 @@ export function sanitizePlayoffConfig(raw, fallbackMatchLegs = 'home_away') {
   };
 }
 
+export function sanitizeSeasonOutcome(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const applied = Boolean(raw.applied);
+  const deductionsEnabled = raw.deductionsEnabled !== false;
+  const completedAt = sanitizeIsoTimestamp(raw.completedAt || '') || '';
+  const exemptKeys = Array.isArray(raw.exemptKeys)
+    ? [...new Set(raw.exemptKeys.map(String).filter(Boolean))]
+    : [];
+  const rawPenalties =
+    raw.penaltiesByMemberId && typeof raw.penaltiesByMemberId === 'object'
+      ? raw.penaltiesByMemberId
+      : {};
+  const penaltiesByMemberId = {};
+  for (const [memberId, entry] of Object.entries(rawPenalties)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const items = Array.isArray(entry.items)
+      ? entry.items
+          .filter((it) => it && typeof it === 'object' && it.opponentId)
+          .map((it) => ({
+            opponentId: String(it.opponentId),
+            opponentGamertag: String(it.opponentGamertag || it.opponentId).trim(),
+            opponentCountry: String(it.opponentCountry || 'SV'),
+            playedCount: Math.max(0, Number(it.playedCount) || 0),
+            requiredCount: Math.max(1, Number(it.requiredCount) || 1),
+            missingGames: Math.max(0, Number(it.missingGames) || 0),
+            gws: Array.isArray(it.gws)
+              ? it.gws.map((g) => Math.max(1, Number(g) || 1))
+              : [],
+            exempt: Boolean(it.exempt),
+            pointsDeducted: Math.max(0, Number(it.pointsDeducted) || 0),
+          }))
+      : [];
+    const deductedPoints = Math.max(
+      0,
+      Number(entry.deductedPoints) ||
+        items.reduce((sum, it) => sum + (it.exempt ? 0 : it.pointsDeducted), 0)
+    );
+    penaltiesByMemberId[String(memberId)] = {
+      deductedPoints,
+      basePoints: Number(entry.basePoints) || 0,
+      finalPoints: Number.isFinite(Number(entry.finalPoints))
+        ? Number(entry.finalPoints)
+        : (Number(entry.basePoints) || 0) - deductedPoints,
+      items,
+    };
+  }
+  if (!applied && Object.keys(penaltiesByMemberId).length === 0) {
+    return null;
+  }
+  return {
+    applied,
+    deductionsEnabled,
+    completedAt,
+    exemptKeys,
+    penaltiesByMemberId,
+  };
+}
+
 const playoffConfigCacheByLeagueId = new Map();
+const seasonOutcomeCacheByLeagueId = new Map();
 
 export function mapLeagueFromDb(row) {
   if (!row) return null;
@@ -520,9 +579,11 @@ export function mapLeagueFromDb(row) {
     rawTeamNames,
     row.removed_players ?? row.removedPlayers,
     row.playoff_config ?? row.playoffConfig,
-    matchLegs
+    matchLegs,
+    row.season_outcome ?? row.seasonOutcome
   );
   playoffConfigCacheByLeagueId.set(String(row.id), unpacked.playoffConfig);
+  seasonOutcomeCacheByLeagueId.set(String(row.id), unpacked.seasonOutcome);
   return {
     id: String(row.id),
     name: String(row.name || ''),
@@ -544,11 +605,13 @@ export function mapLeagueFromDb(row) {
     teamNames: unpacked.teamNames,
     removedPlayers: unpacked.removedPlayers,
     playoffConfig: unpacked.playoffConfig,
+    seasonOutcome: unpacked.seasonOutcome,
   };
 }
 
 const REMOVED_PLAYERS_META_KEY = '__removed_players__';
 const PLAYOFF_CONFIG_META_KEY = '__playoff_config__';
+const SEASON_OUTCOME_META_KEY = '__season_outcome__';
 
 export function sanitizeRemovedPlayersList(raw) {
   let list = raw;
@@ -599,11 +662,13 @@ function unpackTeamNamesAndArchive(
   rawTeamNames,
   rawRemovedPlayers,
   rawPlayoffConfig = null,
-  fallbackMatchLegs = 'home_away'
+  fallbackMatchLegs = 'home_away',
+  rawSeasonOutcome = null
 ) {
   const cleanTeamNames = {};
   let embeddedArchive = [];
   let embeddedPlayoffConfig = null;
+  let embeddedSeasonOutcome = null;
   if (rawTeamNames && typeof rawTeamNames === 'object') {
     for (const [k, v] of Object.entries(rawTeamNames)) {
       if (k === REMOVED_PLAYERS_META_KEY) {
@@ -612,6 +677,10 @@ function unpackTeamNamesAndArchive(
       }
       if (k === PLAYOFF_CONFIG_META_KEY) {
         embeddedPlayoffConfig = v;
+        continue;
+      }
+      if (k === SEASON_OUTCOME_META_KEY) {
+        embeddedSeasonOutcome = v;
         continue;
       }
       if (typeof v === 'string' && v.trim()) {
@@ -627,14 +696,26 @@ function unpackTeamNamesAndArchive(
       rawPlayoffConfig || embeddedPlayoffConfig,
       fallbackMatchLegs
     ),
+    seasonOutcome: sanitizeSeasonOutcome(rawSeasonOutcome || embeddedSeasonOutcome),
   };
 }
 
-function packTeamNamesWithArchive(teamNames, removedPlayers, playoffConfig = null) {
+function packTeamNamesWithArchive(
+  teamNames,
+  removedPlayers,
+  playoffConfig = null,
+  seasonOutcome = null
+) {
   const packed = {};
   if (teamNames && typeof teamNames === 'object') {
     for (const [k, v] of Object.entries(teamNames)) {
-      if (k === REMOVED_PLAYERS_META_KEY || k === PLAYOFF_CONFIG_META_KEY) continue;
+      if (
+        k === REMOVED_PLAYERS_META_KEY ||
+        k === PLAYOFF_CONFIG_META_KEY ||
+        k === SEASON_OUTCOME_META_KEY
+      ) {
+        continue;
+      }
       const trimmed = String(v || '').trim();
       if (trimmed) {
         packed[String(k)] = trimmed;
@@ -648,6 +729,10 @@ function packTeamNamesWithArchive(teamNames, removedPlayers, playoffConfig = nul
   if (playoffConfig && typeof playoffConfig === 'object') {
     packed[PLAYOFF_CONFIG_META_KEY] = sanitizePlayoffConfig(playoffConfig);
   }
+  const cleanSeasonOutcome = sanitizeSeasonOutcome(seasonOutcome);
+  if (cleanSeasonOutcome) {
+    packed[SEASON_OUTCOME_META_KEY] = cleanSeasonOutcome;
+  }
   return packed;
 }
 
@@ -657,8 +742,10 @@ export function mapLeagueToDb(league) {
   const format = normalizeLeagueFormat(league.format);
   const matchLegs = league.matchLegs === 'home_away' ? 'home_away' : 'single';
   const cleanPlayoffConfig = sanitizePlayoffConfig(league.playoffConfig, matchLegs);
+  const cleanSeasonOutcome = sanitizeSeasonOutcome(league.seasonOutcome);
   if (league.id) {
     playoffConfigCacheByLeagueId.set(String(league.id), cleanPlayoffConfig);
+    seasonOutcomeCacheByLeagueId.set(String(league.id), cleanSeasonOutcome);
   }
   return {
     id: String(league.id),
@@ -681,7 +768,8 @@ export function mapLeagueToDb(league) {
     team_names: packTeamNamesWithArchive(
       league.teamNames,
       league.removedPlayers,
-      format === 'league_playoffs' || league.playoffConfig ? cleanPlayoffConfig : null
+      format === 'league_playoffs' || league.playoffConfig ? cleanPlayoffConfig : null,
+      cleanSeasonOutcome
     ),
   };
 }
@@ -1204,8 +1292,13 @@ export async function saveLeagueSettings(league) {
       league.playoffConfig ?? playoffConfigCacheByLeagueId.get(String(league.id)),
       matchLegs
     );
+    const resolvedSeasonOutcome =
+      league.seasonOutcome !== undefined
+        ? sanitizeSeasonOutcome(league.seasonOutcome)
+        : seasonOutcomeCacheByLeagueId.get(String(league.id)) || null;
     if (league.id) {
       playoffConfigCacheByLeagueId.set(String(league.id), cleanPlayoffConfig);
+      seasonOutcomeCacheByLeagueId.set(String(league.id), resolvedSeasonOutcome);
     }
     const payload = {
       name: String(league.name || '').trim(),
@@ -1223,12 +1316,15 @@ export async function saveLeagueSettings(league) {
       format,
       match_legs: matchLegs,
       final_legs: league.finalLegs === 'home_away' ? 'home_away' : 'single',
-      ...(league.teamNames !== undefined || league.playoffConfig !== undefined
+      ...(league.teamNames !== undefined ||
+      league.playoffConfig !== undefined ||
+      league.seasonOutcome !== undefined
         ? {
             team_names: packTeamNamesWithArchive(
               league.teamNames || {},
               league.removedPlayers || [],
-              format === 'league_playoffs' || league.playoffConfig ? cleanPlayoffConfig : null
+              format === 'league_playoffs' || league.playoffConfig ? cleanPlayoffConfig : null,
+              resolvedSeasonOutcome
             ),
           }
         : {}),
@@ -1286,6 +1382,7 @@ export async function saveLeagueRoster(
     playoffConfig !== undefined
       ? playoffConfig
       : playoffConfigCacheByLeagueId.get(String(leagueId)) || null;
+  const resolvedSeasonOutcome = seasonOutcomeCacheByLeagueId.get(String(leagueId)) || null;
   if (playoffConfig && typeof playoffConfig === 'object') {
     playoffConfigCacheByLeagueId.set(String(leagueId), sanitizePlayoffConfig(playoffConfig));
   }
@@ -1297,6 +1394,7 @@ export async function saveLeagueRoster(
         teamNames,
         removedPlayers: cleanRemovedPlayers,
         ...(resolvedPlayoffConfig ? { playoffConfig: resolvedPlayoffConfig } : {}),
+        ...(resolvedSeasonOutcome ? { seasonOutcome: resolvedSeasonOutcome } : {}),
         ...(resolvedMaxClubs != null ? { maxClubs: resolvedMaxClubs } : {}),
       },
       error: null,
@@ -1307,7 +1405,8 @@ export async function saveLeagueRoster(
     const safeTeamNames = packTeamNamesWithArchive(
       teamNames,
       cleanRemovedPlayers,
-      resolvedPlayoffConfig
+      resolvedPlayoffConfig,
+      resolvedSeasonOutcome
     );
 
     const updatePayload = {

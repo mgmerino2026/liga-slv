@@ -1,5 +1,15 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Award, BarChart3, Camera, Check, Shield, Sparkles, Trash2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Award,
+  BarChart3,
+  Camera,
+  Check,
+  Shield,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import DivisionBadge from './DivisionBadge';
 import Flag from './Flag';
 import WhatsAppIcon from './WhatsAppIcon';
@@ -567,6 +577,63 @@ export function PlayerStatsModal({
                   </div>
                 </div>
               </div>
+
+              {(pRow.penaltyPts || 0) > 0 && (
+                <div
+                  className={`p-4 rounded-2xl border space-y-2.5 ${
+                    isLight
+                      ? 'bg-rose-50 border-rose-200 text-rose-900'
+                      : 'bg-rose-500/10 border-rose-500/35 text-rose-200'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-black inline-flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                      {lang === 'es'
+                        ? 'Deducciones Oficiales de Temporada'
+                        : 'Official Season Point Deductions'}
+                    </span>
+                    <span className="font-black text-rose-400 tabular-nums">
+                      -{pRow.penaltyPts} pts ({pRow.basePts} → {pRow.pts})
+                    </span>
+                  </div>
+                  {Array.isArray(pRow.penaltyItems) && pRow.penaltyItems.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] opacity-85">
+                        {lang === 'es'
+                          ? 'Partidos sin completar que generaron deducción (-1 pt por rival):'
+                          : 'Uncompleted opponent series that resulted in a deduction (-1 pt per rival):'}
+                      </p>
+                      {pRow.penaltyItems.map((it) => (
+                        <div
+                          key={it.opponentId}
+                          className={`flex items-center justify-between gap-2 text-[11px] px-2.5 py-1.5 rounded-lg border ${
+                            isLight
+                              ? 'bg-white border-rose-200/80'
+                              : 'bg-slate-950/70 border-rose-500/20'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0 truncate">
+                            <span className="font-bold truncate">vs {it.opponentGamertag}</span>
+                            <Flag country={it.opponentCountry} />
+                            {it.gws?.length > 0 && (
+                              <span className={`font-mono text-[10px] ${mutedText}`}>
+                                {lang === 'es'
+                                  ? `J${it.gws.join(', J')}`
+                                  : `GW ${it.gws.join(', ')}`}
+                              </span>
+                            )}
+                          </span>
+                          <span className="font-bold text-rose-400 shrink-0 tabular-nums">
+                            {it.playedCount}/{it.requiredCount}{' '}
+                            {lang === 'es' ? 'jugado(s)' : 'played'} · -{it.pointsDeducted} pt
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Rating Trend SVG */}
               <div

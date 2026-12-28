@@ -390,6 +390,7 @@ export function AdminControls({
   cleaningDuplicates = false,
   onCleanupDuplicateFixtures,
   onCompleteLeagueSeason,
+  onReviewSeasonOutcome,
   onToggleAiOcr,
   onPersistAiOcrOverride,
   lang,
@@ -492,7 +493,13 @@ export function AdminControls({
   const handleToggleLeagueStatus = async (target = league) => {
     const nextStatus = target.status === 'active' ? 'paused' : 'active';
     const previousLeague = target;
-    const updatedLeague = { ...target, status: nextStatus };
+    const updatedLeague = {
+      ...target,
+      status: nextStatus,
+      ...(target.status === 'completed' && nextStatus === 'active'
+        ? { seasonOutcome: null }
+        : {}),
+    };
     updateLeagueInList(target.id, updatedLeague);
 
     const { error } = await saveLeagueSettings(updatedLeague);
@@ -1179,9 +1186,27 @@ export function AdminControls({
                           ? (lang === 'es' ? 'Reabrir Liga' : 'Reopen League')
                           : (lang === 'es' ? 'Iniciar Liga' : 'Start League')}
                     </button>
+                    {item.format !== 'bracket' && onReviewSeasonOutcome && (
+                      <button
+                        onClick={() => onReviewSeasonOutcome(item)}
+                        className="px-3.5 py-2 rounded-xl bg-amber-600/90 hover:bg-amber-500 text-white text-xs font-bold"
+                      >
+                        {item.status === 'completed'
+                          ? lang === 'es'
+                            ? 'Ver Deducciones'
+                            : 'View Deductions'
+                          : lang === 'es'
+                            ? 'Revisar Resultado Final'
+                            : 'Review Expected Outcome'}
+                      </button>
+                    )}
                     {item.status !== 'completed' && onCompleteLeagueSeason && (
                       <button
-                        onClick={() => onCompleteLeagueSeason(item)}
+                        onClick={() =>
+                          item.format !== 'bracket' && onReviewSeasonOutcome
+                            ? onReviewSeasonOutcome(item)
+                            : onCompleteLeagueSeason(item)
+                        }
                         className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold"
                       >
                         {lang === 'es' ? 'Finalizar y Coronar' : 'Complete Season'}

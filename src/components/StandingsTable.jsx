@@ -1,5 +1,13 @@
 import React, { useState } from 'react';
-import { BarChart3, ChevronDown, ChevronUp, Medal, Trophy } from 'lucide-react';
+import {
+  AlertTriangle,
+  BarChart3,
+  ChevronDown,
+  ChevronUp,
+  Medal,
+  Scale,
+  Trophy,
+} from 'lucide-react';
 import DivisionBadge from './DivisionBadge';
 import Flag from './Flag';
 import { ClubCrest } from './TeamSquadModal';
@@ -9,9 +17,12 @@ export function StandingsTable({
   standings,
   leagueTitle = '',
   leagueSeason = '',
+  leagueStatus = 'active',
   isActiveLeague = true,
   isHybridPlayoffs = false,
   playoffQualification = null,
+  currentUserId = null,
+  onOpenSeasonOutcome = null,
   defaultCollapsed = false,
   onSelectLeague,
   lang,
@@ -24,6 +35,14 @@ export function StandingsTable({
   const { findTeamByName } = useFcTeamsCatalog();
   const leader = standings[0];
   const hasAnyTeam = standings.some((row) => Boolean(row.team));
+  const totalDeductedPlayers = standings.filter((row) => (row.penaltyPts || 0) > 0).length;
+  const hasAppliedDeductions = totalDeductedPlayers > 0;
+  const myDeductionRow =
+    currentUserId && hasAppliedDeductions
+      ? standings.find(
+          (row) => String(row.id) === String(currentUserId) && (row.penaltyPts || 0) > 0
+        ) || null
+      : null;
 
   const winText = isLight ? 'text-emerald-700' : 'text-emerald-400';
   const drawText = isLight ? 'text-amber-700' : 'text-amber-400';
@@ -151,7 +170,37 @@ export function StandingsTable({
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenSeasonOutcome && standings.length > 0 && (
+            <button
+              type="button"
+              onClick={onOpenSeasonOutcome}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                hasAppliedDeductions
+                  ? isLight
+                    ? 'border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700'
+                    : 'border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300'
+                  : isLight
+                    ? 'border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800'
+                    : 'border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300'
+              }`}
+            >
+              <Scale className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {hasAppliedDeductions
+                  ? lang === 'es'
+                    ? 'Ver Deducciones'
+                    : 'View Deductions'
+                  : leagueStatus === 'completed'
+                    ? lang === 'es'
+                      ? 'Resultado Final'
+                      : 'Final Outcome'
+                    : lang === 'es'
+                      ? 'Resultado Esperado'
+                      : 'Expected Outcome'}
+              </span>
+            </button>
+          )}
           {leagueTitle && !isActiveLeague && onSelectLeague && (
             <button
               type="button"
@@ -189,6 +238,74 @@ export function StandingsTable({
           </button>
         </div>
       </div>
+
+      {!collapsed && hasAppliedDeductions && (
+        <div
+          className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+            myDeductionRow
+              ? isLight
+                ? 'bg-rose-50 border-rose-200 text-rose-900'
+                : 'bg-rose-500/10 border-rose-500/35 text-rose-200'
+              : isLight
+                ? 'bg-amber-50 border-amber-200 text-amber-900'
+                : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+          }`}
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertTriangle
+              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                myDeductionRow ? 'text-rose-400' : 'text-amber-400'
+              }`}
+            />
+            <div className="min-w-0 space-y-0.5">
+              {myDeductionRow ? (
+                <>
+                  <p className="font-black">
+                    {lang === 'es'
+                      ? `Ajuste de Cierre: Se dedujeron -${myDeductionRow.penaltyPts} pt(s) a tu puntaje (${myDeductionRow.basePts} → ${myDeductionRow.pts} pts)`
+                      : `Final Season Adjustment: -${myDeductionRow.penaltyPts} pt(s) deducted from your total (${myDeductionRow.basePts} → ${myDeductionRow.pts} pts)`}
+                  </p>
+                  {myDeductionRow.penaltyItems?.length > 0 && (
+                    <p className="text-[11px] opacity-90">
+                      {lang === 'es' ? 'Partidos sin completar: ' : 'Uncompleted rivals: '}
+                      {myDeductionRow.penaltyItems
+                        .map((it) => {
+                          const gwTxt =
+                            it.gws?.length > 0
+                              ? lang === 'es'
+                                ? ` (J${it.gws.join(', J')})`
+                                : ` (GW ${it.gws.join(', ')})`
+                              : '';
+                          return `vs ${it.opponentGamertag}${gwTxt}`;
+                        })
+                        .join(' · ')}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="font-bold">
+                  {lang === 'es'
+                    ? `Deducciones oficiales aplicadas a ${totalDeductedPlayers} jugador(es) por partidos sin completar (-1 pt por rival).`
+                    : `Official end-of-season deductions applied to ${totalDeductedPlayers} player(s) for unplayed opponents (-1 pt per rival).`}
+                </p>
+              )}
+            </div>
+          </div>
+          {onOpenSeasonOutcome && (
+            <button
+              type="button"
+              onClick={onOpenSeasonOutcome}
+              className={`px-3 py-1.5 rounded-lg text-[11px] font-bold shrink-0 self-start sm:self-center transition-colors ${
+                myDeductionRow
+                  ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                  : 'bg-amber-600 hover:bg-amber-500 text-white'
+              }`}
+            >
+              {lang === 'es' ? 'Ver Detalle Completo' : 'Inspect All Deductions'}
+            </button>
+          )}
+        </div>
+      )}
 
       {!collapsed && (
         <>
@@ -289,8 +406,13 @@ export function StandingsTable({
                             {row.gd > 0 ? `+${row.gd}` : row.gd}
                           </span>
 
-                          <span className={`text-sm font-black text-right tabular-nums ${winText}`}>
+                          <span className={`text-sm font-black text-right tabular-nums leading-tight ${winText}`}>
                             {row.pts}
+                            {(row.penaltyPts || 0) > 0 && (
+                              <span className="block text-[9px] font-black text-rose-400">
+                                -{row.penaltyPts}
+                              </span>
+                            )}
                           </span>
                         </div>
 
@@ -538,7 +660,34 @@ export function StandingsTable({
                           {row.winPct}%
                         </td>
                         <td className={`py-3 px-2 text-center text-base font-black tabular-nums ${winText}`}>
-                          {row.pts}
+                          <div className="inline-flex items-center justify-center gap-1">
+                            <span>{row.pts}</span>
+                            {(row.penaltyPts || 0) > 0 && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (onOpenSeasonOutcome) {
+                                    onOpenSeasonOutcome();
+                                  } else {
+                                    onInspectMember(row.id);
+                                  }
+                                }}
+                                title={
+                                  row.penaltyItems?.length > 0
+                                    ? `${lang === 'es' ? 'Deducción por rivales sin completar' : 'Deducted for unplayed opponents'}: ${row.penaltyItems
+                                        .map((it) => `vs ${it.opponentGamertag}`)
+                                        .join(', ')}`
+                                    : lang === 'es'
+                                      ? `-${row.penaltyPts} pt(s) deducidos`
+                                      : `-${row.penaltyPts} pt(s) deducted`
+                                }
+                                className="px-1 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-400 text-[10px] font-black leading-none hover:bg-rose-500/25 transition-colors"
+                              >
+                                -{row.penaltyPts}
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );

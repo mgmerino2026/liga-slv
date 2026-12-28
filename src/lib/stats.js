@@ -152,17 +152,42 @@ export function computeLeagueStandings(league, matches, members) {
     a.ovr = applyOvrMatchDelta(a.ovr, as, hs);
   });
 
+  const appliedOutcome =
+    league?.seasonOutcome?.applied && league.seasonOutcome.deductionsEnabled
+      ? league.seasonOutcome
+      : null;
+
   return Object.values(map)
-    .map((r) => ({
-      ...r,
-      ovr: Number(r.ovr.toFixed(1)),
-      gd: r.gf - r.ga,
-      winPct: r.p > 0 ? Math.round((r.w / r.p) * 100) : 0,
-      ppg: r.p > 0 ? Number((r.pts / r.p).toFixed(2)) : 0,
-      gpg: r.p > 0 ? Number((r.gf / r.p).toFixed(2)) : 0,
-      gapg: r.p > 0 ? Number((r.ga / r.p).toFixed(2)) : 0,
-      recentForm: r.form.slice(-5),
-    }))
+    .map((r) => {
+      const basePts = r.pts;
+      const penRecord = appliedOutcome?.penaltiesByMemberId?.[r.id] || null;
+      const penaltyItems = Array.isArray(penRecord?.items)
+        ? penRecord.items.filter((it) => !it.exempt && (Number(it.pointsDeducted) || 0) > 0)
+        : [];
+      const penaltyPts = penRecord
+        ? Math.max(
+            0,
+            Number(penRecord.deductedPoints) ||
+              penaltyItems.reduce((sum, it) => sum + (Number(it.pointsDeducted) || 0), 0)
+          )
+        : 0;
+      const finalPts = basePts - penaltyPts;
+
+      return {
+        ...r,
+        basePts,
+        penaltyPts,
+        penaltyItems,
+        pts: finalPts,
+        ovr: Number(r.ovr.toFixed(1)),
+        gd: r.gf - r.ga,
+        winPct: r.p > 0 ? Math.round((r.w / r.p) * 100) : 0,
+        ppg: r.p > 0 ? Number((finalPts / r.p).toFixed(2)) : 0,
+        gpg: r.p > 0 ? Number((r.gf / r.p).toFixed(2)) : 0,
+        gapg: r.p > 0 ? Number((r.ga / r.p).toFixed(2)) : 0,
+        recentForm: r.form.slice(-5),
+      };
+    })
     .sort(
       (a, b) =>
         b.pts - a.pts ||
@@ -171,6 +196,191 @@ export function computeLeagueStandings(league, matches, members) {
         b.w - a.w ||
         a.gamertag.localeCompare(b.gamertag)
     );
+}
+
+/**
+ * Computes the projected final table for a tournament if the season closes now,
+ * applying Official Rule 6 (-1 pt per opponent whose scheduled matches were not completed)
+ * with optional per-pair exemptions for Admin review before finalizing the season.
+ */
+export function computeExpectedSeasonOutcome(
+  league,
+  matches = [],
+  fixtures = [],
+  members = [],
+  options = {}
+) {
+  if (!league) return null;
+  const applyDeductions =
+    options.applyDeductions !== undefined
+      ? Boolean(options.applyDeductions)
+      : league.noShowPenalty !== false;
+  const exemptSet = new Set(
+    Array.isArray(options.exemptKeys)
+      ? options.exemptKeys.map(String)
+      : options.exemptKeys instanceof Set
+        ? [...options.exemptKeys].map(String)
+        : []
+  );
+
+  // Compute raw base standings strictly without any previously applied seasonOutcome
+  const rawLeague = { ...league, seasonOutcome: null };
+  const baseStandings = computeLeagueStandings(rawLeague, matches, members);
+  const currentRankById = new Map(baseStandings.map((row, idx) => [String(row.id), idx + 1]));
+
+  const rosterIds = [...new Set((league.memberIds || []).map(String).filter(Boolean))];
+  const memberById = new Map((members || []).map((m) => [String(m.id), m]));
+  const requiredGamesPerOpponent = league.matchLegs === 'home_away' ? 2 : 1;
+
+  const pairKey = (a, b) => (String(a) < String(b) ? `${a}::${b}` : `${b}::${a}`);
+  const approvedPairCounts = new Map();
+  const pendingPairCounts = new Map();
+  let totalPendingMatches = 0;
+
+  (matches || []).forEach((mt) => {
+    if (mt.leagueId !== league.id) return;
+    if (league.format === 'league_playoffs' && isPlayoffMatchGw(mt.gw)) return;
+    const key = pairKey(mt.homeId, mt.awayId);
+    if (mt.status === 'approved') {
+      approvedPairCounts.set(key, (approvedPairCounts.get(key) || 0) + 1);
+    } else if (mt.status === 'pending') {
+      pendingPairCounts.set(key, (pendingPairCounts.get(key) || 0) + 1);
+      totalPendingMatches += 1;
+    }
+  });
+
+  const fixtureGwsByPair = new Map();
+  (fixtures || []).forEach((fx) => {
+    if (fx.leagueId !== league.id) return;
+    if (league.format === 'league_playoffs' && isPlayoffMatchGw(fx.gw)) return;
+    const key = pairKey(fx.homeId, fx.awayId);
+    if (!fixtureGwsByPair.has(key)) fixtureGwsByPair.set(key, []);
+    fixtureGwsByPair.get(key).push(Math.max(1, Number(fx.gw) || 1));
+  });
+
+  const penaltiesByMemberId = {};
+  let totalIncompleteSeries = 0;
+  let totalDeductedPoints = 0;
+
+  const projectedRows = baseStandings
+    .map((row) => {
+      const playerId = String(row.id);
+      const unplayedOpponents = [];
+      let completedOpponentsCount = 0;
+
+      rosterIds.forEach((oppId) => {
+        if (oppId === playerId) return;
+        const pKey = pairKey(playerId, oppId);
+        const playedCount = approvedPairCounts.get(pKey) || 0;
+        const pendingCount = pendingPairCounts.get(pKey) || 0;
+        if (playedCount >= requiredGamesPerOpponent) {
+          completedOpponentsCount += 1;
+          return;
+        }
+        const missingGames = requiredGamesPerOpponent - playedCount;
+        const exemptKey = `${playerId}::${oppId}`;
+        const exempt = exemptSet.has(exemptKey);
+        const pointsDeducted = applyDeductions && !exempt ? 1 : 0;
+        const oppMember = memberById.get(oppId);
+        const gws = [...new Set(fixtureGwsByPair.get(pKey) || [])].sort((a, b) => a - b);
+
+        unplayedOpponents.push({
+          key: exemptKey,
+          opponentId: oppId,
+          opponentGamertag: oppMember?.gamertag || oppId,
+          opponentCountry: oppMember?.country || 'SV',
+          opponentTeam: league.teamNames?.[oppId] || '',
+          playedCount,
+          requiredCount: requiredGamesPerOpponent,
+          missingGames,
+          pendingCount,
+          gws,
+          exempt,
+          pointsDeducted,
+        });
+      });
+
+      unplayedOpponents.sort((a, b) => {
+        const gwA = a.gws[0] ?? 9999;
+        const gwB = b.gws[0] ?? 9999;
+        return gwA - gwB || a.opponentGamertag.localeCompare(b.opponentGamertag);
+      });
+
+      const deductedPoints = unplayedOpponents.reduce(
+        (sum, item) => sum + (item.exempt ? 0 : item.pointsDeducted),
+        0
+      );
+      totalIncompleteSeries += unplayedOpponents.length;
+      totalDeductedPoints += deductedPoints;
+
+      const basePts = row.basePts ?? row.pts;
+      const finalPts = basePts - deductedPoints;
+
+      if (unplayedOpponents.length > 0) {
+        penaltiesByMemberId[playerId] = {
+          deductedPoints,
+          basePoints: basePts,
+          finalPoints: finalPts,
+          items: unplayedOpponents.map((item) => ({
+            opponentId: item.opponentId,
+            opponentGamertag: item.opponentGamertag,
+            opponentCountry: item.opponentCountry,
+            playedCount: item.playedCount,
+            requiredCount: item.requiredCount,
+            missingGames: item.missingGames,
+            gws: item.gws,
+            exempt: item.exempt,
+            pointsDeducted: item.pointsDeducted,
+          })),
+        };
+      }
+
+      return {
+        ...row,
+        basePts,
+        deductedPoints,
+        finalPts,
+        currentRank: currentRankById.get(playerId) || 1,
+        completedOpponentsCount,
+        totalOpponentsCount: Math.max(0, rosterIds.length - 1),
+        unplayedOpponents,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.finalPts - a.finalPts ||
+        b.gd - a.gd ||
+        b.gf - a.gf ||
+        b.w - a.w ||
+        a.gamertag.localeCompare(b.gamertag)
+    )
+    .map((row, idx) => ({
+      ...row,
+      projectedRank: idx + 1,
+      rankDelta: row.currentRank - (idx + 1),
+    }));
+
+  const totalAffectedPlayers = projectedRows.filter((r) => r.deductedPoints > 0).length;
+
+  return {
+    leagueId: league.id,
+    applyDeductions,
+    requiredGamesPerOpponent,
+    totalPendingMatches,
+    totalIncompleteSeries,
+    totalAffectedPlayers,
+    totalDeductedPoints,
+    rows: projectedRows,
+    projectedChampion: projectedRows[0] || null,
+    projectedRunnerUp: projectedRows[1] || null,
+    seasonOutcomePayload: {
+      applied: true,
+      deductionsEnabled: applyDeductions,
+      completedAt: new Date().toISOString(),
+      exemptKeys: [...exemptSet],
+      penaltiesByMemberId,
+    },
+  };
 }
 
 export function computePlayerDetailedStats(member, leagueMatches, allLeagues, fixtures = []) {

@@ -22,6 +22,7 @@ import PlayerMatchAlerts from './components/PlayerMatchAlerts';
 import PlayerStatsModal from './components/PlayerStatsModal';
 import ProofViewerModal from './components/ProofViewerModal';
 import ScheduleMatchModal from './components/ScheduleMatchModal';
+import SeasonOutcomeModal from './components/SeasonOutcomeModal';
 import Sidebar from './components/Sidebar';
 import StandingsTable from './components/StandingsTable';
 import SubmitResultView from './components/SubmitResultView';
@@ -365,6 +366,7 @@ export default function App() {
   const [focusNonce, setFocusNonce] = useState(0);
   const [dismissedMatchAlertIds, setDismissedMatchAlertIds] = useState([]);
   const [scheduleFixture, setScheduleFixture] = useState(null);
+  const [seasonOutcomeLeagueId, setSeasonOutcomeLeagueId] = useState(null);
   const [inspectMemberId, setInspectMemberId] = useState(null);
   const [statsTab, setStatsTab] = useState('ratings');
   const [toast, setToast] = useState('');
@@ -1416,13 +1418,22 @@ export default function App() {
     showToast(lang === 'es' ? 'Placa eliminada.' : 'Special plaque removed.');
   };
 
-  const handleCompleteLeagueSeason = async (targetLeagueOrId, championIdOverride = '') => {
+  const handleCompleteLeagueSeason = async (
+    targetLeagueOrId,
+    championIdOverride = '',
+    seasonOutcomeOverride = null
+  ) => {
     const targetLeague =
       typeof targetLeagueOrId === 'string'
         ? leagues.find((lg) => lg.id === targetLeagueOrId) || league
         : targetLeagueOrId || league;
     if (!isAdmin || !targetLeague) return false;
-    const table = computeLeagueStandings(targetLeague, matches, members);
+    const resolvedSeasonOutcome =
+      seasonOutcomeOverride !== null ? seasonOutcomeOverride : targetLeague.seasonOutcome || null;
+    const leagueForTable = resolvedSeasonOutcome
+      ? { ...targetLeague, seasonOutcome: resolvedSeasonOutcome }
+      : targetLeague;
+    const table = computeLeagueStandings(leagueForTable, matches, members);
     const bracketChampId =
       targetLeague.format === 'bracket'
         ? computeTournamentBracket(targetLeague, matches, fixtures, members)?.championId || ''
@@ -1435,6 +1446,7 @@ export default function App() {
       ...targetLeague,
       status: 'completed',
       championId: resolvedChampionId,
+      seasonOutcome: resolvedSeasonOutcome,
     };
     const previousLeagues = leagues;
     setLeagues((prev) =>
@@ -1461,6 +1473,52 @@ export default function App() {
         : lang === 'es'
           ? `¡${targetLeague.name} marcada como completada!`
           : `${targetLeague.name} marked as completed!`
+    );
+    return true;
+  };
+
+  const handleSaveSeasonOutcome = async (
+    targetLeagueOrId,
+    nextSeasonOutcome,
+    championIdOverride = ''
+  ) => {
+    const targetLeague =
+      typeof targetLeagueOrId === 'string'
+        ? leagues.find((lg) => lg.id === targetLeagueOrId) || league
+        : targetLeagueOrId || league;
+    if (!isAdmin || !targetLeague) return false;
+    const leagueForTable = { ...targetLeague, seasonOutcome: nextSeasonOutcome };
+    const table = computeLeagueStandings(leagueForTable, matches, members);
+    const resolvedChampionId =
+      targetLeague.format === 'bracket' ||
+      (targetLeague.format === 'league_playoffs' && targetLeague.playoffConfig?.started)
+        ? targetLeague.championId
+        : String(championIdOverride || '').trim() || table[0]?.id || targetLeague.championId;
+    const updatedLeague = {
+      ...targetLeague,
+      championId: resolvedChampionId,
+      seasonOutcome: nextSeasonOutcome,
+    };
+    const previousLeagues = leagues;
+    setLeagues((prev) =>
+      prev.map((lg) => (lg.id === targetLeague.id ? updatedLeague : lg))
+    );
+
+    const { data, error } = await saveLeagueSettings(updatedLeague);
+    if (error) {
+      setLeagues(previousLeagues);
+      showToast(formatSupabaseError(error, lang));
+      return false;
+    }
+    if (data) {
+      setLeagues((prev) =>
+        prev.map((lg) => (lg.id === targetLeague.id ? { ...lg, ...data } : lg))
+      );
+    }
+    showToast(
+      lang === 'es'
+        ? 'Ajustes de deducción guardados en la tabla final.'
+        : 'Season deduction adjustments saved to the final standings.'
     );
     return true;
   };
@@ -3693,6 +3751,9 @@ export default function App() {
               cleaningDuplicates={cleaningDuplicates}
               onCleanupDuplicateFixtures={handleCleanupDuplicateFixtures}
               onCompleteLeagueSeason={handleCompleteLeagueSeason}
+              onReviewSeasonOutcome={(targetLg) =>
+                setSeasonOutcomeLeagueId(targetLg?.id || league?.id || null)
+              }
               onToggleAiOcr={handleToggleAiOcr}
               onPersistAiOcrOverride={writeAiOcrOverride}
               lang={lang}
@@ -3983,9 +4044,16 @@ export default function App() {
                   standings={entry.standings}
                   leagueTitle={entry.league.name}
                   leagueSeason={entry.league.season}
+                  leagueStatus={entry.league.status}
                   isActiveLeague
                   isHybridPlayoffs={entry.league.format === 'league_playoffs'}
                   playoffQualification={activeBracket?.qualification || null}
+                  currentUserId={currentUser?.id || null}
+                  onOpenSeasonOutcome={
+                    entry.league.format !== 'bracket'
+                      ? () => setSeasonOutcomeLeagueId(entry.league.id)
+                      : null
+                  }
                   lang={lang}
                   isLight={isLight}
                   surfaceBg={surfaceBg}
@@ -4770,6 +4838,32 @@ export default function App() {
           setShowAuthModal(false);
           setPasswordRecoveryMode(false);
         }}
+      />
+
+      {/* ==================== EXPECTED SEASON OUTCOME & DEDUCTIONS MODAL ==================== */}
+      <SeasonOutcomeModal
+        open={Boolean(seasonOutcomeLeagueId)}
+        league={
+          seasonOutcomeLeagueId
+            ? leagues.find((lg) => lg.id === seasonOutcomeLeagueId) || league
+            : null
+        }
+        matches={matches}
+        fixtures={fixtures}
+        members={members}
+        currentUser={currentUser}
+        isAdmin={isAdmin}
+        lang={lang}
+        isLight={isLight}
+        surfaceBg={surfaceBg}
+        mutedText={mutedText}
+        onConfirmCompleteSeason={handleCompleteLeagueSeason}
+        onSaveSeasonOutcome={handleSaveSeasonOutcome}
+        onInspectMember={(memberId) => {
+          setInspectMemberId(memberId);
+          setStatsTab('ratings');
+        }}
+        onClose={() => setSeasonOutcomeLeagueId(null)}
       />
     </div>
   );
