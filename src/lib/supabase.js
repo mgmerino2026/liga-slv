@@ -1778,6 +1778,10 @@ export async function updateMatchResult(matchId, updates) {
       skipped: false,
     };
   }
+  const hasSubmittedByUpdate = Object.prototype.hasOwnProperty.call(updates || {}, 'submittedBy');
+  const nextSubmittedBy = hasSubmittedByUpdate
+    ? String(updates.submittedBy || 'Admin').trim().slice(0, 80)
+    : undefined;
 
   const localUpdated = {
     id: String(matchId),
@@ -1789,6 +1793,7 @@ export async function updateMatchResult(matchId, updates) {
     homeScore,
     awayScore,
     status,
+    ...(hasSubmittedByUpdate ? { submittedBy: nextSubmittedBy } : {}),
     ...(hasProofUpdate ? { proofUrl: nextProofUrl, proofLoaded: true } : {}),
   };
 
@@ -1806,6 +1811,7 @@ export async function updateMatchResult(matchId, updates) {
       home_score: homeScore,
       away_score: awayScore,
       status,
+      ...(hasSubmittedByUpdate ? { submitted_by: nextSubmittedBy } : {}),
       ...(hasProofUpdate ? { proof_url: nextProofUrl } : {}),
     };
     const { data, error } = await runAdaptiveUpdate(

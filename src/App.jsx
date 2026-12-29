@@ -2093,6 +2093,225 @@ export default function App() {
     return queued;
   };
 
+  const handleForfeitPlayerPoints = async (
+    targetLeague,
+    memberId,
+    options = {}
+  ) => {
+    if (!isAdmin || !targetLeague?.id || !memberId) {
+      return { ok: false };
+    }
+    const { forfeitGoals = 3, includePlayedMatches = true } = options || {};
+    const goalsAwarded = Math.min(9, Math.max(1, Math.round(Number(forfeitGoals) || 3)));
+    const targetIdStr = String(memberId);
+
+    const runTask = async () => {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const nowIso = new Date().toISOString();
+      const forfeitLabel = 'Admin (Forfeit — Rule 6)';
+      const isHybrid = targetLeague.format === 'league_playoffs';
+      const requiredPerOpponent = targetLeague.matchLegs === 'home_away' ? 2 : 1;
+
+      const currentMatches = matchesRef.current || [];
+      const currentFixtures = fixturesRef.current || [];
+
+      const playerMatches = currentMatches.filter((mt) => {
+        if (mt.leagueId !== targetLeague.id) return false;
+        if (isHybrid && isPlayoffMatchGw(mt.gw)) return false;
+        return String(mt.homeId) === targetIdStr || String(mt.awayId) === targetIdStr;
+      });
+
+      const playerFixtures = currentFixtures.filter((fx) => {
+        if (fx.leagueId !== targetLeague.id) return false;
+        if (isHybrid && isPlayoffMatchGw(fx.gw)) return false;
+        return String(fx.homeId) === targetIdStr || String(fx.awayId) === targetIdStr;
+      });
+
+      let reversedCount = 0;
+      const updatedMatchesById = new Map();
+
+      if (includePlayedMatches) {
+        for (const mt of playerMatches) {
+          const isPlayerHome = String(mt.homeId) === targetIdStr;
+          const playerScore = Number(isPlayerHome ? mt.homeScore : mt.awayScore) || 0;
+          const oppScore = Number(isPlayerHome ? mt.awayScore : mt.homeScore) || 0;
+          const alreadyBiggerOppWin =
+            mt.status === 'approved' &&
+            oppScore > playerScore &&
+            oppScore - playerScore >= goalsAwarded;
+          if (alreadyBiggerOppWin) continue;
+
+          const nextHomeScore = isPlayerHome ? 0 : goalsAwarded;
+          const nextAwayScore = isPlayerHome ? goalsAwarded : 0;
+          const { data: updated, error } = await updateMatchResult(mt.id, {
+            leagueId: mt.leagueId,
+            gw: mt.gw,
+            date: mt.date || todayIso,
+            homeId: mt.homeId,
+            awayId: mt.awayId,
+            homeScore: nextHomeScore,
+            awayScore: nextAwayScore,
+            status: 'approved',
+            submittedBy: forfeitLabel,
+          });
+          if (error) {
+            showToast(formatSupabaseError(error, lang));
+            return { ok: false, error };
+          }
+          updatedMatchesById.set(
+            mt.id,
+            updated
+              ? { ...mt, ...updated, submittedBy: updated.submittedBy || forfeitLabel }
+              : {
+                  ...mt,
+                  homeScore: nextHomeScore,
+                  awayScore: nextAwayScore,
+                  status: 'approved',
+                  submittedBy: forfeitLabel,
+                }
+          );
+          reversedCount += 1;
+        }
+      }
+
+      // Convert every remaining pending fixture involving this player into an approved forfeit win
+      const pairKey = (a, b) => (String(a) < String(b) ? `${a}::${b}` : `${b}::${a}`);
+      const directedKey = (h, a) => `${h}->${a}`;
+      const pairCounts = new Map();
+      const directedCovered = new Set();
+      let maxGw = 0;
+
+      playerMatches.forEach((mt) => {
+        const pKey = pairKey(mt.homeId, mt.awayId);
+        pairCounts.set(pKey, (pairCounts.get(pKey) || 0) + 1);
+        directedCovered.add(directedKey(mt.homeId, mt.awayId));
+        maxGw = Math.max(maxGw, Number(mt.gw) || 0);
+      });
+
+      const newForfeitMatches = [];
+      const fixtureIdsToDelete = [];
+      const tsBase = Date.now();
+      let seq = 0;
+
+      playerFixtures.forEach((fx) => {
+        fixtureIdsToDelete.push(fx.id);
+        const pKey = pairKey(fx.homeId, fx.awayId);
+        const dKey = directedKey(fx.homeId, fx.awayId);
+        if ((pairCounts.get(pKey) || 0) >= requiredPerOpponent) return;
+        if (requiredPerOpponent === 2 && directedCovered.has(dKey)) return;
+
+        pairCounts.set(pKey, (pairCounts.get(pKey) || 0) + 1);
+        directedCovered.add(dKey);
+        const isPlayerHome = String(fx.homeId) === targetIdStr;
+        seq += 1;
+        newForfeitMatches.push({
+          id: `mt-${tsBase + seq}-ff`,
+          leagueId: targetLeague.id,
+          gw: Math.max(1, Number(fx.gw) || 1),
+          date: todayIso,
+          homeId: String(fx.homeId),
+          awayId: String(fx.awayId),
+          homeScore: isPlayerHome ? 0 : goalsAwarded,
+          awayScore: isPlayerHome ? goalsAwarded : 0,
+          status: 'approved',
+          submittedBy: forfeitLabel,
+          submittedAt: nowIso,
+          proofUrl: '',
+          hasProof: false,
+          proofLoaded: true,
+        });
+      });
+
+      // Also cover any active roster opponents who had no generated fixture yet
+      const rosterIds = [...new Set((targetLeague.memberIds || []).map(String).filter(Boolean))];
+      rosterIds.forEach((oppId) => {
+        if (oppId === targetIdStr) return;
+        const pKey = pairKey(targetIdStr, oppId);
+        while ((pairCounts.get(pKey) || 0) < requiredPerOpponent) {
+          const homeFirst = !directedCovered.has(directedKey(targetIdStr, oppId));
+          const homeId = homeFirst ? targetIdStr : oppId;
+          const awayId = homeFirst ? oppId : targetIdStr;
+          const isPlayerHome = homeId === targetIdStr;
+          pairCounts.set(pKey, (pairCounts.get(pKey) || 0) + 1);
+          directedCovered.add(directedKey(homeId, awayId));
+          seq += 1;
+          newForfeitMatches.push({
+            id: `mt-${tsBase + seq}-ff`,
+            leagueId: targetLeague.id,
+            gw: Math.max(1, maxGw + 1),
+            date: todayIso,
+            homeId,
+            awayId,
+            homeScore: isPlayerHome ? 0 : goalsAwarded,
+            awayScore: isPlayerHome ? goalsAwarded : 0,
+            status: 'approved',
+            submittedBy: forfeitLabel,
+            submittedAt: nowIso,
+            proofUrl: '',
+            hasProof: false,
+            proofLoaded: true,
+          });
+        }
+      });
+
+      let savedNewMatches = [];
+      if (newForfeitMatches.length > 0) {
+        const { data: inserted, error: insertErr } = await restoreLeagueMatches(newForfeitMatches);
+        if (insertErr) {
+          showToast(formatSupabaseError(insertErr, lang));
+          return { ok: false, error: insertErr };
+        }
+        savedNewMatches =
+          Array.isArray(inserted) && inserted.length > 0 ? inserted : newForfeitMatches;
+      }
+
+      if (fixtureIdsToDelete.length > 0) {
+        const { error: delFxErr } = await deleteFixturesByIds(fixtureIdsToDelete);
+        if (delFxErr) {
+          showToast(formatSupabaseError(delFxErr, lang));
+          return { ok: false, error: delFxErr };
+        }
+        const delFxSet = new Set(fixtureIdsToDelete);
+        fixturesRef.current = (fixturesRef.current || []).filter((fx) => !delFxSet.has(fx.id));
+        setFixtures((prev) => prev.filter((fx) => !delFxSet.has(fx.id)));
+      }
+
+      if (updatedMatchesById.size > 0 || savedNewMatches.length > 0) {
+        const applyMatchChanges = (baseList) => {
+          const updatedList = baseList.map((mt) =>
+            updatedMatchesById.has(mt.id) ? updatedMatchesById.get(mt.id) : mt
+          );
+          const seenIds = new Set(updatedList.map((mt) => mt.id));
+          const toAppend = savedNewMatches.filter((mt) => !seenIds.has(mt.id));
+          return toAppend.length > 0 ? [...updatedList, ...toAppend] : updatedList;
+        };
+        matchesRef.current = applyMatchChanges(matchesRef.current || []);
+        setMatches((prev) => applyMatchChanges(prev));
+      }
+
+      const memberObj = membersRef.current.find((m) => String(m.id) === targetIdStr);
+      const playerLabel = memberObj?.gamertag || targetIdStr;
+      showToast(
+        lang === 'es'
+          ? `${playerLabel} se mantiene en la liga: ${reversedCount} partido(s) ajustado(s) y ${savedNewMatches.length} pendiente(s) otorgado(s) ${goalsAwarded}-0 a sus rivales.`
+          : `Kept ${playerLabel} in roster: ${reversedCount} played game(s) overturned & ${savedNewMatches.length} unplayed game(s) awarded ${goalsAwarded}-0 to opponents.`
+      );
+      return {
+        ok: true,
+        reversedCount,
+        awardedNewCount: savedNewMatches.length,
+        clearedFixturesCount: fixtureIdsToDelete.length,
+      };
+    };
+
+    const queued = fixtureQueueRef.current.then(runTask, runTask);
+    fixtureQueueRef.current = queued.then(
+      () => {},
+      () => {}
+    );
+    return queued;
+  };
+
   const handleRemovePlayerFromLeague = async (targetLeague, memberId) => {
     if (!isAdmin || !targetLeague?.id || !memberId) {
       return { ok: false };
@@ -3743,6 +3962,7 @@ export default function App() {
               onGenerateFixtures={handleGenerateFixtures}
               onRemoveMemberFixtures={handleRemoveMemberFixtures}
               onRemovePlayerFromLeague={handleRemovePlayerFromLeague}
+              onForfeitPlayerPoints={handleForfeitPlayerPoints}
               onRecoverRemovedPlayer={handleRecoverRemovedPlayer}
               onPurgeRemovedPlayerArchive={handlePurgeRemovedPlayerArchive}
               onViewProof={(mt, list) => openProofViewer(mt, list || [mt])}

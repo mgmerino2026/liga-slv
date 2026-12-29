@@ -382,6 +382,7 @@ export function AdminControls({
   onGenerateFixtures,
   onRemoveMemberFixtures,
   onRemovePlayerFromLeague,
+  onForfeitPlayerPoints,
   onRecoverRemovedPlayer,
   onPurgeRemovedPlayerArchive,
   onViewProof,
@@ -407,6 +408,9 @@ export function AdminControls({
   const [showCreateLeagueModal, setShowCreateLeagueModal] = useState(false);
   const [confirmDeleteLeagueId, setConfirmDeleteLeagueId] = useState(null);
   const [pendingRemovePlayer, setPendingRemovePlayer] = useState(null);
+  const [playerActionMode, setPlayerActionMode] = useState('remove'); // 'forfeit' | 'remove'
+  const [forfeitScoreOption, setForfeitScoreOption] = useState(3);
+  const [forfeitIncludePlayed, setForfeitIncludePlayed] = useState(true);
   const [removingPlayer, setRemovingPlayer] = useState(false);
   const [recoveringArchiveId, setRecoveringArchiveId] = useState(null);
   const [confirmPurgeArchiveId, setConfirmPurgeArchiveId] = useState(null);
@@ -575,27 +579,7 @@ export function AdminControls({
 
     // Require explicit warning & confirmation before removing a player from the tournament
     if (inLeague) {
-      const memberObj = members.find((m) => m.id === memberId);
-      const playedMatches = (matches || []).filter(
-        (mt) =>
-          mt.leagueId === target.id &&
-          (String(mt.homeId) === String(memberId) || String(mt.awayId) === String(memberId))
-      );
-      const pictureCount = playedMatches.filter((mt) => Boolean(mt.proofUrl)).length;
-      const pendingFixturesCount = (fixtures || []).filter(
-        (fx) =>
-          fx.leagueId === target.id &&
-          (String(fx.homeId) === String(memberId) || String(fx.awayId) === String(memberId))
-      ).length;
-
-      setPendingRemovePlayer({
-        league: target,
-        member: memberObj || { id: memberId, gamertag: memberId, displayName: '', country: 'SV' },
-        teamName: target.teamNames?.[memberId] || '',
-        playedMatchesCount: playedMatches.length,
-        pictureCount,
-        pendingFixturesCount,
-      });
+      openPlayerRemovalOrForfeitDialog(target, memberId, 'remove');
       return;
     }
 
@@ -649,6 +633,50 @@ export function AdminControls({
         silentIfNone: true,
         autoFromRoster: true,
       });
+    }
+  };
+
+  const openPlayerRemovalOrForfeitDialog = (target, memberId, initialMode = 'remove') => {
+    const memberObj = members.find((m) => m.id === memberId);
+    const playedMatches = (matches || []).filter(
+      (mt) =>
+        mt.leagueId === target.id &&
+        (String(mt.homeId) === String(memberId) || String(mt.awayId) === String(memberId))
+    );
+    const pictureCount = playedMatches.filter((mt) => Boolean(mt.proofUrl || mt.hasProof)).length;
+    const pendingFixturesCount = (fixtures || []).filter(
+      (fx) =>
+        fx.leagueId === target.id &&
+        (String(fx.homeId) === String(memberId) || String(fx.awayId) === String(memberId))
+    ).length;
+
+    setPlayerActionMode(initialMode === 'forfeit' ? 'forfeit' : 'remove');
+    setForfeitScoreOption(3);
+    setForfeitIncludePlayed(true);
+    setPendingRemovePlayer({
+      league: target,
+      member: memberObj || { id: memberId, gamertag: memberId, displayName: '', country: 'SV' },
+      teamName: target.teamNames?.[memberId] || '',
+      playedMatchesCount: playedMatches.length,
+      pictureCount,
+      pendingFixturesCount,
+    });
+  };
+
+  const handleConfirmForfeitPlayer = async () => {
+    if (!pendingRemovePlayer || removingPlayer || !onForfeitPlayerPoints) return;
+    const { league: target, member } = pendingRemovePlayer;
+    setRemovingPlayer(true);
+    try {
+      const res = await onForfeitPlayerPoints(target, member.id, {
+        forfeitGoals: forfeitScoreOption,
+        includePlayedMatches: forfeitIncludePlayed,
+      });
+      if (res?.ok) {
+        setPendingRemovePlayer(null);
+      }
+    } finally {
+      setRemovingPlayer(false);
     }
   };
 
@@ -2800,36 +2828,58 @@ export function AdminControls({
                         <span className={mutedText}>({m.displayName})</span>
                       </div>
                       {inLeague && (
-                        isUltimateTeamLeague(modalLeague) ? (
-                          <input
-                            type="text"
-                            maxLength={48}
-                            value={modalLeague.teamNames?.[m.id] || ''}
-                            onChange={(e) => handleSelectMemberTeam(m.id, e.target.value)}
-                            placeholder={
-                              lang === 'es'
-                                ? 'Nombre de Club Ultimate Team...'
-                                : 'Ultimate Team Squad Name...'
-                            }
-                            className={`w-full sm:w-56 px-2.5 py-1.5 rounded-lg border text-xs font-semibold ${
-                              isLight
-                                ? 'bg-white border-amber-300 text-slate-900 placeholder:text-slate-400'
-                                : 'bg-slate-900 border-amber-500/40 text-slate-100 placeholder:text-slate-500'
-                            }`}
-                          />
-                        ) : (
-                          <FcTeamPicker
-                            value={modalLeague.teamNames?.[m.id] || ''}
-                            onChange={(nextTeam) => handleSelectMemberTeam(m.id, nextTeam)}
-                            teams={fcTeams}
-                            loading={fcTeamsLoading}
-                            takenByMap={takenByMap}
-                            currentMemberId={m.id}
-                            lang={lang}
-                            isLight={isLight}
-                            mutedText={mutedText}
-                          />
-                        )
+                        <div className="flex flex-wrap items-center gap-2">
+                          {isUltimateTeamLeague(modalLeague) ? (
+                            <input
+                              type="text"
+                              maxLength={48}
+                              value={modalLeague.teamNames?.[m.id] || ''}
+                              onChange={(e) => handleSelectMemberTeam(m.id, e.target.value)}
+                              placeholder={
+                                lang === 'es'
+                                  ? 'Nombre de Club Ultimate Team...'
+                                  : 'Ultimate Team Squad Name...'
+                              }
+                              className={`w-full sm:w-52 px-2.5 py-1.5 rounded-lg border text-xs font-semibold ${
+                                isLight
+                                  ? 'bg-white border-amber-300 text-slate-900 placeholder:text-slate-400'
+                                  : 'bg-slate-900 border-amber-500/40 text-slate-100 placeholder:text-slate-500'
+                              }`}
+                            />
+                          ) : (
+                            <FcTeamPicker
+                              value={modalLeague.teamNames?.[m.id] || ''}
+                              onChange={(nextTeam) => handleSelectMemberTeam(m.id, nextTeam)}
+                              teams={fcTeams}
+                              loading={fcTeamsLoading}
+                              takenByMap={takenByMap}
+                              currentMemberId={m.id}
+                              lang={lang}
+                              isLight={isLight}
+                              mutedText={mutedText}
+                            />
+                          )}
+                          {modalLeague.format !== 'bracket' && onForfeitPlayerPoints && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openPlayerRemovalOrForfeitDialog(modalLeague, m.id, 'forfeit')
+                              }
+                              title={
+                                lang === 'es'
+                                  ? 'Mantener jugador en la tabla pero otorgar sus puntos a todos los rivales'
+                                  : 'Keep player in standings and forfeit all points to opponents'
+                              }
+                              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold whitespace-nowrap transition-colors ${
+                                isLight
+                                  ? 'border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800'
+                                  : 'border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300'
+                              }`}
+                            >
+                              {lang === 'es' ? 'Ceder Puntos' : 'Forfeit Pts'}
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   );
@@ -3051,19 +3101,29 @@ export function AdminControls({
           onClick={() => !removingPlayer && setPendingRemovePlayer(null)}
         >
           <div
-            className={`w-full max-w-md rounded-2xl border shadow-2xl p-6 space-y-4 ${surfaceBg}`}
+            className={`w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl border shadow-2xl p-6 space-y-4 ${surfaceBg}`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center shrink-0">
+                <div
+                  className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+                    playerActionMode === 'forfeit'
+                      ? 'bg-amber-500/15 border-amber-500/30 text-amber-400'
+                      : 'bg-rose-500/15 border-rose-500/30 text-rose-400'
+                  }`}
+                >
                   <AlertTriangle className="w-5 h-5" />
                 </div>
                 <div>
                   <h3 className="text-base font-black">
-                    {lang === 'es'
-                      ? '¿Eliminar jugador del torneo?'
-                      : 'Remove Player from Tournament?'}
+                    {playerActionMode === 'forfeit'
+                      ? lang === 'es'
+                        ? 'Ceder Todos los Puntos del Jugador'
+                        : 'Keep Player & Forfeit All Points'
+                      : lang === 'es'
+                        ? '¿Eliminar jugador del torneo?'
+                        : 'Remove Player from Tournament?'}
                   </h3>
                   <p className={`text-xs ${mutedText}`}>
                     {pendingRemovePlayer.league.name} • {pendingRemovePlayer.league.season}
@@ -3079,6 +3139,44 @@ export function AdminControls({
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {/* Action Mode Switcher (Keep & Forfeit vs Remove & Null) */}
+            {pendingRemovePlayer.league.format !== 'bracket' && onForfeitPlayerPoints && (
+              <div
+                className={`p-1 rounded-xl border grid grid-cols-2 gap-1 ${
+                  isLight ? 'bg-slate-100 border-slate-200' : 'bg-slate-950/80 border-slate-800'
+                }`}
+              >
+                <button
+                  type="button"
+                  disabled={removingPlayer}
+                  onClick={() => setPlayerActionMode('forfeit')}
+                  className={`py-2 px-2.5 rounded-lg text-[11px] font-bold transition-colors ${
+                    playerActionMode === 'forfeit'
+                      ? 'bg-amber-600 text-white shadow'
+                      : isLight
+                        ? 'text-slate-600 hover:bg-slate-200/70'
+                        : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  {lang === 'es' ? 'Mantener y Ceder Puntos' : 'Keep & Give Points Away'}
+                </button>
+                <button
+                  type="button"
+                  disabled={removingPlayer}
+                  onClick={() => setPlayerActionMode('remove')}
+                  className={`py-2 px-2.5 rounded-lg text-[11px] font-bold transition-colors ${
+                    playerActionMode === 'remove'
+                      ? 'bg-rose-600 text-white shadow'
+                      : isLight
+                        ? 'text-slate-600 hover:bg-slate-200/70'
+                        : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  {lang === 'es' ? 'Eliminar y Anular Juegos' : 'Remove & Null Games'}
+                </button>
+              </div>
+            )}
 
             <div
               className={`p-3.5 rounded-xl border flex items-center gap-3 ${
@@ -3108,85 +3206,221 @@ export function AdminControls({
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 text-center">
-              <div
-                className={`p-2.5 rounded-xl border ${
-                  isLight ? 'bg-rose-50 border-rose-200' : 'bg-rose-500/10 border-rose-500/25'
-                }`}
-              >
-                <p className="text-lg font-black text-rose-400">
-                  {pendingRemovePlayer.playedMatchesCount}
-                </p>
-                <p className={`text-[10px] font-bold ${mutedText}`}>
-                  {lang === 'es' ? 'Jugados a Anular' : 'Games to Null'}
-                </p>
-              </div>
-              <div
-                className={`p-2.5 rounded-xl border ${
-                  isLight ? 'bg-blue-50 border-blue-200' : 'bg-blue-500/10 border-blue-500/25'
-                }`}
-              >
-                <p className="text-lg font-black text-blue-400">
-                  {pendingRemovePlayer.pictureCount}
-                </p>
-                <p className={`text-[10px] font-bold ${mutedText}`}>
-                  {lang === 'es' ? 'Fotos a Archivar' : 'Pictures Saved'}
-                </p>
-              </div>
-              <div
-                className={`p-2.5 rounded-xl border ${
-                  isLight ? 'bg-amber-50 border-amber-200' : 'bg-amber-500/10 border-amber-500/25'
-                }`}
-              >
-                <p className="text-lg font-black text-amber-400">
-                  {pendingRemovePlayer.pendingFixturesCount}
-                </p>
-                <p className={`text-[10px] font-bold ${mutedText}`}>
-                  {lang === 'es' ? 'Pendientes a Borrar' : 'Pending Cleared'}
-                </p>
-              </div>
-            </div>
+            {playerActionMode === 'forfeit' ? (
+              <>
+                <div className="grid grid-cols-2 gap-2 text-center">
+                  <div
+                    className={`p-2.5 rounded-xl border ${
+                      isLight ? 'bg-amber-50 border-amber-200' : 'bg-amber-500/10 border-amber-500/25'
+                    }`}
+                  >
+                    <p className="text-lg font-black text-amber-400">
+                      {pendingRemovePlayer.playedMatchesCount}
+                    </p>
+                    <p className={`text-[10px] font-bold ${mutedText}`}>
+                      {forfeitIncludePlayed
+                        ? lang === 'es'
+                          ? 'Jugados a Revisar / Invertir'
+                          : 'Played Games to Overturn'
+                        : lang === 'es'
+                          ? 'Jugados (Se Mantienen)'
+                          : 'Played Games (Kept)'}
+                    </p>
+                  </div>
+                  <div
+                    className={`p-2.5 rounded-xl border ${
+                      isLight
+                        ? 'bg-emerald-50 border-emerald-200'
+                        : 'bg-emerald-500/10 border-emerald-500/25'
+                    }`}
+                  >
+                    <p className="text-lg font-black text-emerald-400">
+                      {pendingRemovePlayer.pendingFixturesCount}
+                    </p>
+                    <p className={`text-[10px] font-bold ${mutedText}`}>
+                      {lang === 'es'
+                        ? `Pendientes → ${forfeitScoreOption}-0 Rival`
+                        : `Unplayed → ${forfeitScoreOption}-0 to Rival`}
+                    </p>
+                  </div>
+                </div>
 
-            <div
-              className={`p-3 rounded-xl border text-xs leading-relaxed ${
-                isLight
-                  ? 'bg-amber-50 border-amber-200 text-amber-900'
-                  : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
-              }`}
-            >
-              {lang === 'es'
-                ? `Advertencia: Al eliminar a ${pendingRemovePlayer.member.gamertag}, todos sus partidos previos se anularán para mantener la tabla justa y sus partidos pendientes se borrarán. Sus resultados y fotos se guardarán en Gestionar Ligas → Jugadores Eliminados para poder recuperarlos si fue un accidente.`
-                : `Warning: Removing ${pendingRemovePlayer.member.gamertag} will null all of their previous results so the standings stay fair for everyone and clear their remaining pending games. Their match pictures and results will be safely archived under Manage Leagues → Removed Players so you can recover them if this was accidental.`}
-            </div>
+                {/* Forfeit Score Picker & Rule 6 Toggle */}
+                <div
+                  className={`p-3.5 rounded-xl border space-y-3 text-xs ${
+                    isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold">
+                      {lang === 'es' ? 'Marcador de Forfeit por Rival' : 'Forfeit Score per Opponent'}
+                    </span>
+                    <div className="inline-flex items-center gap-1">
+                      {[3, 1].map((g) => (
+                        <button
+                          key={g}
+                          type="button"
+                          onClick={() => setForfeitScoreOption(g)}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-black transition-colors ${
+                            forfeitScoreOption === g
+                              ? 'bg-amber-600 border-amber-500 text-white'
+                              : isLight
+                                ? 'bg-white border-slate-300 text-slate-700'
+                                : 'bg-slate-900 border-slate-700 text-slate-300'
+                          }`}
+                        >
+                          {g}-0 {g === 3 ? (lang === 'es' ? '(Estándar)' : '(Standard)') : '(+1 DG)'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                disabled={removingPlayer}
-                onClick={() => setPendingRemovePlayer(null)}
-                className={`px-4 py-2 rounded-xl border text-xs font-bold transition-colors ${
-                  isLight
-                    ? 'border-slate-300 hover:bg-slate-100'
-                    : 'border-slate-700 hover:bg-slate-800'
-                }`}
-              >
-                {lang === 'es' ? 'Cancelar (Mantener)' : 'Cancel (Keep Player)'}
-              </button>
-              <button
-                type="button"
-                disabled={removingPlayer}
-                onClick={handleConfirmRemovePlayer}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-black transition-colors"
-              >
-                {removingPlayer
-                  ? lang === 'es'
-                    ? 'Eliminando...'
-                    : 'Removing...'
-                  : lang === 'es'
-                    ? 'Sí, Eliminar Jugador'
-                    : 'Yes, Remove Player'}
-              </button>
-            </div>
+                  <label className="flex items-start gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={forfeitIncludePlayed}
+                      onChange={(e) => setForfeitIncludePlayed(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 rounded accent-amber-500 shrink-0"
+                    />
+                    <span className="leading-snug">
+                      <span className="font-bold block">
+                        {lang === 'es'
+                          ? 'También ceder puntos de partidos ya jugados (Regla Oficial 6)'
+                          : 'Also overturn already-played wins/draws (Official Rule 6)'}
+                      </span>
+                      <span className={`text-[11px] ${mutedText}`}>
+                        {lang === 'es'
+                          ? `Todos los rivales reciben 3 pts y al menos ${forfeitScoreOption}-0 por igual, incluso quienes perdieron o empataron contra ${pendingRemovePlayer.member.gamertag}.`
+                          : `Awards 3 pts and at least a ${forfeitScoreOption}-0 win equally to every opponent, even those who previously dropped points against ${pendingRemovePlayer.member.gamertag}.`}
+                      </span>
+                    </span>
+                  </label>
+                </div>
+
+                <div
+                  className={`p-3 rounded-xl border text-xs leading-relaxed ${
+                    isLight
+                      ? 'bg-amber-50 border-amber-200 text-amber-900'
+                      : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                  }`}
+                >
+                  {lang === 'es'
+                    ? `${pendingRemovePlayer.member.gamertag} seguirá apareciendo en la tabla del torneo, pero sus partidos pendientes se registrarán como derrotas ${forfeitScoreOption}-0 aprobadas (limpiando su calendario pendiente para que nadie reciba penalizaciones por partidos sin jugar).`
+                    : `${pendingRemovePlayer.member.gamertag} stays in the tournament standings, and their remaining games are recorded as approved ${forfeitScoreOption}-0 forfeit wins for each opponent (clearing all pending fixtures so no one is penalized for unplayed games).`}
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={removingPlayer}
+                    onClick={() => setPendingRemovePlayer(null)}
+                    className={`px-4 py-2 rounded-xl border text-xs font-bold transition-colors ${
+                      isLight
+                        ? 'border-slate-300 hover:bg-slate-100'
+                        : 'border-slate-700 hover:bg-slate-800'
+                    }`}
+                  >
+                    {lang === 'es' ? 'Cancelar' : 'Cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={removingPlayer}
+                    onClick={handleConfirmForfeitPlayer}
+                    className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-black transition-colors"
+                  >
+                    {removingPlayer
+                      ? lang === 'es'
+                        ? 'Aplicando...'
+                        : 'Applying...'
+                      : lang === 'es'
+                        ? `Mantener y Ceder Puntos (${forfeitScoreOption}-0)`
+                        : `Keep & Award All Points (${forfeitScoreOption}-0)`}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div
+                    className={`p-2.5 rounded-xl border ${
+                      isLight ? 'bg-rose-50 border-rose-200' : 'bg-rose-500/10 border-rose-500/25'
+                    }`}
+                  >
+                    <p className="text-lg font-black text-rose-400">
+                      {pendingRemovePlayer.playedMatchesCount}
+                    </p>
+                    <p className={`text-[10px] font-bold ${mutedText}`}>
+                      {lang === 'es' ? 'Jugados a Anular' : 'Games to Null'}
+                    </p>
+                  </div>
+                  <div
+                    className={`p-2.5 rounded-xl border ${
+                      isLight ? 'bg-blue-50 border-blue-200' : 'bg-blue-500/10 border-blue-500/25'
+                    }`}
+                  >
+                    <p className="text-lg font-black text-blue-400">
+                      {pendingRemovePlayer.pictureCount}
+                    </p>
+                    <p className={`text-[10px] font-bold ${mutedText}`}>
+                      {lang === 'es' ? 'Fotos a Archivar' : 'Pictures Saved'}
+                    </p>
+                  </div>
+                  <div
+                    className={`p-2.5 rounded-xl border ${
+                      isLight ? 'bg-amber-50 border-amber-200' : 'bg-amber-500/10 border-amber-500/25'
+                    }`}
+                  >
+                    <p className="text-lg font-black text-amber-400">
+                      {pendingRemovePlayer.pendingFixturesCount}
+                    </p>
+                    <p className={`text-[10px] font-bold ${mutedText}`}>
+                      {lang === 'es' ? 'Pendientes a Borrar' : 'Pending Cleared'}
+                    </p>
+                  </div>
+                </div>
+
+                <div
+                  className={`p-3 rounded-xl border text-xs leading-relaxed ${
+                    isLight
+                      ? 'bg-amber-50 border-amber-200 text-amber-900'
+                      : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                  }`}
+                >
+                  {lang === 'es'
+                    ? `Advertencia: Al eliminar a ${pendingRemovePlayer.member.gamertag}, todos sus partidos previos se anularán para mantener la tabla justa y sus partidos pendientes se borrarán. Sus resultados y fotos se guardarán en Gestionar Ligas → Jugadores Eliminados para poder recuperarlos si fue un accidente.`
+                    : `Warning: Removing ${pendingRemovePlayer.member.gamertag} will null all of their previous results so the standings stay fair for everyone and clear their remaining pending games. Their match pictures and results will be safely archived under Manage Leagues → Removed Players so you can recover them if this was accidental.`}
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={removingPlayer}
+                    onClick={() => setPendingRemovePlayer(null)}
+                    className={`px-4 py-2 rounded-xl border text-xs font-bold transition-colors ${
+                      isLight
+                        ? 'border-slate-300 hover:bg-slate-100'
+                        : 'border-slate-700 hover:bg-slate-800'
+                    }`}
+                  >
+                    {lang === 'es' ? 'Cancelar (Mantener)' : 'Cancel (Keep Player)'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={removingPlayer}
+                    onClick={handleConfirmRemovePlayer}
+                    className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-black transition-colors"
+                  >
+                    {removingPlayer
+                      ? lang === 'es'
+                        ? 'Eliminando...'
+                        : 'Removing...'
+                      : lang === 'es'
+                        ? 'Sí, Eliminar Jugador'
+                        : 'Yes, Remove Player'}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
