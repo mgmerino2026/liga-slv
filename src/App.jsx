@@ -2128,6 +2128,7 @@ export default function App() {
       });
 
       let reversedCount = 0;
+      let keptLossCount = 0;
       const updatedMatchesById = new Map();
 
       if (includePlayedMatches) {
@@ -2135,11 +2136,34 @@ export default function App() {
           const isPlayerHome = String(mt.homeId) === targetIdStr;
           const playerScore = Number(isPlayerHome ? mt.homeScore : mt.awayScore) || 0;
           const oppScore = Number(isPlayerHome ? mt.awayScore : mt.homeScore) || 0;
-          const alreadyBiggerOppWin =
-            mt.status === 'approved' &&
-            oppScore > playerScore &&
-            oppScore - playerScore >= goalsAwarded;
-          if (alreadyBiggerOppWin) continue;
+
+          // Keep any match the player already lost — do not replace original loss scores with forfeit scores
+          if (oppScore > playerScore) {
+            if (mt.status === 'approved') {
+              keptLossCount += 1;
+              continue;
+            }
+            const { data: updated, error } = await updateMatchResult(mt.id, {
+              leagueId: mt.leagueId,
+              gw: mt.gw,
+              date: mt.date || todayIso,
+              homeId: mt.homeId,
+              awayId: mt.awayId,
+              homeScore: mt.homeScore,
+              awayScore: mt.awayScore,
+              status: 'approved',
+            });
+            if (error) {
+              showToast(formatSupabaseError(error, lang));
+              return { ok: false, error };
+            }
+            updatedMatchesById.set(
+              mt.id,
+              updated ? { ...mt, ...updated } : { ...mt, status: 'approved' }
+            );
+            keptLossCount += 1;
+            continue;
+          }
 
           const nextHomeScore = isPlayerHome ? 0 : goalsAwarded;
           const nextAwayScore = isPlayerHome ? goalsAwarded : 0;
@@ -2293,12 +2317,13 @@ export default function App() {
       const playerLabel = memberObj?.gamertag || targetIdStr;
       showToast(
         lang === 'es'
-          ? `${playerLabel} se mantiene en la liga: ${reversedCount} partido(s) ajustado(s) y ${savedNewMatches.length} pendiente(s) otorgado(s) ${goalsAwarded}-0 a sus rivales.`
-          : `Kept ${playerLabel} in roster: ${reversedCount} played game(s) overturned & ${savedNewMatches.length} unplayed game(s) awarded ${goalsAwarded}-0 to opponents.`
+          ? `${playerLabel} se mantiene en la liga: ${reversedCount} victoria(s)/empate(s) invertido(s), ${keptLossCount} derrota(s) original(es) conservada(s) y ${savedNewMatches.length} pendiente(s) otorgado(s) ${goalsAwarded}-0.`
+          : `Kept ${playerLabel} in roster: ${reversedCount} win/draw(s) overturned, ${keptLossCount} existing loss(es) kept as-is, & ${savedNewMatches.length} unplayed game(s) awarded ${goalsAwarded}-0.`
       );
       return {
         ok: true,
         reversedCount,
+        keptLossCount,
         awardedNewCount: savedNewMatches.length,
         clearedFixturesCount: fixtureIdsToDelete.length,
       };

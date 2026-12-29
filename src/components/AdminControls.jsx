@@ -638,16 +638,34 @@ export function AdminControls({
 
   const openPlayerRemovalOrForfeitDialog = (target, memberId, initialMode = 'remove') => {
     const memberObj = members.find((m) => m.id === memberId);
+    const targetIdStr = String(memberId);
+    const isHybrid = target.format === 'league_playoffs';
     const playedMatches = (matches || []).filter(
       (mt) =>
         mt.leagueId === target.id &&
-        (String(mt.homeId) === String(memberId) || String(mt.awayId) === String(memberId))
+        (String(mt.homeId) === targetIdStr || String(mt.awayId) === targetIdStr)
     );
+    const regularPlayedMatches = isHybrid
+      ? playedMatches.filter((mt) => (Number(mt.gw) || 0) < 1000)
+      : playedMatches;
+    let playedWinsDrawsCount = 0;
+    let playedLossesCount = 0;
+    regularPlayedMatches.forEach((mt) => {
+      const isHome = String(mt.homeId) === targetIdStr;
+      const playerScore = Number(isHome ? mt.homeScore : mt.awayScore) || 0;
+      const oppScore = Number(isHome ? mt.awayScore : mt.homeScore) || 0;
+      if (oppScore > playerScore) {
+        playedLossesCount += 1;
+      } else {
+        playedWinsDrawsCount += 1;
+      }
+    });
     const pictureCount = playedMatches.filter((mt) => Boolean(mt.proofUrl || mt.hasProof)).length;
     const pendingFixturesCount = (fixtures || []).filter(
       (fx) =>
         fx.leagueId === target.id &&
-        (String(fx.homeId) === String(memberId) || String(fx.awayId) === String(memberId))
+        (!isHybrid || (Number(fx.gw) || 0) < 1000) &&
+        (String(fx.homeId) === targetIdStr || String(fx.awayId) === targetIdStr)
     ).length;
 
     setPlayerActionMode(initialMode === 'forfeit' ? 'forfeit' : 'remove');
@@ -658,6 +676,8 @@ export function AdminControls({
       member: memberObj || { id: memberId, gamertag: memberId, displayName: '', country: 'SV' },
       teamName: target.teamNames?.[memberId] || '',
       playedMatchesCount: playedMatches.length,
+      playedWinsDrawsCount,
+      playedLossesCount,
       pictureCount,
       pendingFixturesCount,
     });
@@ -3208,20 +3228,34 @@ export function AdminControls({
 
             {playerActionMode === 'forfeit' ? (
               <>
-                <div className="grid grid-cols-2 gap-2 text-center">
+                <div className="grid grid-cols-3 gap-2 text-center">
                   <div
                     className={`p-2.5 rounded-xl border ${
                       isLight ? 'bg-amber-50 border-amber-200' : 'bg-amber-500/10 border-amber-500/25'
                     }`}
                   >
                     <p className="text-lg font-black text-amber-400">
-                      {pendingRemovePlayer.playedMatchesCount}
+                      {forfeitIncludePlayed ? pendingRemovePlayer.playedWinsDrawsCount : 0}
+                    </p>
+                    <p className={`text-[10px] font-bold ${mutedText}`}>
+                      {lang === 'es' ? 'Ganados / Empates a Invertir' : 'Wins / Draws to Overturn'}
+                    </p>
+                  </div>
+                  <div
+                    className={`p-2.5 rounded-xl border ${
+                      isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-900/70 border-slate-700'
+                    }`}
+                  >
+                    <p className="text-lg font-black text-sky-400">
+                      {forfeitIncludePlayed
+                        ? pendingRemovePlayer.playedLossesCount
+                        : pendingRemovePlayer.playedMatchesCount}
                     </p>
                     <p className={`text-[10px] font-bold ${mutedText}`}>
                       {forfeitIncludePlayed
                         ? lang === 'es'
-                          ? 'Jugados a Revisar / Invertir'
-                          : 'Played Games to Overturn'
+                          ? 'Derrotas (Se Mantienen)'
+                          : 'Existing Losses (Kept)'
                         : lang === 'es'
                           ? 'Jugados (Se Mantienen)'
                           : 'Played Games (Kept)'}
@@ -3240,7 +3274,7 @@ export function AdminControls({
                     <p className={`text-[10px] font-bold ${mutedText}`}>
                       {lang === 'es'
                         ? `Pendientes → ${forfeitScoreOption}-0 Rival`
-                        : `Unplayed → ${forfeitScoreOption}-0 to Rival`}
+                        : `Unplayed → ${forfeitScoreOption}-0 Rival`}
                     </p>
                   </div>
                 </div>
@@ -3285,13 +3319,13 @@ export function AdminControls({
                     <span className="leading-snug">
                       <span className="font-bold block">
                         {lang === 'es'
-                          ? 'También ceder puntos de partidos ya jugados (Regla Oficial 6)'
+                          ? 'También invertir victorias y empates ya jugados (Regla Oficial 6)'
                           : 'Also overturn already-played wins/draws (Official Rule 6)'}
                       </span>
                       <span className={`text-[11px] ${mutedText}`}>
                         {lang === 'es'
-                          ? `Todos los rivales reciben 3 pts y al menos ${forfeitScoreOption}-0 por igual, incluso quienes perdieron o empataron contra ${pendingRemovePlayer.member.gamertag}.`
-                          : `Awards 3 pts and at least a ${forfeitScoreOption}-0 win equally to every opponent, even those who previously dropped points against ${pendingRemovePlayer.member.gamertag}.`}
+                          ? `Solo cambia los partidos que ${pendingRemovePlayer.member.gamertag} ganó o empató a ${forfeitScoreOption}-0 para el rival. Las derrotas que ya tuvo mantienen su marcador original.`
+                          : `Only changes matches ${pendingRemovePlayer.member.gamertag} won or drew to ${forfeitScoreOption}-0 for the opponent. Any games they already lost keep their original score.`}
                       </span>
                     </span>
                   </label>
@@ -3305,8 +3339,8 @@ export function AdminControls({
                   }`}
                 >
                   {lang === 'es'
-                    ? `${pendingRemovePlayer.member.gamertag} seguirá apareciendo en la tabla del torneo, pero sus partidos pendientes se registrarán como derrotas ${forfeitScoreOption}-0 aprobadas (limpiando su calendario pendiente para que nadie reciba penalizaciones por partidos sin jugar).`
-                    : `${pendingRemovePlayer.member.gamertag} stays in the tournament standings, and their remaining games are recorded as approved ${forfeitScoreOption}-0 forfeit wins for each opponent (clearing all pending fixtures so no one is penalized for unplayed games).`}
+                    ? `${pendingRemovePlayer.member.gamertag} seguirá en la tabla. Sus derrotas ya jugadas se conservan intactas con su marcador original, y sus partidos pendientes se registran como ${forfeitScoreOption}-0 aprobados para cada rival (sin penalizaciones por juegos sin jugar).`
+                    : `${pendingRemovePlayer.member.gamertag} stays in the standings. Any games they already lost keep their original score, and their remaining unplayed games are recorded as approved ${forfeitScoreOption}-0 forfeit wins for each opponent (clearing pending fixtures so no one is penalized).`}
                 </div>
 
                 <div className="flex items-center justify-end gap-2 pt-1">
