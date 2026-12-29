@@ -194,7 +194,7 @@ export function Sidebar({
       <nav className="p-3 flex-1 flex flex-row md:flex-col gap-1.5 overflow-x-auto md:overflow-x-visible">
         {[
           { id: 'dashboard', label: lang === 'es' ? 'Tabla & Panel' : 'Dashboard & Table', icon: Trophy },
-          ...(isRegisteredUser
+          ...(isRegisteredUser && league?.status !== 'completed'
             ? [
                 {
                   id: 'pending',

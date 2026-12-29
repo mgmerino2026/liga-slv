@@ -1008,23 +1008,25 @@ export function AdminControls({
             >
               {lang === 'es' ? 'Gestionar Plantilla' : 'Manage Roster'}
             </button>
-            <button
-              disabled={generatingFixtures}
-              onClick={() => onGenerateFixtures?.(league)}
-              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-bold transition-colors"
-            >
-              {generatingFixtures
-                ? lang === 'es'
-                  ? 'Sincronizando...'
-                  : 'Syncing...'
-                : league.format === 'bracket'
+            {league.status !== 'completed' && (
+              <button
+                disabled={generatingFixtures}
+                onClick={() => onGenerateFixtures?.(league)}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-bold transition-colors"
+              >
+                {generatingFixtures
                   ? lang === 'es'
-                    ? 'Generar Llaves'
-                    : 'Generate Bracket'
-                  : lang === 'es'
-                    ? 'Generar Jornadas'
-                    : 'Generate Fixtures'}
-            </button>
+                    ? 'Sincronizando...'
+                    : 'Syncing...'
+                  : league.format === 'bracket'
+                    ? lang === 'es'
+                      ? 'Generar Llaves'
+                      : 'Generate Bracket'
+                    : lang === 'es'
+                      ? 'Generar Jornadas'
+                      : 'Generate Fixtures'}
+              </button>
+            )}
             {duplicateFixtureCount > 0 && onCleanupDuplicateFixtures && (
               <button
                 type="button"

@@ -532,15 +532,32 @@ export default function App() {
     return { ip: '', timestamp: new Date().toISOString() };
   };
 
+  const isLeagueCompleted = league?.status === 'completed';
+
+  useEffect(() => {
+    if (isLeagueCompleted && (activeTab === 'pending' || activeTab === 'fixtures' || activeTab === 'submit')) {
+      setActiveTab('dashboard');
+    }
+  }, [isLeagueCompleted, activeTab]);
+
   const canScheduleFixture = (fx) =>
     Boolean(
       fx &&
+        !isLeagueCompleted &&
         isRegisteredUser &&
         (isAdmin || fx.homeId === currentUser?.id || fx.awayId === currentUser?.id)
     );
 
   const handleOpenScheduleFixture = (fx) => {
     if (!fx) return;
+    if (isLeagueCompleted) {
+      showToast(
+        lang === 'es'
+          ? 'Este torneo ya finalizó — el calendario está cerrado.'
+          : 'This tournament is completed — fixture scheduling is closed.'
+      );
+      return;
+    }
     if (!isRegisteredUser) {
       showToast(
         lang === 'es'
@@ -1333,15 +1350,15 @@ export default function App() {
   }, [unplayedFixtures, subHomeId, subAwayId, subGw]);
 
   const myNextFixture = useMemo(() => {
-    if (!isRegisteredUser || !currentUser) return null;
+    if (isLeagueCompleted || !isRegisteredUser || !currentUser) return null;
     const mine = unplayedFixtures.find(
       (fx) => fx.homeId === currentUser.id || fx.awayId === currentUser.id
     );
     return mine || null;
-  }, [unplayedFixtures, currentUser, isRegisteredUser]);
+  }, [isLeagueCompleted, unplayedFixtures, currentUser, isRegisteredUser]);
 
   const pendingBadgeCount = useMemo(() => {
-    if (!isRegisteredUser || !currentUser) return 0;
+    if (isLeagueCompleted || !isRegisteredUser || !currentUser) return 0;
     const myPendingMatches = pendingMatches.filter(
       (mt) => mt.homeId === currentUser.id || mt.awayId === currentUser.id
     );
@@ -1353,9 +1370,10 @@ export default function App() {
       return Math.max(ownTotal, pendingMatches.length);
     }
     return ownTotal;
-  }, [isRegisteredUser, currentUser, pendingMatches, unplayedFixtures, isAdmin]);
+  }, [isLeagueCompleted, isRegisteredUser, currentUser, pendingMatches, unplayedFixtures, isAdmin]);
 
-  const upcomingBadgeCount = isRegisteredUser ? unplayedFixtures.length : 0;
+  const upcomingBadgeCount =
+    isRegisteredUser && !isLeagueCompleted ? unplayedFixtures.length : 0;
 
   const standings = useMemo(
     () => computeLeagueStandings(league, matches, members),
@@ -2994,6 +3012,14 @@ export default function App() {
   };
 
   const openSubmitForFixture = (fx) => {
+    if (isLeagueCompleted) {
+      showToast(
+        lang === 'es'
+          ? 'Este torneo ya finalizó — el envío de nuevos resultados está cerrado.'
+          : 'This tournament is completed — new match submissions are closed.'
+      );
+      return;
+    }
     if (!isRegisteredUser) {
       showToast(
         lang === 'es'
@@ -3288,6 +3314,14 @@ export default function App() {
 
   const handleSubmitMatch = async (e) => {
     e.preventDefault();
+    if (isLeagueCompleted) {
+      showToast(
+        lang === 'es'
+          ? 'Este torneo ya finalizó — no se pueden enviar nuevos resultados.'
+          : 'This tournament is completed — new match submissions are closed.'
+      );
+      return;
+    }
     if (!isRegisteredUser) {
       showToast(
         lang === 'es'
@@ -3659,6 +3693,10 @@ export default function App() {
     const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
     const nowMs = Date.now();
 
+    const completedLeagueIds = new Set(
+      leagues.filter((lg) => lg.status === 'completed').map((lg) => lg.id)
+    );
+
     return matches.filter((mt) => {
       const isParticipant =
         String(mt.homeId) === userIdStr || String(mt.awayId) === userIdStr;
@@ -3667,8 +3705,10 @@ export default function App() {
       const submitterLower = String(mt.submittedBy || '').trim().toLowerCase();
       if (userTagLower && submitterLower === userTagLower) return false;
 
-      // Always keep pending matches visible across logins (two-way verification & pending early-quit reports)
-      if (mt.status === 'pending') return true;
+      // Always keep pending matches visible across logins (skip closed/completed leagues)
+      if (mt.status === 'pending') {
+        return !completedLeagueIds.has(mt.leagueId);
+      }
 
       // For already-approved matches, skip once acknowledged/dismissed by the player
       if (dismissedSet.has(String(mt.id))) return false;
@@ -3685,7 +3725,7 @@ export default function App() {
       const ts = Date.parse(mt.submittedAt || mt.date || '');
       return Number.isFinite(ts) && nowMs - ts <= FOURTEEN_DAYS_MS;
     });
-  }, [isRegisteredUser, currentUser, matches, dismissedMatchAlertIds]);
+  }, [isRegisteredUser, currentUser, matches, leagues, dismissedMatchAlertIds]);
 
   const handleGoToAlertMatch = (mt) => {
     if (!mt?.id) return;
@@ -3700,6 +3740,17 @@ export default function App() {
   const handleConfirmMatch = async (matchId, approve) => {
     const previousMatches = matches;
     const targetMatch = matches.find((mt) => mt.id === matchId);
+    const targetLeagueObj = targetMatch
+      ? leagues.find((lg) => lg.id === targetMatch.leagueId)
+      : null;
+    if (!isAdmin && targetLeagueObj?.status === 'completed') {
+      showToast(
+        lang === 'es'
+          ? 'Este torneo ya finalizó — solo un administrador puede modificar partidos.'
+          : 'This tournament is completed — only an admin can modify matches.'
+      );
+      return;
+    }
     const shouldClearAdminAlert = Boolean(
       approve &&
         isAdmin &&
@@ -4170,6 +4221,20 @@ export default function App() {
                         {lang === 'es' ? 'Iniciar Sesión' : 'Sign In'}
                       </button>
                     </div>
+                  ) : isLeagueCompleted ? (
+                    <div className="h-full flex flex-col justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                          <Lock className="w-3.5 h-3.5 shrink-0" />
+                          {lang === 'es' ? 'Temporada Finalizada' : 'Season Completed'}
+                        </p>
+                        <p className={`mt-2 text-xs leading-relaxed ${mutedText}`}>
+                          {lang === 'es'
+                            ? 'Este torneo está cerrado. No se aceptan nuevos resultados ni partidos pendientes.'
+                            : 'This tournament is closed. Pending fixtures and new match submissions are locked.'}
+                        </p>
+                      </div>
+                    </div>
                   ) : (
                     <>
                       <p className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
@@ -4364,7 +4429,43 @@ export default function App() {
 
           {/* ==================== PENDING GAMES TAB ==================== */}
           {activeTab === 'pending' &&
-            (isRegisteredUser ? (
+            (isLeagueCompleted ? (
+              <div className={`max-w-lg mx-auto p-6 rounded-2xl border text-center space-y-4 ${surfaceBg}`}>
+                <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-400 flex items-center justify-center mx-auto">
+                  <Lock className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="text-base font-black">
+                    {lang === 'es'
+                      ? 'Torneo Finalizado — Envíos Cerrados'
+                      : 'Tournament Completed — Submissions Closed'}
+                  </h2>
+                  <p className={`text-xs ${mutedText}`}>
+                    {lang === 'es'
+                      ? 'Esta temporada ya cerró. No se pueden enviar nuevos resultados ni jugar partidos pendientes.'
+                      : 'This season is closed. New match submissions and pending fixtures are locked.'}
+                  </p>
+                </div>
+                <div className="flex items-center justify-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('dashboard')}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                  >
+                    {lang === 'es' ? 'Ver Tabla Final' : 'View Final Standings'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('matches')}
+                    className={`px-4 py-2 rounded-xl border text-xs font-bold ${
+                      isLight ? 'border-slate-300' : 'border-slate-700'
+                    }`}
+                  >
+                    {lang === 'es' ? 'Ver Pruebas y Partidos' : 'View Matches & Proof'}
+                  </button>
+                </div>
+              </div>
+            ) : isRegisteredUser ? (
               <PendingGamesPanel
                 standalone
                 currentUser={currentUser}
@@ -4429,7 +4530,43 @@ export default function App() {
 
           {/* ==================== UPCOMING FIXTURES TAB ==================== */}
           {activeTab === 'fixtures' &&
-            (isRegisteredUser ? (
+            (isLeagueCompleted ? (
+              <div className={`max-w-lg mx-auto p-6 rounded-2xl border text-center space-y-4 ${surfaceBg}`}>
+                <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-400 flex items-center justify-center mx-auto">
+                  <Lock className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="text-base font-black">
+                    {lang === 'es'
+                      ? 'Torneo Finalizado — Calendario Cerrado'
+                      : 'Tournament Completed — Schedule Closed'}
+                  </h2>
+                  <p className={`text-xs ${mutedText}`}>
+                    {lang === 'es'
+                      ? 'Esta temporada ya fue completada. Ya no hay partidos pendientes por programar ni jugar.'
+                      : 'This season has been completed. There are no upcoming fixtures open for scheduling or play.'}
+                  </p>
+                </div>
+                <div className="flex items-center justify-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('dashboard')}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                  >
+                    {lang === 'es' ? 'Ver Tabla Final' : 'View Final Standings'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('matches')}
+                    className={`px-4 py-2 rounded-xl border text-xs font-bold ${
+                      isLight ? 'border-slate-300' : 'border-slate-700'
+                    }`}
+                  >
+                    {lang === 'es' ? 'Ver Pruebas y Partidos' : 'View Matches & Proof'}
+                  </button>
+                </div>
+              </div>
+            ) : isRegisteredUser ? (
               <div className={`p-5 rounded-2xl border space-y-4 ${surfaceBg}`}>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h2 className="font-bold text-base flex items-center gap-2">
@@ -4728,7 +4865,34 @@ export default function App() {
 
           {/* ==================== SUBMIT RESULT TAB ==================== */}
           {activeTab === 'submit' &&
-            (isRegisteredUser ? (
+            (isLeagueCompleted ? (
+              <div className={`max-w-lg mx-auto p-6 rounded-2xl border text-center space-y-4 ${surfaceBg}`}>
+                <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-400 flex items-center justify-center mx-auto">
+                  <Lock className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="text-base font-black">
+                    {lang === 'es'
+                      ? 'Torneo Finalizado — Envíos Bloqueados'
+                      : 'Tournament Completed — Submissions Locked'}
+                  </h2>
+                  <p className={`text-xs ${mutedText}`}>
+                    {lang === 'es'
+                      ? 'Esta temporada ya fue completada y no acepta nuevos resultados.'
+                      : 'This season has been completed and no longer accepts new match results.'}
+                  </p>
+                </div>
+                <div className="flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('dashboard')}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                  >
+                    {lang === 'es' ? 'Volver al Panel' : 'Back to Dashboard'}
+                  </button>
+                </div>
+              </div>
+            ) : isRegisteredUser ? (
               <SubmitResultView
                 league={league}
                 lang={lang}
@@ -4969,7 +5133,7 @@ export default function App() {
         completedLeagueMatches={completedLeagueMatches}
         league={league}
         allLeagues={leagues}
-        unplayedFixtures={unplayedFixtures}
+        unplayedFixtures={isLeagueCompleted ? [] : unplayedFixtures}
         playerHonors={
           inspectMemberId
             ? trophyCaseData.honorsByMemberId[inspectMemberId] || null
