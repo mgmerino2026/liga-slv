@@ -50,8 +50,8 @@ export function StandingsTable({
   const playInText = isLight ? 'text-sky-700 font-black' : 'text-sky-400 font-black';
 
   const firstPlaceRowBg = isLight
-    ? 'bg-amber-50/90 hover:bg-amber-100/80'
-    : 'bg-amber-500/[0.11] hover:bg-amber-500/[0.17]';
+    ? 'bg-gradient-to-r from-yellow-200/75 via-amber-100/75 to-yellow-50/60 hover:from-yellow-200/95 hover:via-amber-100/90 hover:to-yellow-100/75 shadow-[inset_0_1px_0_rgba(245,158,11,0.35),inset_0_-1px_0_rgba(245,158,11,0.28)]'
+    : 'bg-gradient-to-r from-[#ffd84d]/[0.24] via-[#facc15]/[0.15] to-[#fde047]/[0.06] hover:from-[#ffd84d]/[0.32] hover:via-[#facc15]/[0.22] hover:to-[#fde047]/[0.11] shadow-[inset_0_1px_0_rgba(255,224,102,0.38),inset_0_-1px_0_rgba(255,216,77,0.24)]';
   const secondPlaceRowBg = isLight
     ? 'bg-slate-200/65 hover:bg-slate-200/90'
     : 'bg-slate-400/[0.11] hover:bg-slate-400/[0.17]';
@@ -61,7 +61,10 @@ export function StandingsTable({
   const standardRowBg = isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/50';
   const rowBorder = isLight ? 'border-slate-100' : 'border-slate-800/60';
 
-  const firstPlaceText = isLight ? 'text-amber-700 font-black' : 'text-amber-400 font-black';
+  const firstPlaceText = isLight
+    ? 'text-amber-600 font-black'
+    : 'text-[#ffe066] font-black drop-shadow-[0_0_8px_rgba(255,216,77,0.45)]';
+  const firstPlaceNameText = isLight ? 'text-slate-950' : 'text-[#fff4bf]';
   const secondPlaceText = isLight ? 'text-slate-700 font-black' : 'text-slate-200 font-black';
 
   const seedByMemberId = React.useMemo(() => {
@@ -385,7 +388,11 @@ export function StandingsTable({
                             ) : hasAnyTeam ? (
                               <span className="w-5 h-5 shrink-0" aria-hidden="true" />
                             ) : null}
-                            <span className="text-[13px] font-bold truncate leading-tight">
+                            <span
+                              className={`text-[13px] font-bold truncate leading-tight ${
+                                idx === 0 ? firstPlaceNameText : ''
+                              }`}
+                            >
                               {row.gamertag}
                             </span>
                           </div>
@@ -616,7 +623,9 @@ export function StandingsTable({
                             <button
                               type="button"
                               onClick={() => onInspectMember(row.id)}
-                              className="truncate text-left hover:underline focus:outline-none"
+                              className={`truncate text-left hover:underline focus:outline-none ${
+                                idx === 0 ? firstPlaceNameText : ''
+                              }`}
                             >
                               {row.gamertag}
                             </button>

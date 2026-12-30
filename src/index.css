@@ -20,71 +20,80 @@
 }
 
 /* ============================================================================
-   1. DARK — Modern, Clean, Elegant Dark (Default)
-   Pure neutral graphite surfaces (#0E1116 canvas, #151921 cards, #0A0D12 sidebar),
-   crisp hairline borders, effortless off-white ink, and clean basic semantic
-   colors (Emerald Go, Azure Info, Warm Amber Warning, Clean Red Stop).
+   1. DARK — EA Sports FC 27 Matchday Carbon & Pitch Volt (Default)
+   Matte stadium carbon obsidian surfaces (#0B0D11 canvas, #12151B cards,
+   #07090C sidebar) with subtle floodlight ambiance, EA FC Pitch Volt green
+   (#39F278 / #0B8238), Selecta Warm Amber-Orange (#F59E0B / #FBBF24),
+   Broadcast Blue (#1D56E8), and Red Card Crimson (#DC1E3C).
    ============================================================================ */
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  /* Clean neutral dark scale (zero heavy color wash) */
-  --color-slate-950: #0a0d12;
-  --color-slate-900: #151921;
-  --color-slate-800: #232936;
-  --color-slate-700: #323a4b;
-  --color-slate-600: #4b5568;
-  --color-slate-500: #687385;
-  --color-slate-400: #8e98a8;
-  --color-slate-300: #bcc4d0;
-  --color-slate-200: #dde2ea;
-  --color-slate-100: #f4f6f8;
+  /* Matte Stadium Carbon Obsidian Neutrals */
+  --color-slate-950: #07090c;
+  --color-slate-900: #12151b;
+  --color-slate-800: #1f2530;
+  --color-slate-700: #303846;
+  --color-slate-600: #495466;
+  --color-slate-500: #6e7b90;
+  --color-slate-400: #9aa6ba;
+  --color-slate-300: #ccd5e3;
+  --color-slate-200: #e5ebf3;
+  --color-slate-100: #f5f7fa;
   --color-slate-50: #ffffff;
 
-  /* Clean Primary / Go Green */
-  --color-emerald-950: #07261c;
-  --color-emerald-900: #0b3b2c;
-  --color-emerald-700: #047857;
-  --color-emerald-600: #059669;
-  --color-emerald-500: #10b981;
-  --color-emerald-400: #34d399;
-  --color-emerald-300: #6ee7b7;
-  --color-teal-600: #0d9488;
+  /* EA FC 27 Pitch Volt Green (WCAG AA 4.92:1 on white buttons, electric turf highlights) */
+  --color-emerald-950: #051f10;
+  --color-emerald-900: #09331b;
+  --color-emerald-700: #086a2e;
+  --color-emerald-600: #0b8238;
+  --color-emerald-500: #14b854;
+  --color-emerald-400: #39f278;
+  --color-emerald-300: #7bffaa;
+  --color-teal-600: #097a42;
 
-  /* Clean Secondary / Info Blue */
-  --color-blue-600: #2563eb;
-  --color-blue-500: #3b82f6;
-  --color-blue-400: #60a5fa;
-  --color-sky-600: #0284c7;
+  /* Champions Broadcast Night Blue */
+  --color-blue-600: #1d56e8;
+  --color-blue-500: #2f6bff;
+  --color-blue-400: #6395ff;
+  --color-sky-600: #0277bd;
   --color-sky-500: #0ea5e9;
   --color-sky-400: #38bdf8;
-  --color-indigo-600: #4f46e5;
-  --color-indigo-500: #6366f1;
-  --color-indigo-400: #818cf8;
+  --color-indigo-600: #4348e5;
+  --color-indigo-500: #5b61f6;
+  --color-indigo-400: #848aff;
 
-  /* Clean Warning Amber & Stop Red */
+  /* Selecta Warm Amber-Orange & Red Card Crimson */
   --color-amber-600: #d97706;
   --color-amber-500: #f59e0b;
   --color-amber-400: #fbbf24;
   --color-amber-300: #fcd34d;
   --color-amber-200: #fde68a;
-  --color-rose-600: #dc2626;
-  --color-rose-500: #ef4444;
-  --color-rose-400: #f87171;
+  --color-rose-600: #dc1e3c;
+  --color-rose-500: #f43252;
+  --color-rose-400: #ff627d;
 }
 
 :root[data-theme="dark"] body {
-  background-color: #0e1116;
-  color: #f4f6f8;
+  background-color: #0b0d11;
+  color: #f5f7fa;
+}
+
+:root[data-theme="dark"] .fc-pitch-canvas {
+  background-color: #0b0d11;
+  background-image:
+    radial-gradient(ellipse 75% 38% at 52% -10%, rgba(57, 242, 120, 0.085), transparent 68%),
+    radial-gradient(ellipse 48% 30% at 92% 0%, rgba(47, 107, 255, 0.05), transparent 62%);
+  background-attachment: fixed;
 }
 
 :root[data-theme="dark"] ::selection {
-  background-color: rgba(16, 185, 129, 0.28);
+  background-color: rgba(57, 242, 120, 0.26);
   color: #ffffff;
 }
 
 :root[data-theme="dark"] :focus-visible {
-  outline: 2px solid #10b981;
+  outline: 2px solid #39f278;
   outline-offset: 2px;
 }
 
