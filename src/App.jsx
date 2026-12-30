@@ -88,6 +88,7 @@ import {
   signInWithSupabaseMagicLink,
   signOutSupabase,
   signUpWithSupabaseEmail,
+  buildDeterministicMatchId,
   submitMatchResult,
   supabase,
   unlinkMemberAccount,
@@ -327,6 +328,8 @@ export default function App() {
 
   // Submit form state (locked to selected fixture)
   const [subFixtureLocked, setSubFixtureLocked] = useState(false);
+  const [submittingMatch, setSubmittingMatch] = useState(false);
+  const submittingMatchRef = useRef(false);
   const [subHomeId, setSubHomeId] = useState('m1');
   const [subAwayId, setSubAwayId] = useState('m20');
   const [subGw, setSubGw] = useState(1);
@@ -3314,6 +3317,7 @@ export default function App() {
 
   const handleSubmitMatch = async (e) => {
     e.preventDefault();
+    if (submittingMatchRef.current) return;
     if (isLeagueCompleted) {
       showToast(
         lang === 'es'
@@ -3489,153 +3493,218 @@ export default function App() {
       };
     }
 
-    const uploadMeta = await fetchClientUploadMeta();
-    const submittedAt =
-      uploadMeta.timestamp || subUploadTimestamp || new Date().toISOString();
-    const uploadIp = subUploadIp || uploadMeta.ip || '';
-    const nowTs = Date.now();
+    submittingMatchRef.current = true;
+    setSubmittingMatch(true);
+    try {
+      const uploadMeta = await fetchClientUploadMeta();
+      const submittedAt =
+        uploadMeta.timestamp || subUploadTimestamp || new Date().toISOString();
+      const uploadIp = subUploadIp || uploadMeta.ip || '';
 
-    const newMatch = {
-      id: `mt-${nowTs}`,
-      leagueId: league.id,
-      gw: Number(subGw),
-      date: submittedAt.slice(0, 10),
-      submittedAt,
-      uploadIp,
-      homeId: subHomeId,
-      awayId: subAwayId,
-      homeScore: finalHomeScore,
-      awayScore: finalAwayScore,
-      status: game1EarlyQuitMeta.earlyQuit
-        ? 'pending'
-        : league.twoPartyVerify
+      const newMatch = {
+        id: buildDeterministicMatchId(league.id, subGw, subHomeId, subAwayId),
+        leagueId: league.id,
+        gw: Number(subGw),
+        date: submittedAt.slice(0, 10),
+        submittedAt,
+        uploadIp,
+        homeId: subHomeId,
+        awayId: subAwayId,
+        homeScore: finalHomeScore,
+        awayScore: finalAwayScore,
+        status: game1EarlyQuitMeta.earlyQuit
           ? 'pending'
-          : 'approved',
-      submittedBy: currentUser?.gamertag || 'Player',
-      ...game1EarlyQuitMeta,
-      proofUrl,
-      proofLoaded: true,
-    };
-
-    const newMatch2 = submittingSecond
-      ? {
-          id: `mt-${nowTs + 1}`,
-          leagueId: league.id,
-          gw: Number(pairedSecondFixture.gw),
-          date: submittedAt.slice(0, 10),
-          submittedAt,
-          uploadIp,
-          homeId: pairedSecondFixture.homeId,
-          awayId: pairedSecondFixture.awayId,
-          homeScore: final2HomeScore,
-          awayScore: final2AwayScore,
-          status: game2EarlyQuitMeta.earlyQuit
+          : league.twoPartyVerify
             ? 'pending'
-            : league.twoPartyVerify
+            : 'approved',
+        submittedBy: currentUser?.gamertag || 'Player',
+        ...game1EarlyQuitMeta,
+        proofUrl,
+        proofLoaded: true,
+      };
+
+      const newMatch2 = submittingSecond
+        ? {
+            id: buildDeterministicMatchId(
+              league.id,
+              pairedSecondFixture.gw,
+              pairedSecondFixture.homeId,
+              pairedSecondFixture.awayId
+            ),
+            leagueId: league.id,
+            gw: Number(pairedSecondFixture.gw),
+            date: submittedAt.slice(0, 10),
+            submittedAt,
+            uploadIp,
+            homeId: pairedSecondFixture.homeId,
+            awayId: pairedSecondFixture.awayId,
+            homeScore: final2HomeScore,
+            awayScore: final2AwayScore,
+            status: game2EarlyQuitMeta.earlyQuit
               ? 'pending'
-              : 'approved',
-          submittedBy: currentUser?.gamertag || 'Player',
-          ...game2EarlyQuitMeta,
-          proofUrl: proof2Url,
-          proofLoaded: true,
+              : league.twoPartyVerify
+                ? 'pending'
+                : 'approved',
+            submittedBy: currentUser?.gamertag || 'Player',
+            ...game2EarlyQuitMeta,
+            proofUrl: proof2Url,
+            proofLoaded: true,
+          }
+        : null;
+
+      // Sort paired games in ascending GW order so two players submitting both legs
+      // simultaneously always race for the exact same first DB lock (preventing split inserts).
+      const orderedToSubmit = newMatch2
+        ? [newMatch, newMatch2].sort((a, b) => Number(a.gw) - Number(b.gw))
+        : [newMatch];
+
+      const mergeMatchesIntoState = (incomingList) => {
+        const validIncoming = (incomingList || []).filter(Boolean);
+        if (validIncoming.length === 0) return;
+        const applyMerge = (prev) => {
+          const map = new Map(prev.map((mt) => [mt.id, mt]));
+          validIncoming.forEach((mt) => {
+            const existing = map.get(mt.id);
+            map.set(mt.id, existing ? { ...existing, ...mt } : mt);
+          });
+          return Array.from(map.values()).sort(compareMatchesBySubmittedDesc);
+        };
+        matchesRef.current = applyMerge(matchesRef.current || []);
+        setMatches((prev) => applyMerge(prev));
+      };
+
+      const savedList = [];
+      let blockedDuplicate = null;
+      let duplicateMatchesToSync = [];
+
+      for (let i = 0; i < orderedToSubmit.length; i += 1) {
+        const candidate = orderedToSubmit[i];
+        const isPlayoff =
+          league.format === 'league_playoffs' && isPlayoffMatchGw(candidate.gw);
+        const maxPerPair =
+          league.format !== 'bracket' && !isPlayoff
+            ? league.matchLegs === 'home_away'
+              ? 2
+              : 1
+            : null;
+
+        const res = await submitMatchResult(candidate, {
+          maxMatchesPerPair: maxPerPair,
+          isPlayoffMatch: isPlayoff,
+        });
+
+        if (res.duplicate) {
+          blockedDuplicate = res.existingMatch || candidate;
+          duplicateMatchesToSync = Array.isArray(res.existingMatches)
+            ? res.existingMatches
+            : res.existingMatch
+              ? [res.existingMatch]
+              : [];
+          break;
         }
-      : null;
 
-    const previousMatches = matches;
-    setMatches((prev) => (newMatch2 ? [newMatch2, newMatch, ...prev] : [newMatch, ...prev]));
+        if (res.error) {
+          if (savedList.length > 0) {
+            mergeMatchesIntoState(savedList);
+            showToast(
+              `${lang === 'es' ? 'Partido 1 enviado, pero falló el Partido 2: ' : 'Game 1 saved, but Game 2 failed: '}${formatSupabaseError(res.error, lang)}`
+            );
+          } else {
+            showToast(formatSupabaseError(res.error, lang));
+          }
+          return;
+        }
 
-    const { data, error } = await submitMatchResult(newMatch);
-    if (error) {
-      setMatches(previousMatches);
-      showToast(formatSupabaseError(error, lang));
-      return;
-    }
-    if (data && data.id !== newMatch.id) {
-      setMatches((prev) =>
-        prev.map((mt) => (mt.id === newMatch.id ? { ...mt, ...data } : mt))
-      );
-      setCachedMatchProof(data.id, newMatch.proofUrl);
-    } else {
-      setCachedMatchProof(newMatch.id, newMatch.proofUrl);
-    }
+        const persisted = res.data ? { ...candidate, ...res.data } : candidate;
+        savedList.push(persisted);
+        setCachedMatchProof(persisted.id, candidate.proofUrl);
+      }
 
-    if (newMatch2) {
-      const { data: data2, error: error2 } = await submitMatchResult(newMatch2);
-      if (error2) {
-        setMatches((prev) => prev.filter((mt) => mt.id !== newMatch2.id));
+      if (savedList.length > 0) {
+        mergeMatchesIntoState(savedList);
+      }
+      if (duplicateMatchesToSync.length > 0) {
+        mergeMatchesIntoState(duplicateMatchesToSync);
+      }
+
+      if (blockedDuplicate) {
+        const submitterName = blockedDuplicate.submittedBy || (lang === 'es' ? 'tu rival' : 'your opponent');
+        setSubEarlyQuit(false);
+        setSubQuitMinute('45');
+        resetSecondGameState();
+        setSubFixtureLocked(false);
         showToast(
-          `${lang === 'es' ? 'Partido 1 enviado, pero falló el Partido 2: ' : 'Game 1 saved, but Game 2 failed: '}${formatSupabaseError(error2, lang)}`
+          savedList.length > 0
+            ? lang === 'es'
+              ? `Se guardó 1 partido; el otro ya había sido enviado por ${submitterName} y se bloqueó el duplicado.`
+              : `1 game saved; the other was already submitted by ${submitterName} so the duplicate was blocked.`
+            : lang === 'es'
+              ? `Este partido acaba de ser enviado por ${submitterName}. Se bloqueó el envío duplicado y se cargó el resultado actual.`
+              : `This match was just submitted by ${submitterName}. Duplicate entry blocked and latest result loaded.`
         );
+        setActiveTab(submitReturnTab || 'matches');
         return;
       }
-      if (data2 && data2.id !== newMatch2.id) {
-        setMatches((prev) =>
-          prev.map((mt) => (mt.id === newMatch2.id ? { ...mt, ...data2 } : mt))
-        );
-        setCachedMatchProof(data2.id, newMatch2.proofUrl);
-      } else {
-        setCachedMatchProof(newMatch2.id, newMatch2.proofUrl);
-      }
-    }
 
-    // Fire-and-forget Discord webhook broadcast with uploaded picture & winner/loser
-    if (league?.discordWebhook) {
-      const dispatchToDiscord = (mt) => {
-        const homeMember = getMember(mt.homeId);
-        const awayMember = getMember(mt.awayId);
-        void notifyDiscordMatchResult({
-          webhookUrl: league.discordWebhook,
-          leagueName: league.name,
-          season: league.season,
-          gw: mt.gw,
-          homePlayer: homeMember?.gamertag || mt.homeId,
-          awayPlayer: awayMember?.gamertag || mt.awayId,
-          homeClub: league.teamNames?.[mt.homeId] || '',
-          awayClub: league.teamNames?.[mt.awayId] || '',
-          homeScore: mt.homeScore,
-          awayScore: mt.awayScore,
-          status: mt.status,
-          submittedBy: mt.submittedBy,
-          proofUrl: mt.proofUrl,
-          date: mt.date,
-          lang,
-        });
-      };
-      dispatchToDiscord(newMatch);
-      if (newMatch2) {
-        dispatchToDiscord(newMatch2);
+      // Fire-and-forget Discord webhook broadcast with uploaded picture & winner/loser
+      if (league?.discordWebhook) {
+        const dispatchToDiscord = (mt) => {
+          const homeMember = getMember(mt.homeId);
+          const awayMember = getMember(mt.awayId);
+          void notifyDiscordMatchResult({
+            webhookUrl: league.discordWebhook,
+            leagueName: league.name,
+            season: league.season,
+            gw: mt.gw,
+            homePlayer: homeMember?.gamertag || mt.homeId,
+            awayPlayer: awayMember?.gamertag || mt.awayId,
+            homeClub: league.teamNames?.[mt.homeId] || '',
+            awayClub: league.teamNames?.[mt.awayId] || '',
+            homeScore: mt.homeScore,
+            awayScore: mt.awayScore,
+            status: mt.status,
+            submittedBy: mt.submittedBy,
+            proofUrl: mt.proofUrl,
+            date: mt.date,
+            lang,
+          });
+        };
+        savedList.forEach(dispatchToDiscord);
       }
-    }
 
-    const anyEarlyQuit = Boolean(
-      game1EarlyQuitMeta.earlyQuit || game2EarlyQuitMeta.earlyQuit
-    );
-    setSubEarlyQuit(false);
-    setSubQuitMinute('45');
-    resetSecondGameState();
-    setSubFixtureLocked(false);
-    showToast(
-      anyEarlyQuit
-        ? lang === 'es'
-          ? 'Resultado con abandono temprano enviado. Se activó una alerta para revisión de administradores.'
-          : 'Early-quit result submitted with penalty goals — admin review alert triggered.'
-        : newMatch2
-          ? league.twoPartyVerify
-            ? lang === 'es'
-              ? 'Ambos partidos enviados. Pendientes de confirmación del rival.'
-              : 'Both matches submitted — awaiting opponent confirmation.'
-            : lang === 'es'
-              ? 'Ambos partidos aprobados y tabla actualizada.'
-              : 'Both matches approved & standings updated!'
-          : league.twoPartyVerify
-            ? lang === 'es'
-              ? 'Resultado enviado. Pendiente de confirmación del rival.'
-              : 'Result submitted — awaiting opponent confirmation.'
-            : lang === 'es'
-              ? 'Resultado aprobado y tabla actualizada.'
-              : 'Result approved & standings updated.'
-    );
-    setActiveTab(submitReturnTab || 'pending');
+      const anyEarlyQuit = Boolean(
+        game1EarlyQuitMeta.earlyQuit || game2EarlyQuitMeta.earlyQuit
+      );
+      setSubEarlyQuit(false);
+      setSubQuitMinute('45');
+      resetSecondGameState();
+      setSubFixtureLocked(false);
+      showToast(
+        anyEarlyQuit
+          ? lang === 'es'
+            ? 'Resultado con abandono temprano enviado. Se activó una alerta para revisión de administradores.'
+            : 'Early-quit result submitted with penalty goals — admin review alert triggered.'
+          : savedList.length > 1
+            ? league.twoPartyVerify
+              ? lang === 'es'
+                ? 'Ambos partidos enviados. Pendientes de confirmación del rival.'
+                : 'Both matches submitted — awaiting opponent confirmation.'
+              : lang === 'es'
+                ? 'Ambos partidos aprobados y tabla actualizada.'
+                : 'Both matches approved & standings updated!'
+            : league.twoPartyVerify
+              ? lang === 'es'
+                ? 'Resultado enviado. Pendiente de confirmación del rival.'
+                : 'Result submitted — awaiting opponent confirmation.'
+              : lang === 'es'
+                ? 'Resultado aprobado y tabla actualizada.'
+                : 'Result approved & standings updated.'
+      );
+      setActiveTab(submitReturnTab || 'pending');
+    } finally {
+      submittingMatchRef.current = false;
+      setSubmittingMatch(false);
+    }
   };
 
   const earlyQuitAlertMatches = useMemo(
@@ -4951,6 +5020,7 @@ export default function App() {
                 onSecondProofFileChange={handleSecondProofFileChange}
                 onAutoDetectOCR2={handleAutoDetectOCR2}
                 onSubmitMatch={handleSubmitMatch}
+                submittingMatch={submittingMatch}
                 onBack={() => {
                   setSubEarlyQuit(false);
                   setSubQuitMinute('45');

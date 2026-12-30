@@ -740,6 +740,7 @@ export function SubmitResultView({
   onSecondProofFileChange,
   onAutoDetectOCR2,
   onSubmitMatch,
+  submittingMatch = false,
   onBack,
 }) {
   const [fixtureSearch, setFixtureSearch] = useState('');
@@ -1159,6 +1160,7 @@ export function SubmitResultView({
         <button
           type="submit"
           disabled={
+            submittingMatch ||
             missingGame1Proof ||
             missingGame2Proof ||
             invalidGame1Quit ||
@@ -1166,13 +1168,17 @@ export function SubmitResultView({
           }
           className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-black shadow-lg shadow-emerald-900/30"
         >
-          {secondGameActive
+          {submittingMatch
             ? lang === 'es'
-              ? 'Enviar Ambos Resultados (2 Partidos)'
-              : 'Submit Both Results (2 Games)'
-            : lang === 'es'
-              ? 'Enviar Resultado Oficial'
-              : 'Submit Official Result'}
+              ? 'Verificando y Enviando...'
+              : 'Verifying & Submitting...'
+            : secondGameActive
+              ? lang === 'es'
+                ? 'Enviar Ambos Resultados (2 Partidos)'
+                : 'Submit Both Results (2 Games)'
+              : lang === 'es'
+                ? 'Enviar Resultado Oficial'
+                : 'Submit Official Result'}
         </button>
       </form>
     </div>

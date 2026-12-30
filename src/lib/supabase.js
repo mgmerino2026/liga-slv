@@ -1650,25 +1650,180 @@ export async function updateFixtureSchedule(fixtureId, scheduleUpdates) {
   }
 }
 
-export async function submitMatchResult(match) {
+function deterministicUuidFromSeed(seed) {
+  const s = String(seed || '');
+  const seeds = [0x811c9dc5, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35];
+  const parts = seeds.map((init, idx) => {
+    let h = init >>> 0;
+    for (let i = 0; i < s.length; i += 1) {
+      h ^= s.charCodeAt(i) + idx * 31;
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    h ^= h >>> 16;
+    h = Math.imul(h, 0x7feb352d) >>> 0;
+    h ^= h >>> 15;
+    h = Math.imul(h, 0x846ca68b) >>> 0;
+    h ^= h >>> 16;
+    return (h >>> 0).toString(16).padStart(8, '0');
+  });
+  const hex = parts.join('');
+  const variant = ((parseInt(hex.slice(16, 18), 16) & 0x3f) | 0x80)
+    .toString(16)
+    .padStart(2, '0');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(18, 20)}-${hex.slice(20, 32)}`;
+}
+
+export function buildDeterministicMatchId(
+  leagueId,
+  gw,
+  homeId,
+  awayId,
+  { asUuid = false } = {}
+) {
+  const lg = String(leagueId || '').trim();
+  const round = Math.max(1, Number(gw) || 1);
+  const [p1, p2] = [String(homeId || '').trim(), String(awayId || '').trim()].sort();
+  if (asUuid) {
+    return deterministicUuidFromSeed(`match-slot|${lg}|gw:${round}|${p1}|${p2}`);
+  }
+  const safeLg = lg.replace(/[^a-zA-Z0-9_-]/g, '');
+  const safeP1 = p1.replace(/[^a-zA-Z0-9_-]/g, '');
+  const safeP2 = p2.replace(/[^a-zA-Z0-9_-]/g, '');
+  return `mt-slot-${safeLg}-gw${round}-${safeP1}__${safeP2}`;
+}
+
+function isDuplicateKeyError(error) {
+  if (!error) return false;
+  if (String(error.code || '') === '23505') return true;
+  const msg = String(error.message || error.details || '').toLowerCase();
+  return msg.includes('duplicate key') || msg.includes('unique constraint');
+}
+
+async function fetchLivePairMatches(leagueId, homeId, awayId) {
+  if (!supabase || !leagueId || !homeId || !awayId) return [];
+  const h = String(homeId);
+  const a = String(awayId);
+  const pairIds = h === a ? [h] : [h, a];
+
+  const runQuery = async (cols) =>
+    supabase
+      .from('matches')
+      .select(cols)
+      .eq('league_id', String(leagueId))
+      .in('home_id', pairIds)
+      .in('away_id', pairIds);
+
+  let res = await runQuery(LIGHTWEIGHT_MATCH_COLUMNS.join(','));
+  if (res.error && extractMissingColumn(res.error)) {
+    res = await runQuery('*');
+  }
+  if (res.error || !Array.isArray(res.data)) {
+    return [];
+  }
+  return res.data
+    .map(mapMatchFromDb)
+    .filter(
+      (mt) =>
+        (String(mt.homeId) === h && String(mt.awayId) === a) ||
+        (String(mt.homeId) === a && String(mt.awayId) === h)
+    );
+}
+
+export async function submitMatchResult(match, options = {}) {
+  const { maxMatchesPerPair = null, isPlayoffMatch = false } = options || {};
+  const idType = tableSchemaCache.matches?.idType;
+  const deterministicId = buildDeterministicMatchId(
+    match.leagueId,
+    match.gw,
+    match.homeId,
+    match.awayId,
+    { asUuid: idType === 'uuid' }
+  );
+  const matchWithSlotId = {
+    ...match,
+    id: deterministicId,
+  };
+
   if (!supabase) {
-    return { data: match, error: null, skipped: true };
+    return { data: matchWithSlotId, error: null, duplicate: false, existingMatches: [], skipped: true };
   }
   try {
-    const payload = mapMatchToDb(match);
+    // 1. Live database pre-check catches legacy IDs and any submission saved moments earlier
+    const livePairMatches = await fetchLivePairMatches(
+      matchWithSlotId.leagueId,
+      matchWithSlotId.homeId,
+      matchWithSlotId.awayId
+    );
+    const sameGwMatch = livePairMatches.find(
+      (mt) => Number(mt.gw) === Number(matchWithSlotId.gw)
+    );
+    if (sameGwMatch) {
+      return {
+        data: null,
+        error: null,
+        duplicate: true,
+        existingMatch: sameGwMatch,
+        existingMatches: livePairMatches,
+        skipped: false,
+      };
+    }
+
+    if (Number.isFinite(maxMatchesPerPair) && maxMatchesPerPair > 0 && !isPlayoffMatch) {
+      const regularPairMatches = livePairMatches.filter((mt) => (Number(mt.gw) || 0) < 1000);
+      if (regularPairMatches.length >= maxMatchesPerPair) {
+        return {
+          data: null,
+          error: null,
+          duplicate: true,
+          existingMatch: regularPairMatches[0],
+          existingMatches: livePairMatches,
+          skipped: false,
+        };
+      }
+    }
+
+    // 2. Atomic insert using deterministic slot primary key prevents simultaneous 0ms races
+    const payload = mapMatchToDb(matchWithSlotId);
     const { data, error } = await runAdaptiveInsert('matches', payload, {
       selectColumns: LIGHTWEIGHT_MATCH_COLUMNS.join(','),
     });
+
+    if (error && isDuplicateKeyError(error)) {
+      const latestPairMatches = await fetchLivePairMatches(
+        matchWithSlotId.leagueId,
+        matchWithSlotId.homeId,
+        matchWithSlotId.awayId
+      );
+      const winningMatch =
+        latestPairMatches.find((mt) => Number(mt.gw) === Number(matchWithSlotId.gw)) ||
+        latestPairMatches[0] ||
+        null;
+      return {
+        data: null,
+        error: null,
+        duplicate: true,
+        existingMatch: winningMatch,
+        existingMatches: latestPairMatches,
+        skipped: false,
+      };
+    }
+
     const mapped = data
       ? {
           ...mapMatchFromDb(data),
-          proofUrl: sanitizeProofUrl(match.proofUrl || ''),
+          proofUrl: sanitizeProofUrl(matchWithSlotId.proofUrl || ''),
           proofLoaded: true,
         }
-      : match;
-    return { data: mapped, error, skipped: false };
+      : matchWithSlotId;
+    return {
+      data: mapped,
+      error,
+      duplicate: false,
+      existingMatches: [],
+      skipped: false,
+    };
   } catch (error) {
-    return { data: null, error, skipped: false };
+    return { data: null, error, duplicate: false, existingMatches: [], skipped: false };
   }
 }
 
