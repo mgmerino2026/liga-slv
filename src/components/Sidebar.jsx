@@ -12,7 +12,7 @@ import {
   Palette,
   Dices,
   Calendar,
-  Clock,
+  Upload,
   Info,
   Sparkles,
 } from 'lucide-react';
@@ -39,8 +39,9 @@ export function Sidebar({
   supabaseUser = null,
   onOpenAuthModal,
   onSignOut,
-  pendingBadgeCount = 0,
-  upcomingBadgeCount = 0,
+  myUpcomingPendingCount = 0,
+  totalUpcomingPendingCount = 0,
+  submittedMatchesBadgeCount = 0,
 }) {
   const activeThemeConfig = getThemeConfig(theme);
 
@@ -197,23 +198,64 @@ export function Sidebar({
           ...(isRegisteredUser && league?.status !== 'completed'
             ? [
                 {
-                  id: 'pending',
-                  label:
-                    lang === 'es' ? 'Pendientes / Enviar' : 'Pending Games / Submit Results',
-                  icon: Clock,
-                  badge: pendingBadgeCount > 0 ? pendingBadgeCount : null,
-                  badgeTone: 'amber',
+                  id: 'submit',
+                  label: lang === 'es' ? 'Enviar Resultados' : 'Submit Results',
+                  icon: Upload,
                 },
                 {
                   id: 'fixtures',
                   label: lang === 'es' ? 'Próximos Partidos' : 'Upcoming Fixtures',
                   icon: Calendar,
-                  badge: upcomingBadgeCount > 0 ? upcomingBadgeCount : null,
-                  badgeTone: 'emerald',
+                  badges: [
+                    ...(myUpcomingPendingCount > 0
+                      ? [
+                          {
+                            key: 'mine',
+                            value: myUpcomingPendingCount,
+                            tone: 'amber',
+                            title:
+                              lang === 'es'
+                                ? `Tus partidos pendientes (${myUpcomingPendingCount})`
+                                : `Your pending games (${myUpcomingPendingCount})`,
+                          },
+                        ]
+                      : []),
+                    ...(totalUpcomingPendingCount > 0
+                      ? [
+                          {
+                            key: 'total',
+                            value: totalUpcomingPendingCount,
+                            tone: 'slate',
+                            title:
+                              lang === 'es'
+                                ? `Total de partidos pendientes en la liga (${totalUpcomingPendingCount})`
+                                : `Total league pending games (${totalUpcomingPendingCount})`,
+                          },
+                        ]
+                      : []),
+                  ],
                 },
               ]
             : []),
-          { id: 'matches', label: lang === 'es' ? 'Pruebas y Media' : 'Matches & Proof', icon: Film },
+          {
+            id: 'matches',
+            label: lang === 'es' ? 'Pruebas y Media' : 'Matches & Proof',
+            icon: Film,
+            badges:
+              isRegisteredUser && submittedMatchesBadgeCount > 0
+                ? [
+                    {
+                      key: 'submitted',
+                      value: submittedMatchesBadgeCount,
+                      tone: 'emerald',
+                      title:
+                        lang === 'es'
+                          ? `Tus partidos enviados (${submittedMatchesBadgeCount})`
+                          : `Your submitted games (${submittedMatchesBadgeCount})`,
+                    },
+                  ]
+                : [],
+          },
           { id: 'members', label: lang === 'es' ? 'Jugadores' : 'Members & Profiles', icon: Users },
           { id: 'teams', label: lang === 'es' ? 'Equipos y Sorteo' : 'Teams & Draft', icon: Dices },
           { id: 'awards', label: lang === 'es' ? 'Vitrina y Premios' : 'Trophy Case', icon: Award },
@@ -225,7 +267,7 @@ export function Sidebar({
         ].map((tab) => {
           const Icon = tab.icon;
           const active =
-            activeTab === tab.id || (tab.id === 'pending' && activeTab === 'submit');
+            activeTab === tab.id || (tab.id === 'fixtures' && activeTab === 'pending');
           return (
             <button
               key={tab.id}
@@ -242,17 +284,33 @@ export function Sidebar({
                 <Icon className="w-4 h-4 shrink-0" />
                 <span className="truncate">{tab.label}</span>
               </span>
-              {tab.badge != null && (
-                <span
-                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-black tabular-nums shrink-0 ${
-                    active
-                      ? 'bg-white/20 text-white'
-                      : tab.badgeTone === 'amber'
-                        ? 'bg-amber-500/15 text-amber-400'
-                        : 'bg-emerald-500/15 text-emerald-400'
-                  }`}
-                >
-                  {tab.badge}
+              {Array.isArray(tab.badges) && tab.badges.length > 0 && (
+                <span className="inline-flex items-center gap-1 shrink-0">
+                  {tab.badges.map((badge) => (
+                    <span
+                      key={badge.key}
+                      title={badge.title}
+                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-black tabular-nums shrink-0 ${
+                        active
+                          ? badge.tone === 'amber'
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'bg-white/20 text-white'
+                          : badge.tone === 'amber'
+                            ? isLight
+                              ? 'bg-amber-500/15 text-amber-700'
+                              : 'bg-amber-500/15 text-amber-400'
+                            : badge.tone === 'slate'
+                              ? isLight
+                                ? 'bg-slate-200/80 text-slate-700'
+                                : 'bg-slate-800 text-slate-300'
+                              : isLight
+                                ? 'bg-emerald-500/15 text-emerald-700'
+                                : 'bg-emerald-500/15 text-emerald-400'
+                      }`}
+                    >
+                      {badge.value}
+                    </span>
+                  ))}
                 </span>
               )}
             </button>

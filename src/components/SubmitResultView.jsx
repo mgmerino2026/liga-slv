@@ -11,6 +11,7 @@ import {
   ShieldAlert,
   Sparkles,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import Flag from './Flag';
@@ -19,6 +20,8 @@ import {
   applyEarlyQuitScore,
   calculateEarlyQuitPenalty,
 } from '../lib/earlyQuit';
+import { detectLocalTimezone, formatDateTimeInTimezone } from '../lib/timezones';
+import { formatPlayoffRoundBadge, isPlayoffMatchGw } from '../lib/stats';
 
 function formatFileSize(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '';
@@ -735,6 +738,7 @@ export function SubmitResultView({
   sub2QuitMinute = '45',
   setSub2QuitMinute,
   onSelectFixture,
+  viewerTimezone,
   onProofFileChange,
   onAutoDetectOCR,
   onSecondProofFileChange,
@@ -744,7 +748,23 @@ export function SubmitResultView({
   onBack,
 }) {
   const [fixtureSearch, setFixtureSearch] = useState('');
-  const [onlyMyGames, setOnlyMyGames] = useState(false);
+  const [playerOneFilter, setPlayerOneFilter] = useState('');
+  const [playerTwoFilter, setPlayerTwoFilter] = useState('');
+
+  const currentUserIdStr = currentUser?.id != null ? String(currentUser.id) : '';
+
+  const myUnplayedFixtures = useMemo(
+    () =>
+      currentUser
+        ? unplayedFixtures.filter(
+            (fx) =>
+              String(fx.homeId) === currentUserIdStr || String(fx.awayId) === currentUserIdStr
+          )
+        : unplayedFixtures,
+    [unplayedFixtures, currentUser, currentUserIdStr]
+  );
+
+  const [fixtureScope, setFixtureScope] = useState('mine');
 
   const homeMember = getMember(subHomeId);
   const awayMember = getMember(subAwayId);
@@ -756,39 +776,69 @@ export function SubmitResultView({
     (fx) => `${fx.gw}:${fx.homeId}:${fx.awayId}` === currentFixtureKey
   );
 
-  const myUnplayedFixtures = useMemo(
-    () =>
-      currentUser
-        ? unplayedFixtures.filter(
-            (fx) => fx.homeId === currentUser.id || fx.awayId === currentUser.id
-          )
-        : unplayedFixtures,
-    [unplayedFixtures, currentUser]
-  );
+  const playerOptions = useMemo(() => {
+    const idSet = new Set();
+    (unplayedFixtures || []).forEach((fx) => {
+      if (fx.homeId != null && fx.homeId !== '') idSet.add(String(fx.homeId));
+      if (fx.awayId != null && fx.awayId !== '') idSet.add(String(fx.awayId));
+    });
+    return Array.from(idSet)
+      .map((id) => ({
+        id,
+        label: getMember(id)?.gamertag || id,
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+  }, [unplayedFixtures, getMember]);
 
-  const baseSelectableFixtures = useMemo(() => {
-    if (isAdmin) {
-      return onlyMyGames && myUnplayedFixtures.length > 0
-        ? myUnplayedFixtures
-        : unplayedFixtures;
+  const applyPlayerFilters = (nextP1, nextP2) => {
+    setPlayerOneFilter(nextP1);
+    setPlayerTwoFilter(nextP2);
+    if (
+      nextP1 &&
+      nextP2 &&
+      nextP1 !== currentUserIdStr &&
+      nextP2 !== currentUserIdStr
+    ) {
+      setFixtureScope('all');
     }
-    return myUnplayedFixtures.length > 0 ? myUnplayedFixtures : unplayedFixtures;
-  }, [isAdmin, onlyMyGames, myUnplayedFixtures, unplayedFixtures]);
+  };
 
-  const selectableFixtures = useMemo(
-    () =>
-      activeFixture &&
-      !baseSelectableFixtures.some((fx) => fx.id === activeFixture.id)
-        ? [activeFixture, ...baseSelectableFixtures]
-        : baseSelectableFixtures,
-    [activeFixture, baseSelectableFixtures]
-  );
+  const clearFixtureFilters = () => {
+    setFixtureSearch('');
+    setPlayerOneFilter('');
+    setPlayerTwoFilter('');
+  };
+
+  const effectiveScope =
+    fixtureScope === 'mine' && myUnplayedFixtures.length === 0 && !playerOneFilter && !playerTwoFilter
+      ? 'all'
+      : fixtureScope;
+
+  const selectableFixtures = useMemo(() => {
+    return effectiveScope === 'mine' ? myUnplayedFixtures : unplayedFixtures;
+  }, [effectiveScope, myUnplayedFixtures, unplayedFixtures]);
 
   const trimmedFixtureSearch = fixtureSearch.trim().toLowerCase();
+  const hasFixtureFilter = Boolean(trimmedFixtureSearch || playerOneFilter || playerTwoFilter);
+
   const filteredSelectableFixtures = useMemo(() => {
     const tokens = trimmedFixtureSearch.split(/\s+/).filter(Boolean);
-    if (tokens.length === 0) return selectableFixtures;
     return selectableFixtures.filter((fx) => {
+      const homeIdStr = String(fx.homeId);
+      const awayIdStr = String(fx.awayId);
+
+      if (playerOneFilter && playerTwoFilter) {
+        const isHeadToHead =
+          (homeIdStr === playerOneFilter && awayIdStr === playerTwoFilter) ||
+          (homeIdStr === playerTwoFilter && awayIdStr === playerOneFilter);
+        if (!isHeadToHead) return false;
+      } else if (playerOneFilter) {
+        if (homeIdStr !== playerOneFilter && awayIdStr !== playerOneFilter) return false;
+      } else if (playerTwoFilter) {
+        if (homeIdStr !== playerTwoFilter && awayIdStr !== playerTwoFilter) return false;
+      }
+
+      if (tokens.length === 0) return true;
       const h = getMember(fx.homeId);
       const a = getMember(fx.awayId);
       const hClub = league.teamNames?.[fx.homeId] || '';
@@ -812,7 +862,14 @@ export function SubmitResultView({
         .toLowerCase();
       return tokens.every((t) => haystack.includes(t));
     });
-  }, [selectableFixtures, trimmedFixtureSearch, getMember, league.teamNames]);
+  }, [
+    selectableFixtures,
+    trimmedFixtureSearch,
+    playerOneFilter,
+    playerTwoFilter,
+    getMember,
+    league.teamNames,
+  ]);
 
   const secondHomeMember = pairedSecondFixture
     ? getMember(pairedSecondFixture.homeId)
@@ -834,6 +891,311 @@ export function SubmitResultView({
   const invalidGame2Quit =
     secondGameActive && sub2EarlyQuit && !calculateEarlyQuitPenalty(sub2QuitMinute).valid;
 
+  // Step 1: When opening the standalone Submit Results tab, show ONLY the clean
+  // Upcoming-Fixtures-style game selector until a game's Submit Result button is clicked.
+  if (!fixtureLocked) {
+    if (unplayedFixtures.length === 0) {
+      return (
+        <div className={`p-8 rounded-2xl border max-w-xl mx-auto text-center space-y-3 ${surfaceBg}`}>
+          <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center mx-auto">
+            <CheckCircle2 className="w-5 h-5" />
+          </div>
+          <h2 className="text-base font-black">
+            {lang === 'es' ? '¡No hay partidos por enviar!' : 'No Unplayed Fixtures Left!'}
+          </h2>
+          <p className={`text-xs ${mutedText}`}>
+            {lang === 'es'
+              ? 'Todos los partidos programados en esta liga ya tienen un resultado registrado.'
+              : 'All scheduled fixtures in this league already have a submitted result.'}
+          </p>
+        </div>
+      );
+    }
+
+    const showAllLeague = effectiveScope === 'all';
+
+    return (
+      <div className={`p-4 sm:p-5 rounded-2xl border space-y-4 ${surfaceBg}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <Upload className="w-4 h-4 text-emerald-400 shrink-0" />
+            <p className="text-sm font-bold text-emerald-400 truncate">
+              {showAllLeague
+                ? lang === 'es'
+                  ? `Enviar Resultados — Toda la Liga (${unplayedFixtures.length})`
+                  : `Submit Results — All League (${unplayedFixtures.length})`
+                : lang === 'es'
+                  ? `Enviar Resultados — ${currentUser?.gamertag || 'Mi Cuenta'} (${myUnplayedFixtures.length})`
+                  : `Submit Results — ${currentUser?.gamertag || 'My Account'} (${myUnplayedFixtures.length})`}
+            </p>
+          </div>
+
+          {currentUser && (
+            <div
+              className={`flex items-center gap-1 rounded-xl p-0.5 border ${
+                isLight ? 'border-slate-300 bg-slate-100' : 'border-emerald-500/25 bg-black/20'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setFixtureScope('mine');
+                  if (
+                    playerOneFilter &&
+                    playerTwoFilter &&
+                    playerOneFilter !== currentUserIdStr &&
+                    playerTwoFilter !== currentUserIdStr
+                  ) {
+                    setPlayerOneFilter('');
+                    setPlayerTwoFilter('');
+                  }
+                }}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                  !showAllLeague
+                    ? 'bg-emerald-600 text-white'
+                    : isLight
+                      ? 'text-slate-700 hover:text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {lang === 'es'
+                  ? `Mi Cuenta (${myUnplayedFixtures.length})`
+                  : `My Account (${myUnplayedFixtures.length})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setFixtureScope('all')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                  showAllLeague
+                    ? 'bg-emerald-600 text-white'
+                    : isLight
+                      ? 'text-slate-700 hover:text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {lang === 'es'
+                  ? `Toda la Liga (${unplayedFixtures.length})`
+                  : `All League (${unplayedFixtures.length})`}
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-2.5">
+          <div className="relative">
+            <Search
+              className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${mutedText}`}
+            />
+            <input
+              type="text"
+              value={fixtureSearch}
+              onChange={(e) => setFixtureSearch(e.target.value)}
+              placeholder={
+                lang === 'es'
+                  ? 'Buscar rival, jugador o jornada (ej. gamertag, J5)...'
+                  : 'Search opponent, player, or matchday (e.g. gamertag, GW 5)...'
+              }
+              aria-label={
+                lang === 'es' ? 'Buscar partido para enviar' : 'Search game to submit'
+              }
+              className={`w-full pl-9 pr-20 py-2 rounded-xl border text-xs font-medium transition-colors ${
+                isLight
+                  ? 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-emerald-500'
+                  : 'bg-slate-950/70 border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-emerald-500'
+              } focus:outline-none`}
+            />
+            {fixtureSearch && (
+              <button
+                type="button"
+                onClick={() => setFixtureSearch('')}
+                className={`absolute right-2 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold transition-colors ${
+                  isLight
+                    ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                    : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                }`}
+              >
+                <X className="w-3 h-3" />
+                {lang === 'es' ? 'Limpiar' : 'Clear'}
+              </button>
+            )}
+          </div>
+
+          {playerOptions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold shrink-0 ${mutedText}`}>
+                <Users className="w-3.5 h-3.5 text-emerald-400" />
+                {lang === 'es' ? 'Buscar cruce:' : 'Find matchup:'}
+              </span>
+
+              <select
+                value={playerOneFilter}
+                aria-label={lang === 'es' ? 'Jugador 1' : 'Player 1'}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const nextP2 = val && val === playerTwoFilter ? '' : playerTwoFilter;
+                  applyPlayerFilters(val, nextP2);
+                }}
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold min-w-[140px] flex-1 sm:flex-initial ${
+                  isLight
+                    ? 'bg-white border-slate-300 text-slate-900'
+                    : 'bg-slate-950/80 border-slate-700 text-slate-100'
+                }`}
+              >
+                <option value="">
+                  {lang === 'es' ? 'Jugador 1 (Todos)' : 'Player 1 (Any)'}
+                </option>
+                {playerOptions.map((pl) => (
+                  <option key={pl.id} value={pl.id}>
+                    {pl.label}
+                  </option>
+                ))}
+              </select>
+
+              <span className={`text-[11px] font-black uppercase ${mutedText}`}>vs</span>
+
+              <select
+                value={playerTwoFilter}
+                aria-label={lang === 'es' ? 'Jugador 2' : 'Player 2'}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const nextP1 = val && val === playerOneFilter ? '' : playerOneFilter;
+                  applyPlayerFilters(nextP1, val);
+                }}
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold min-w-[140px] flex-1 sm:flex-initial ${
+                  isLight
+                    ? 'bg-white border-slate-300 text-slate-900'
+                    : 'bg-slate-950/80 border-slate-700 text-slate-100'
+                }`}
+              >
+                <option value="">
+                  {lang === 'es' ? 'Jugador 2 (Todos)' : 'Player 2 (Any)'}
+                </option>
+                {playerOptions
+                  .filter((pl) => !playerOneFilter || pl.id !== playerOneFilter)
+                  .map((pl) => (
+                    <option key={pl.id} value={pl.id}>
+                      {pl.label}
+                    </option>
+                  ))}
+              </select>
+
+              {hasFixtureFilter && (
+                <button
+                  type="button"
+                  onClick={clearFixtureFilters}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors ${
+                    isLight
+                      ? 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
+                      : 'border-slate-700 bg-slate-950/70 hover:bg-slate-900 text-slate-200'
+                  }`}
+                >
+                  <X className="w-3 h-3" />
+                  {lang === 'es' ? 'Limpiar' : 'Clear'}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {filteredSelectableFixtures.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {filteredSelectableFixtures.map((fx) => {
+              const hMember = getMember(fx.homeId);
+              const aMember = getMember(fx.awayId);
+              const hClub = league.teamNames?.[fx.homeId] || '';
+              const aClub = league.teamNames?.[fx.awayId] || '';
+              const canSubmitThis =
+                isAdmin ||
+                String(fx.homeId) === currentUserIdStr ||
+                String(fx.awayId) === currentUserIdStr;
+
+              return (
+                <div
+                  key={fx.id}
+                  className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+                    isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+                  }`}
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-xs font-bold flex items-center gap-1.5 flex-wrap">
+                      <span>{hMember?.gamertag || fx.homeId}</span>
+                      <Flag country={hMember?.country} />
+                      <span className={`font-normal ${mutedText}`}>vs</span>
+                      <span>{aMember?.gamertag || fx.awayId}</span>
+                      <Flag country={aMember?.country} />
+                    </p>
+                    {(hClub || aClub) && (
+                      <p className={`text-[10px] truncate ${mutedText}`}>
+                        {hClub || '—'} vs {aClub || '—'}
+                      </p>
+                    )}
+                    <p className={`text-[10px] ${mutedText}`}>
+                      {isPlayoffMatchGw(fx.gw)
+                        ? formatPlayoffRoundBadge(fx.gw, lang)
+                        : lang === 'es'
+                          ? `Jornada ${fx.gw}`
+                          : `Matchday ${fx.gw}`}{' '}
+                      •{' '}
+                      {fx.scheduledAt
+                        ? formatDateTimeInTimezone(
+                            fx.scheduledAt,
+                            viewerTimezone || currentUser?.timezone || detectLocalTimezone(),
+                            lang
+                          )
+                        : fx.date}
+                    </p>
+                  </div>
+
+                  {canSubmitThis && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectFixture(fx)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold shrink-0 transition-colors"
+                    >
+                      <Upload className="w-3 h-3" />
+                      {lang === 'es' ? 'Enviar Resultado' : 'Submit Result'}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className={`py-6 text-center space-y-2 text-xs ${mutedText}`}>
+            <p>
+              {lang === 'es'
+                ? 'No se encontraron partidos pendientes con este filtro.'
+                : 'No pending games match your current filter.'}
+            </p>
+            <div className="flex items-center justify-center gap-2 flex-wrap">
+              {hasFixtureFilter && (
+                <button
+                  type="button"
+                  onClick={clearFixtureFilters}
+                  className="px-3 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 text-[11px] font-bold transition-colors"
+                >
+                  {lang === 'es' ? 'Limpiar filtros' : 'Clear filters'}
+                </button>
+              )}
+              {!showAllLeague && unplayedFixtures.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFixtureScope('all')}
+                  className="px-3 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 text-[11px] font-bold transition-colors"
+                >
+                  {lang === 'es'
+                    ? `Ver Toda la Liga (${unplayedFixtures.length})`
+                    : `View All League (${unplayedFixtures.length})`}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Step 2: Dedicated score & proof submission form once a specific game's Submit Result is clicked
   return (
     <div className={`p-6 rounded-2xl border max-w-2xl mx-auto space-y-5 ${surfaceBg}`}>
       <div className="flex items-center justify-between gap-3">
@@ -860,171 +1222,9 @@ export function SubmitResultView({
           }`}
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          {lang === 'es' ? 'Volver a Pendientes' : 'Back to Pending Games'}
+          {lang === 'es' ? 'Volver' : 'Back'}
         </button>
       </div>
-
-      {/* Match selector only shown when opening the general Submit tab (hidden when opened from a specific fixture) */}
-      {!fixtureLocked && selectableFixtures.length > 0 && (
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className={`block text-[11px] font-bold ${mutedText}`}>
-              {lang === 'es'
-                ? `Partido Programado (${filteredSelectableFixtures.length}${
-                    trimmedFixtureSearch ? ` de ${selectableFixtures.length}` : ''
-                  })`
-                : `Select Pending Fixture (${filteredSelectableFixtures.length}${
-                    trimmedFixtureSearch ? ` of ${selectableFixtures.length}` : ''
-                  })`}
-            </label>
-            {isAdmin && currentUser && myUnplayedFixtures.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !onlyMyGames;
-                  setOnlyMyGames(next);
-                  if (
-                    next &&
-                    myUnplayedFixtures[0] &&
-                    activeFixture &&
-                    activeFixture.homeId !== currentUser.id &&
-                    activeFixture.awayId !== currentUser.id
-                  ) {
-                    onSelectFixture(myUnplayedFixtures[0]);
-                  }
-                }}
-                className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold transition-colors ${
-                  onlyMyGames
-                    ? 'bg-emerald-600 border-emerald-500 text-white'
-                    : isLight
-                      ? 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
-                      : 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                {onlyMyGames
-                  ? lang === 'es'
-                    ? `Solo Mis Partidos (${myUnplayedFixtures.length})`
-                    : `Only My Games (${myUnplayedFixtures.length})`
-                  : lang === 'es'
-                    ? `Filtrar: Mis Partidos (${myUnplayedFixtures.length})`
-                    : `Filter: My Games (${myUnplayedFixtures.length})`}
-              </button>
-            )}
-          </div>
-
-          <div className="relative">
-            <Search
-              className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${mutedText}`}
-            />
-            <input
-              type="text"
-              value={fixtureSearch}
-              onChange={(e) => setFixtureSearch(e.target.value)}
-              placeholder={
-                lang === 'es'
-                  ? 'Buscar tu rival, equipo o jornada (ej. gamertag, J5)...'
-                  : 'Search opponent, club, or matchday (e.g. gamertag, GW 5)...'
-              }
-              aria-label={
-                lang === 'es' ? 'Buscar partido programado' : 'Search pending fixture'
-              }
-              className={`w-full pl-9 pr-16 py-2 rounded-xl border text-xs font-medium transition-colors ${
-                isLight
-                  ? 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-emerald-500'
-                  : 'bg-slate-950 border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-emerald-500'
-              } focus:outline-none`}
-            />
-            {fixtureSearch && (
-              <button
-                type="button"
-                onClick={() => setFixtureSearch('')}
-                className={`absolute right-2 top-1/2 -translate-y-1/2 inline-flex items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-bold ${
-                  isLight
-                    ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                    : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
-                }`}
-              >
-                <X className="w-3 h-3" />
-                {lang === 'es' ? 'Limpiar' : 'Clear'}
-              </button>
-            )}
-          </div>
-
-          {trimmedFixtureSearch ? (
-            filteredSelectableFixtures.length > 0 ? (
-              <div
-                className={`max-h-44 overflow-y-auto rounded-xl border divide-y ${
-                  isLight
-                    ? 'bg-slate-50 border-slate-200 divide-slate-200'
-                    : 'bg-slate-950/70 border-slate-800 divide-slate-800/80'
-                }`}
-              >
-                {filteredSelectableFixtures.map((fx) => {
-                  const key = `${fx.gw}:${fx.homeId}:${fx.awayId}`;
-                  const selected = key === currentFixtureKey;
-                  return (
-                    <button
-                      key={fx.id}
-                      type="button"
-                      onClick={() => onSelectFixture(fx)}
-                      className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition-colors ${
-                        selected
-                          ? 'bg-emerald-600/20 text-emerald-400 font-black'
-                          : isLight
-                            ? 'hover:bg-white text-slate-800 font-bold'
-                            : 'hover:bg-slate-900 text-slate-200 font-bold'
-                      }`}
-                    >
-                      <span className="truncate">
-                        {lang === 'es' ? `J${fx.gw}` : `GW ${fx.gw}`} •{' '}
-                        {getMember(fx.homeId)?.gamertag}{' '}
-                        <span className={`font-normal ${mutedText}`}>vs</span>{' '}
-                        {getMember(fx.awayId)?.gamertag}
-                      </span>
-                      <span className={`text-[10px] shrink-0 tabular-nums ${mutedText}`}>
-                        {selected
-                          ? lang === 'es'
-                            ? 'Seleccionado'
-                            : 'Selected'
-                          : fx.date}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className={`text-xs py-1 ${mutedText}`}>
-                {lang === 'es'
-                  ? `No se encontró ningún partido pendiente para "${fixtureSearch.trim()}".`
-                  : `No pending fixtures matching "${fixtureSearch.trim()}".`}
-              </p>
-            )
-          ) : (
-            <select
-              value={currentFixtureKey}
-              onChange={(e) => {
-                const found = selectableFixtures.find(
-                  (fx) => `${fx.gw}:${fx.homeId}:${fx.awayId}` === e.target.value
-                );
-                if (found) onSelectFixture(found);
-              }}
-              className={`w-full px-3 py-2 rounded-xl border text-xs font-bold ${
-                isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
-              }`}
-            >
-              {selectableFixtures.map((fx) => {
-                const key = `${fx.gw}:${fx.homeId}:${fx.awayId}`;
-                return (
-                  <option key={fx.id} value={key}>
-                    {lang === 'es' ? `Jornada ${fx.gw}` : `Matchday ${fx.gw}`} •{' '}
-                    {getMember(fx.homeId)?.gamertag} vs {getMember(fx.awayId)?.gamertag} ({fx.date})
-                  </option>
-                );
-              })}
-            </select>
-          )}
-        </div>
-      )}
 
       <form onSubmit={onSubmitMatch} className="space-y-5">
         {/* Game 1 Section */}

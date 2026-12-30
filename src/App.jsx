@@ -1,9 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
-  Calendar,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Clock,
   Lock,
   LogIn,
@@ -14,7 +11,6 @@ import AdminControls from './components/AdminControls';
 import AdminEarlyQuitAlert from './components/AdminEarlyQuitAlert';
 import AuthModal from './components/AuthModal';
 import EditMatchModal from './components/EditMatchModal';
-import Flag from './components/Flag';
 import HowItWorks from './components/HowItWorks';
 import MembersDirectory from './components/MembersDirectory';
 import PendingGamesPanel from './components/PendingGamesPanel';
@@ -321,10 +317,7 @@ export default function App() {
   const [currentUserId, setCurrentUserId] = useState(() =>
     isSupabaseConfigured ? null : 'm1'
   );
-  const [fixturePlayerFilter, setFixturePlayerFilter] = useState('all');
-  const [fixtureOpponentFilter, setFixtureOpponentFilter] = useState('all');
-  const [upcomingCollapsed, setUpcomingCollapsed] = useState(false);
-  const [submitReturnTab, setSubmitReturnTab] = useState('dashboard');
+  const [submitReturnTab, setSubmitReturnTab] = useState('fixtures');
 
   // Submit form state (locked to selected fixture)
   const [subFixtureLocked, setSubFixtureLocked] = useState(false);
@@ -481,15 +474,6 @@ export default function App() {
     }
     return null;
   }, [members, currentUserId, supabaseUser, isSupabaseAdminAuth, ADMIN_EMAILS]);
-
-  useEffect(() => {
-    if (currentUser && league.memberIds.includes(currentUser.id)) {
-      setFixturePlayerFilter(currentUser.id);
-    } else {
-      setFixturePlayerFilter('all');
-    }
-    setFixtureOpponentFilter('all');
-  }, [currentUser, league.memberIds]);
 
   const isRegisteredUser = Boolean(
     currentUser && (!isSupabaseConfigured || supabaseUser)
@@ -1315,25 +1299,6 @@ export default function App() {
     [league, fixtures, matches]
   );
 
-  const filteredFixtures = useMemo(() => {
-    return unplayedFixtures.filter((fx) => {
-      const hasPlayer =
-        fixturePlayerFilter === 'all' ||
-        fx.homeId === fixturePlayerFilter ||
-        fx.awayId === fixturePlayerFilter;
-      if (!hasPlayer) return false;
-
-      if (fixtureOpponentFilter === 'all') return true;
-      if (fixturePlayerFilter !== 'all') {
-        return (
-          (fx.homeId === fixturePlayerFilter && fx.awayId === fixtureOpponentFilter) ||
-          (fx.homeId === fixtureOpponentFilter && fx.awayId === fixturePlayerFilter)
-        );
-      }
-      return fx.homeId === fixtureOpponentFilter || fx.awayId === fixtureOpponentFilter;
-    });
-  }, [unplayedFixtures, fixturePlayerFilter, fixtureOpponentFilter]);
-
   const pairedSecondFixture = useMemo(() => {
     if (!subHomeId || !subAwayId) return null;
     const candidates = unplayedFixtures
@@ -1360,23 +1325,30 @@ export default function App() {
     return mine || null;
   }, [isLeagueCompleted, unplayedFixtures, currentUser, isRegisteredUser]);
 
-  const pendingBadgeCount = useMemo(() => {
+  const myUpcomingPendingCount = useMemo(() => {
     if (isLeagueCompleted || !isRegisteredUser || !currentUser) return 0;
-    const myPendingMatches = pendingMatches.filter(
-      (mt) => mt.homeId === currentUser.id || mt.awayId === currentUser.id
-    );
+    const myId = String(currentUser.id);
     const myUnplayedCount = unplayedFixtures.filter(
-      (fx) => fx.homeId === currentUser.id || fx.awayId === currentUser.id
+      (fx) => String(fx.homeId) === myId || String(fx.awayId) === myId
     ).length;
-    const ownTotal = myPendingMatches.length + myUnplayedCount;
-    if (isAdmin) {
-      return Math.max(ownTotal, pendingMatches.length);
-    }
-    return ownTotal;
-  }, [isLeagueCompleted, isRegisteredUser, currentUser, pendingMatches, unplayedFixtures, isAdmin]);
+    const myPendingCount = pendingMatches.filter(
+      (mt) => String(mt.homeId) === myId || String(mt.awayId) === myId
+    ).length;
+    return myUnplayedCount + myPendingCount;
+  }, [isLeagueCompleted, isRegisteredUser, currentUser, unplayedFixtures, pendingMatches]);
 
-  const upcomingBadgeCount =
-    isRegisteredUser && !isLeagueCompleted ? unplayedFixtures.length : 0;
+  const totalUpcomingPendingCount =
+    isRegisteredUser && !isLeagueCompleted
+      ? unplayedFixtures.length + pendingMatches.length
+      : 0;
+
+  const submittedMatchesBadgeCount = useMemo(() => {
+    if (!isRegisteredUser || !currentUser) return 0;
+    const myId = String(currentUser.id);
+    return completedLeagueMatches.filter(
+      (mt) => String(mt.homeId) === myId || String(mt.awayId) === myId
+    ).length;
+  }, [isRegisteredUser, currentUser, completedLeagueMatches]);
 
   const standings = useMemo(
     () => computeLeagueStandings(league, matches, members),
@@ -3045,7 +3017,7 @@ export default function App() {
     setSubUploadIp('');
     setSubUploadTimestamp('');
     setSubFixtureLocked(true);
-    setSubmitReturnTab(activeTab === 'submit' ? 'pending' : activeTab);
+    setSubmitReturnTab(activeTab);
     setActiveTab('submit');
   };
 
@@ -3700,7 +3672,7 @@ export default function App() {
                 ? 'Resultado aprobado y tabla actualizada.'
                 : 'Result approved & standings updated.'
       );
-      setActiveTab(submitReturnTab || 'pending');
+      setActiveTab(submitReturnTab || 'fixtures');
     } finally {
       submittingMatchRef.current = false;
       setSubmittingMatch(false);
@@ -4040,8 +4012,9 @@ export default function App() {
         isRegisteredUser={isRegisteredUser}
         currentUser={currentUser}
         setCurrentUserId={setCurrentUserId}
-        pendingBadgeCount={pendingBadgeCount}
-        upcomingBadgeCount={upcomingBadgeCount}
+        myUpcomingPendingCount={myUpcomingPendingCount}
+        totalUpcomingPendingCount={totalUpcomingPendingCount}
+        submittedMatchesBadgeCount={submittedMatchesBadgeCount}
         isSupabaseConfigured={isSupabaseConfigured}
         supabaseUser={supabaseUser}
         onOpenAuthModal={() => setShowAuthModal(true)}
@@ -4496,8 +4469,8 @@ export default function App() {
             </>
           )}
 
-          {/* ==================== PENDING GAMES TAB ==================== */}
-          {activeTab === 'pending' &&
+          {/* ==================== UPCOMING FIXTURES & PENDING GAMES TAB ==================== */}
+          {(activeTab === 'fixtures' || activeTab === 'pending') &&
             (isLeagueCompleted ? (
               <div className={`max-w-lg mx-auto p-6 rounded-2xl border text-center space-y-4 ${surfaceBg}`}>
                 <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-400 flex items-center justify-center mx-auto">
@@ -4506,13 +4479,13 @@ export default function App() {
                 <div className="space-y-1">
                   <h2 className="text-base font-black">
                     {lang === 'es'
-                      ? 'Torneo Finalizado — Envíos Cerrados'
-                      : 'Tournament Completed — Submissions Closed'}
+                      ? 'Torneo Finalizado — Calendario Cerrado'
+                      : 'Tournament Completed — Schedule Closed'}
                   </h2>
                   <p className={`text-xs ${mutedText}`}>
                     {lang === 'es'
-                      ? 'Esta temporada ya cerró. No se pueden enviar nuevos resultados ni jugar partidos pendientes.'
-                      : 'This season is closed. New match submissions and pending fixtures are locked.'}
+                      ? 'Esta temporada ya fue completada. Ya no hay partidos pendientes por programar ni jugar.'
+                      : 'This season has been completed. There are no upcoming fixtures open for scheduling or play.'}
                   </p>
                 </div>
                 <div className="flex items-center justify-center gap-2 flex-wrap">
@@ -4567,315 +4540,8 @@ export default function App() {
                   </h2>
                   <p className={`text-xs ${mutedText}`}>
                     {lang === 'es'
-                      ? 'Inicia sesión para ver y confirmar tus partidos pendientes.'
-                      : 'Sign in with your account to view and confirm your pending games.'}
-                  </p>
-                </div>
-                <div className="flex items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      isSupabaseConfigured
-                        ? setShowAuthModal(true)
-                        : setCurrentUserId('m1')
-                    }
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold"
-                  >
-                    <LogIn className="w-3.5 h-3.5" />
-                    {lang === 'es' ? 'Iniciar Sesión' : 'Sign In'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('dashboard')}
-                    className={`px-4 py-2 rounded-xl border text-xs font-bold ${
-                      isLight ? 'border-slate-300' : 'border-slate-700'
-                    }`}
-                  >
-                    {lang === 'es' ? 'Volver al Panel' : 'Back to Dashboard'}
-                  </button>
-                </div>
-              </div>
-            ))}
-
-          {/* ==================== UPCOMING FIXTURES TAB ==================== */}
-          {activeTab === 'fixtures' &&
-            (isLeagueCompleted ? (
-              <div className={`max-w-lg mx-auto p-6 rounded-2xl border text-center space-y-4 ${surfaceBg}`}>
-                <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-400 flex items-center justify-center mx-auto">
-                  <Lock className="w-6 h-6" />
-                </div>
-                <div className="space-y-1">
-                  <h2 className="text-base font-black">
-                    {lang === 'es'
-                      ? 'Torneo Finalizado — Calendario Cerrado'
-                      : 'Tournament Completed — Schedule Closed'}
-                  </h2>
-                  <p className={`text-xs ${mutedText}`}>
-                    {lang === 'es'
-                      ? 'Esta temporada ya fue completada. Ya no hay partidos pendientes por programar ni jugar.'
-                      : 'This season has been completed. There are no upcoming fixtures open for scheduling or play.'}
-                  </p>
-                </div>
-                <div className="flex items-center justify-center gap-2 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('dashboard')}
-                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
-                  >
-                    {lang === 'es' ? 'Ver Tabla Final' : 'View Final Standings'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('matches')}
-                    className={`px-4 py-2 rounded-xl border text-xs font-bold ${
-                      isLight ? 'border-slate-300' : 'border-slate-700'
-                    }`}
-                  >
-                    {lang === 'es' ? 'Ver Pruebas y Partidos' : 'View Matches & Proof'}
-                  </button>
-                </div>
-              </div>
-            ) : isRegisteredUser ? (
-              <div className={`p-5 rounded-2xl border space-y-4 ${surfaceBg}`}>
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="font-bold text-base flex items-center gap-2">
-                    <Calendar className="w-4 h-4 text-emerald-400" />
-                    {lang === 'es'
-                      ? `Próximos Partidos (${filteredFixtures.length})`
-                      : `Upcoming Fixtures (${filteredFixtures.length})`}
-                  </h2>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {!upcomingCollapsed && (
-                      <>
-                        <select
-                          value={fixturePlayerFilter}
-                          aria-label={lang === 'es' ? 'Filtrar jugador' : 'Filter player'}
-                          onChange={(e) => {
-                            const nextVal = e.target.value;
-                            setFixturePlayerFilter(nextVal);
-                            if (nextVal !== 'all' && nextVal === fixtureOpponentFilter) {
-                              setFixtureOpponentFilter('all');
-                            }
-                          }}
-                          className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
-                            isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
-                          }`}
-                        >
-                          <option value="all">
-                            {lang === 'es' ? 'Todos los Jugadores' : 'All Players'}
-                          </option>
-                          {league.memberIds.map((id) => {
-                            const m = getMember(id);
-                            return m ? (
-                              <option key={id} value={id}>
-                                {m.gamertag}
-                              </option>
-                            ) : null;
-                          })}
-                        </select>
-
-                        <span className={`text-[11px] font-black uppercase ${mutedText}`}>vs</span>
-
-                        <select
-                          value={fixtureOpponentFilter}
-                          aria-label={lang === 'es' ? 'Seleccionar rival' : 'Select opponent'}
-                          onChange={(e) => setFixtureOpponentFilter(e.target.value)}
-                          className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
-                            isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
-                          }`}
-                        >
-                          <option value="all">
-                            {lang === 'es' ? 'Cualquier Rival' : 'Any Opponent'}
-                          </option>
-                          {league.memberIds
-                            .filter((id) => id !== fixturePlayerFilter)
-                            .map((id) => {
-                              const m = getMember(id);
-                              return m ? (
-                                <option key={id} value={id}>
-                                  {m.gamertag}
-                                </option>
-                              ) : null;
-                            })}
-                        </select>
-
-                        {(fixturePlayerFilter !== 'all' || fixtureOpponentFilter !== 'all') && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFixturePlayerFilter('all');
-                              setFixtureOpponentFilter('all');
-                            }}
-                            className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors ${
-                              isLight
-                                ? 'border-slate-300 text-slate-600 hover:bg-slate-100'
-                                : 'border-slate-700 text-slate-300 hover:bg-slate-800'
-                            }`}
-                          >
-                            {lang === 'es' ? 'Todos' : 'Clear'}
-                          </button>
-                        )}
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setUpcomingCollapsed((prev) => !prev)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors ${
-                        isLight
-                          ? 'border-slate-300 text-slate-600 hover:bg-slate-100'
-                          : 'border-slate-700 text-slate-300 hover:bg-slate-800'
-                      }`}
-                    >
-                      {upcomingCollapsed ? (
-                        <>
-                          <ChevronDown className="w-3.5 h-3.5" />
-                          {lang === 'es' ? 'Mostrar' : 'Expand'}
-                        </>
-                      ) : (
-                        <>
-                          <ChevronUp className="w-3.5 h-3.5" />
-                          {lang === 'es' ? 'Minimizar' : 'Minimize'}
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                {upcomingCollapsed ? (
-                  <p className={`text-xs ${mutedText}`}>
-                    {lang === 'es'
-                      ? `${filteredFixtures.length} partidos visibles de ${unplayedFixtures.length} pendientes. Haz clic en Mostrar para ver la lista.`
-                      : `${filteredFixtures.length} matching fixtures out of ${unplayedFixtures.length} unplayed. Click Expand to view the full list.`}
-                  </p>
-                ) : filteredFixtures.length === 0 ? (
-                  <p className={`text-xs ${mutedText}`}>
-                    {lang === 'es'
-                      ? 'No hay partidos pendientes para este filtro.'
-                      : 'No upcoming fixtures for this filter.'}
-                  </p>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {filteredFixtures.map((fx) => {
-                      const canSchedule = canScheduleFixture(fx);
-                      const opponentProposed =
-                        fx.scheduleStatus === 'proposed' &&
-                        Boolean(fx.scheduledAt) &&
-                        fx.scheduledBy &&
-                        fx.scheduledBy !== currentUser?.gamertag;
-                      return (
-                        <div
-                          key={fx.id}
-                          className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
-                            isLight
-                              ? 'bg-slate-50 border-slate-200'
-                              : 'bg-slate-950/60 border-slate-800'
-                          }`}
-                        >
-                          <div className="min-w-0 space-y-0.5">
-                            <p className="text-sm font-bold flex items-center gap-1.5 flex-wrap">
-                              <span>{getMember(fx.homeId)?.gamertag}</span>{' '}
-                              <Flag country={getMember(fx.homeId)?.country} />
-                              <span className={`text-xs font-normal ${mutedText}`}>vs</span>
-                              <span>{getMember(fx.awayId)?.gamertag}</span>{' '}
-                              <Flag country={getMember(fx.awayId)?.country} />
-                            </p>
-                            <p className={`text-[11px] flex items-center gap-1.5 flex-wrap ${mutedText}`}>
-                              <span>
-                                {isPlayoffMatchGw(fx.gw)
-                                  ? formatPlayoffRoundBadge(fx.gw, lang)
-                                  : lang === 'es'
-                                    ? `Jornada ${fx.gw}`
-                                    : `Matchday ${fx.gw}`}{' '}
-                                •{' '}
-                                {fx.scheduledAt
-                                  ? formatDateTimeInTimezone(
-                                      fx.scheduledAt,
-                                      viewerTimezone,
-                                      lang
-                                    )
-                                  : fx.date}
-                              </span>
-                              {fx.scheduledAt && (
-                                <span
-                                  className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
-                                    fx.scheduleStatus === 'confirmed'
-                                      ? 'bg-emerald-500/15 text-emerald-400'
-                                      : 'bg-amber-500/15 text-amber-400'
-                                  }`}
-                                >
-                                  {fx.scheduleStatus === 'confirmed'
-                                    ? lang === 'es'
-                                      ? 'Confirmado'
-                                      : 'Confirmed'
-                                    : lang === 'es'
-                                      ? `Propuesto por ${fx.scheduledBy}`
-                                      : `Proposed by ${fx.scheduledBy}`}
-                                </span>
-                              )}
-                            </p>
-                            {fx.scheduleNote && (
-                              <p className={`text-[10px] italic truncate ${mutedText}`}>
-                                &ldquo;{fx.scheduleNote}&rdquo;
-                              </p>
-                            )}
-                          </div>
-                          {isRegisteredUser && (
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {canSchedule && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenScheduleFixture(fx)}
-                                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
-                                    opponentProposed
-                                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-400 hover:bg-amber-500/25'
-                                      : isLight
-                                        ? 'border-slate-300 text-slate-700 hover:bg-slate-200'
-                                        : 'border-slate-700 text-slate-200 hover:bg-slate-800'
-                                  }`}
-                                >
-                                  <Clock className="w-3 h-3" />
-                                  {opponentProposed
-                                    ? lang === 'es'
-                                      ? 'Confirmar'
-                                      : 'Confirm / Edit'
-                                    : fx.scheduledAt
-                                      ? lang === 'es'
-                                        ? 'Reprogramar'
-                                        : 'Reschedule'
-                                      : lang === 'es'
-                                        ? 'Programar'
-                                        : 'Schedule'}
-                                </button>
-                              )}
-                              <button
-                                onClick={() => openSubmitForFixture(fx)}
-                                className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white text-xs font-bold transition-colors"
-                              >
-                                {lang === 'es' ? 'Enviar' : 'Submit'}
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className={`max-w-lg mx-auto p-6 rounded-2xl border text-center space-y-4 ${surfaceBg}`}>
-                <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-400 flex items-center justify-center mx-auto">
-                  <Lock className="w-6 h-6" />
-                </div>
-                <div className="space-y-1">
-                  <h2 className="text-base font-black">
-                    {lang === 'es'
-                      ? 'Inicio de sesión requerido'
-                      : 'Registered User Sign-In Required'}
-                  </h2>
-                  <p className={`text-xs ${mutedText}`}>
-                    {lang === 'es'
-                      ? 'Inicia sesión para ver el calendario de próximos partidos y programar horarios.'
-                      : 'Sign in with your account to view upcoming fixtures and schedule games.'}
+                      ? 'Inicia sesión para ver tus próximos partidos, programar horarios y confirmar resultados pendientes.'
+                      : 'Sign in with your account to view upcoming fixtures, schedule games, and confirm pending results.'}
                   </p>
                 </div>
                 <div className="flex items-center justify-center gap-2">
@@ -5014,7 +4680,8 @@ export default function App() {
                 setSub2QuitSide={setSub2QuitSide}
                 sub2QuitMinute={sub2QuitMinute}
                 setSub2QuitMinute={setSub2QuitMinute}
-                onSelectFixture={applyFixtureSelection}
+                onSelectFixture={openSubmitForFixture}
+                viewerTimezone={viewerTimezone}
                 onProofFileChange={handleProofFileChange}
                 onAutoDetectOCR={handleAutoDetectOCR}
                 onSecondProofFileChange={handleSecondProofFileChange}
@@ -5026,7 +4693,7 @@ export default function App() {
                   setSubQuitMinute('45');
                   resetSecondGameState();
                   setSubFixtureLocked(false);
-                  setActiveTab(submitReturnTab || 'pending');
+                  setActiveTab(submitReturnTab || 'submit');
                 }}
               />
             ) : (

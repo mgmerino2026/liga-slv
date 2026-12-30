@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import Flag from './Flag';
 import { detectLocalTimezone, formatDateTimeInTimezone } from '../lib/timezones';
+import { formatPlayoffRoundBadge, isPlayoffMatchGw } from '../lib/stats';
 
 function CollapsibleSectionHeader({ title, collapsed, onToggle, toneClass = '', isLight }) {
   return (
@@ -96,6 +97,21 @@ export function PendingGamesPanel({
     [normalizedQuery]
   );
   const hasActiveFilter = Boolean(normalizedQuery || playerOneFilter || playerTwoFilter);
+
+  const currentUserIdStr = currentUser?.id != null ? String(currentUser.id) : '';
+
+  const applyPlayerFilters = (nextPlayerOne, nextPlayerTwo) => {
+    setPlayerOneFilter(nextPlayerOne);
+    setPlayerTwoFilter(nextPlayerTwo);
+    if (
+      nextPlayerOne &&
+      nextPlayerTwo &&
+      nextPlayerOne !== currentUserIdStr &&
+      nextPlayerTwo !== currentUserIdStr
+    ) {
+      setScope('all');
+    }
+  };
 
   const clearAllFilters = () => {
     setSearchQuery('');
@@ -238,15 +254,23 @@ export function PendingGamesPanel({
     >
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2 min-w-0">
-          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-          <p className="text-sm font-bold text-amber-400 truncate">
+          {pendingMatches.length > 0 ? (
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+          ) : (
+            <Calendar className="w-4 h-4 text-emerald-400 shrink-0" />
+          )}
+          <p
+            className={`text-sm font-bold truncate ${
+              pendingMatches.length > 0 ? 'text-amber-400' : 'text-emerald-400'
+            }`}
+          >
             {showAllLeague
               ? lang === 'es'
-                ? `Partidos Pendientes / Enviar Resultados — Toda la Liga (${totalAllLeague})`
-                : `Pending Games / Submit Results — All League (${totalAllLeague})`
+                ? `Próximos Partidos y Pendientes — Toda la Liga (${totalAllLeague})`
+                : `Upcoming Fixtures & Pending Games — All League (${totalAllLeague})`
               : lang === 'es'
-                ? `Partidos Pendientes / Enviar Resultados — ${currentUser.gamertag} (${totalMyPending})`
-                : `Pending Games / Submit Results — ${currentUser.gamertag} (${totalMyPending})`}
+                ? `Próximos Partidos y Pendientes — ${currentUser.gamertag} (${totalMyPending})`
+                : `Upcoming Fixtures & Pending Games — ${currentUser.gamertag} (${totalMyPending})`}
           </p>
         </div>
 
@@ -255,7 +279,18 @@ export function PendingGamesPanel({
             <div className="flex items-center gap-1 rounded-xl p-0.5 border border-amber-500/25 bg-black/20">
               <button
                 type="button"
-                onClick={() => setScope('mine')}
+                onClick={() => {
+                  setScope('mine');
+                  if (
+                    playerOneFilter &&
+                    playerTwoFilter &&
+                    playerOneFilter !== currentUserIdStr &&
+                    playerTwoFilter !== currentUserIdStr
+                  ) {
+                    setPlayerOneFilter('');
+                    setPlayerTwoFilter('');
+                  }
+                }}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
                   scope === 'mine'
                     ? 'bg-amber-500 text-slate-950'
@@ -361,8 +396,8 @@ export function PendingGamesPanel({
                 aria-label={lang === 'es' ? 'Jugador 1' : 'Player 1'}
                 onChange={(e) => {
                   const val = e.target.value;
-                  setPlayerOneFilter(val);
-                  if (val && val === playerTwoFilter) setPlayerTwoFilter('');
+                  const nextP2 = val && val === playerTwoFilter ? '' : playerTwoFilter;
+                  applyPlayerFilters(val, nextP2);
                 }}
                 className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold min-w-[140px] flex-1 sm:flex-initial ${
                   isLight
@@ -387,8 +422,8 @@ export function PendingGamesPanel({
                 aria-label={lang === 'es' ? 'Jugador 2' : 'Player 2'}
                 onChange={(e) => {
                   const val = e.target.value;
-                  setPlayerTwoFilter(val);
-                  if (val && val === playerOneFilter) setPlayerOneFilter('');
+                  const nextP1 = val && val === playerOneFilter ? '' : playerOneFilter;
+                  applyPlayerFilters(nextP1, val);
                 }}
                 className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold min-w-[140px] flex-1 sm:flex-initial ${
                   isLight
@@ -639,7 +674,12 @@ export function PendingGamesPanel({
                             <Flag country={getMember(fx.awayId)?.country} />
                           </p>
                           <p className={`text-[10px] ${mutedText}`}>
-                            {lang === 'es' ? `Jornada ${fx.gw}` : `Matchday ${fx.gw}`} •{' '}
+                            {isPlayoffMatchGw(fx.gw)
+                              ? formatPlayoffRoundBadge(fx.gw, lang)
+                              : lang === 'es'
+                                ? `Jornada ${fx.gw}`
+                                : `Matchday ${fx.gw}`}{' '}
+                            •{' '}
                             {fx.scheduledAt
                               ? `${formatDateTimeInTimezone(
                                   fx.scheduledAt,
@@ -656,6 +696,11 @@ export function PendingGamesPanel({
                                 })`
                               : fx.date}
                           </p>
+                          {fx.scheduleNote && (
+                            <p className={`text-[10px] italic truncate ${mutedText}`}>
+                              &ldquo;{fx.scheduleNote}&rdquo;
+                            </p>
+                          )}
                         </div>
                         {isRegisteredUser && (
                           <div className="flex items-center gap-1.5 shrink-0">
@@ -889,7 +934,12 @@ export function PendingGamesPanel({
                                   <Flag country={getMember(fx.awayId)?.country} />
                                 </p>
                                 <p className={`text-[10px] ${mutedText}`}>
-                                  {lang === 'es' ? `Jornada ${fx.gw}` : `Matchday ${fx.gw}`} •{' '}
+                                  {isPlayoffMatchGw(fx.gw)
+                                    ? formatPlayoffRoundBadge(fx.gw, lang)
+                                    : lang === 'es'
+                                      ? `Jornada ${fx.gw}`
+                                      : `Matchday ${fx.gw}`}{' '}
+                                  •{' '}
                                   {fx.scheduledAt
                                     ? `${formatDateTimeInTimezone(
                                         fx.scheduledAt,
@@ -908,6 +958,11 @@ export function PendingGamesPanel({
                                       })`
                                     : fx.date}
                                 </p>
+                                {fx.scheduleNote && (
+                                  <p className={`text-[10px] italic truncate ${mutedText}`}>
+                                    &ldquo;{fx.scheduleNote}&rdquo;
+                                  </p>
+                                )}
                               </div>
                               {canSubmitThis && (
                                 <div className="flex items-center gap-1.5 shrink-0">
